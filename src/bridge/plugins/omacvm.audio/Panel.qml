@@ -158,11 +158,19 @@ Panel {
 
   function refreshDisplayModels() {
     var lists = Model.outputLists(bridge.audio, bridge.bluetooth, available && sound.available ? sound : null)
+    // The cursor stays on its row or group when rows come or go above it, as
+    // when a read adds the modes of AirPods, so Enter acts on what it shows.
+    var was = focusSection === "output" && selectedIndex >= 0 ? outputStops[selectedIndex] : null
+    var option = optionIndex
     outputStops = Model.outputStops(lists.outputs, lists.airplay)
     displayOutputs = lists.outputs
     displayAirplay = lists.airplay
     displayInputs = Model.deviceRows(bridge.audio, false)
+    var at = was ? Model.stopIndex(outputStops, was) : -1
+    if (at >= 0) selectedIndex = at
     clampCursor()
+    var group = cursorGroup()
+    if (group) optionIndex = Model.optionCursor(group, at >= 0 ? option : optionIndex, 0)
   }
 
   // Once per opening, as the Mac's own Sound module does when it opens, and

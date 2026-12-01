@@ -1,4 +1,4 @@
-# 0075: AirPlay speakers, AirPods' modes and balance in the VM's audio panel
+# 0076: AirPlay speakers, AirPods' modes and balance in the VM's audio panel
 
 Status: accepted, built, OmacVM.app only. Needs the app update and Update VM.
 Seen working on macOS 27.2.1 only; the modes of AirPods are built on the
@@ -10,9 +10,9 @@ speaker while several play, see "Not built".
 The audio panel (`omacvm.audio`) controls the Mac's sound through OmacVM
 Bridge's `/audio`: CoreAudio's devices, volume and mute. CoreAudio knows a
 device only while it is connected, so the panel never showed what macOS's
-own Sound list also offers: AirPlay speakers and TVs. The owner wants the
-Mac's sound controlled from the VM "very Mac-like", with what macOS's Sound
-module has.
+own Sound list also offers: AirPlay speakers and TVs. From the VM, the
+Mac's sound should be as close as it gets to what macOS's Sound module
+offers.
 
 What macOS gives a program, tried on macOS 27.2.1 (2026-11-20):
 
@@ -49,9 +49,9 @@ What macOS gives a program, tried on macOS 27.2.1 (2026-11-20):
   all; in the next round it did.
 - The balance is public: CoreAudio's
   `kAudioHardwareServiceDeviceProperty_VirtualMainBalance` on the output
-  device. A device has it only with a volume per channel. A Studio Display's
-  speakers, a Mac mini's speaker and the AirPlay device have none, and System
-  Settings › Sound shows no Balance slider for them either.
+  device. A device has it only with a volume per channel. A display's
+  speakers, a single built-in speaker and the AirPlay device had none, and
+  System Settings › Sound shows no Balance slider for them either.
 
 What Control Center costs, measured the same day:
 
@@ -83,9 +83,9 @@ ADR 0031), so it works with every Bridge:
   No Control Center.
 - `POST {"read": true}`: + `"devices"`, every output of Control Center's
   list with its checkmark.
-- `POST {"press": NAME}`: presses that row and answers the list once macOS
-  is done: the row's checkmark changed, or the list moved and is as before
-  again (the speaker did not connect), or after 15 s.
+- `POST {"press": NAME}`: presses that row and answers the list once the
+  row's checkmark changed. When the list moved and is as before again (the
+  speaker did not connect), or after 15 s, it answers `unchanged`.
 - A device with modes has `"modes": [{"title", "options": [{"title",
   "selected", "enabled"}]}]` in the list, macOS's groups in its own words,
   so whatever another headphone or a later macOS offers passes through. A
@@ -94,35 +94,42 @@ ADR 0031), so it works with every Bridge:
 - `POST {"mode": {"device", "group", "option"}}`: finds the option by these
   three texts in the list as it is at that moment (after the device's row,
   under that heading: "Off" and "On" repeat), presses it, and answers the
-  list once macOS has selected it, or after 5 s. One that macOS does not
-  offer is refused (`no-option`), one that is selected already is not
-  pressed. Each press and each wait reads the list again, and each read
+  list once macOS has selected it, or `unchanged` after 5 s. One that macOS
+  does not offer is refused (`no-option`), one that is selected already is
+  not pressed. Each press and each wait reads the list again, and each read
   asks Control Center for its window again and moves a new one off screen.
-- `POST {"balance": 0...1}`: CoreAudio.
+- `POST {"balance": {"value": 0...1, "output": UID}}`: CoreAudio, only while
+  that output plays: the Mac can switch outputs between the panel's drag and
+  the write.
 - `POST {"allow": true}`: asks macOS for Accessibility, which lists OmacVM
   there, and opens that list in System Settings. Only the person turns it on.
 
 For a read or a press the app opens Control Center, moves it off screen,
 opens the Sound list, and closes Control Center again on every way out
-(`SoundPicker`). It touches nothing while Control Center is open already
-(the person uses it: "busy"). It finds elements by role and identifier only;
+(`SoundPicker`). A Control Center that does not close keeps the Mac's
+keyboard, so the app puts it back where macOS showed it, for the person to
+close. It touches nothing while Control Center is open already (the person
+uses it: "busy"). It finds elements by role and identifier only;
 titles and action names follow the Mac's language.
 
 The guest is untrusted: one exact path, a body of exactly one known key, a
 device or an option only by the texts the list has at that moment, and every POST only while
 this VM's window is the app in front, because a session takes the Mac's
-keyboard for a second. The app asks who is in front at the moment it would
-open Control Center, and refuses a request that comes while a session runs
-("busy") instead of queueing it: a queue would run on after the person left
-the VM. The route is the feature bridge's: with it off the app answers as one
-without the route. There is no rate limit: a VM in front that asks in a loop
-keeps the Mac's keyboard away until the person clicks out of it.
+keyboard for a second. The app asks who is in front again right before it
+opens Control Center, and refuses a request that comes while a session runs,
+for any VM ("busy"), instead of queueing it: a queue would run on after the
+person left the VM. The route is the feature bridge's: with it off the app
+answers as one without the route. There is no rate limit: a VM in front
+that asks in a loop takes the keys from itself for as long as the person
+stays in it. A click closes each session, and a VM in the background is
+refused. Whether ⌃⌥ Esc gets through while Control Center has the keyboard
+is untested.
 
 In the VM, `omacvm sound [read | press NAME | mode NAME GROUP OPTION |
-balance PERCENT | allow] --json` asks the app, and the panel (`Sound.qml`) runs it. The owner wants
-the panel as calm as the Sound module of Control Center ("can we have less
-text and info on the screen here"), so it has no status line, no numbers
-beside the sliders and one output list:
+balance PERCENT [OUTPUT] | allow] --json` asks the app, and the panel
+(`Sound.qml`) runs it. The panel is as calm as the Sound module of Control
+Center: no status line under its title, no numbers beside the sliders, and
+one output list:
 
 - CoreAudio's outputs as before, then after a divider what macOS lists
   beyond them: AirPlay speakers. A paired Bluetooth headset that is not
@@ -138,8 +145,8 @@ beside the sliders and one output list:
   the Bridge may report a switch after the app's answer, and a read before
   it would be for an output that no longer plays. While the two differ, the
   panel asks the app for its state. Until the answer it shows the list of
-  the last opening. The cost is the owner's choice: for about a second after
-  the panel opens, the Mac's keyboard is Control Center's.
+  the last opening. The cost: for about a second after the panel opens, the
+  Mac's keyboard is Control Center's.
 - The speaker's own row has the checkmark, as on the Mac. CoreAudio's one
   AirPlay device has a row only when nobody knows which speaker plays: with
   an app that has no list, and when AirPlay was picked on the Mac while the
@@ -148,16 +155,16 @@ beside the sliders and one output list:
 - The request on its way is the row's spinner; the checkmark is macOS's.
 - The output that plays has its modes under its row, from a list read for
   it (so the panel reads the list once more for Bluetooth headphones that
-  play while it is open, as above): per group macOS's title, quiet, and its options in one line on the
-  edge of the row's name, as a segmented control without borders
-  (Omarchy's Button), wrapped when they do not fit. The selected option has
-  the fill and the weight of the output that plays; one macOS does not offer
-  is dimmed and takes no press. A group shows only while macOS offers one of
-  its options: Spatial Audio with only "Not Available" is a line nobody can
-  use (the owner's call, 2026-11-20); the app still passes it on. A group is
-  one stop of the cursor (h/l walk its options, Enter presses one). A press
-  of the option the panel shows as selected goes to the app too, as the
-  headphones may have switched since the read: it costs a session and
+  play while it is open, as above): per group macOS's title, quiet, and its
+  options in one line on the edge of the row's name, as a segmented control
+  without borders (Omarchy's Button), wrapped when they do not fit. The
+  selected option has the fill and the weight of the output that plays; one
+  macOS does not offer is dimmed and takes no press. A group shows only
+  while macOS offers one of its options: Spatial Audio with only "Not
+  Available" is a line nobody can use; the app still passes it on. A group
+  is one stop of the cursor (h/l walk its options, Enter presses one). A
+  press of the option the panel shows as selected goes to the app too, as
+  the headphones may have switched since the read: it costs a session and
   presses nothing when macOS has it selected. The press on its way is the
   group's spinner, at the rows' checkmarks.
   With AirPods Pro the list is 505 px high (413 px without modes), so
@@ -178,7 +185,9 @@ the permission the VM's keyboard tap already asks for (Keyboard access).
 
 `OmacVM --sound GET | POST BODY | tree` runs the same code from a terminal:
 what a VM would get, and Control Center's list as Accessibility gives it,
-to send along when a macOS shows a list the app cannot read.
+to send along when a macOS shows a list the app cannot read. The tree has
+the names of the Mac's devices, which can be personal ("Anna's AirPods"):
+replace them before the tree goes into an issue.
 
 ## Not built
 
@@ -199,9 +208,16 @@ to send along when a macOS shows a list the app cannot read.
   answers "unsupported", and the panel says so; the rest of the panel works.
 - macOS 15 to 26 are untested: the menu bar's extras moved to
   `com.apple.MenuBarAgent` in 26, and the app looks in both places.
+- On a macOS whose list this code cannot read, each opening of the panel
+  still opens Control Center, for up to about 3 s, before the app answers
+  "unsupported".
+- There is no switch of its own: it is part of the feature bridge. Without
+  Accessibility for OmacVM the app never opens Control Center, but the
+  VM's keyboard tap asks for the same permission.
 - The read at every opening keeps the list fresh and costs the Mac's
   keyboard for a second each time. A first version read it only when it had
-  no list, and with a button; the owner preferred the calmer panel.
+  no list, with a button to read it again; the read at every opening needs
+  no button.
 - Control Center names a row by the device's name alone. Of two devices
   with one name, a press reaches the first.
 - The modes are found by their titles, which follow the Mac's language:

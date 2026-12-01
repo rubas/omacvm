@@ -10,11 +10,11 @@ func expect(_ ok: Bool, _ what: String, line: Int = #line) {
     if ok { print("ok   \(what)") } else { print("FAIL \(what) (line \(line))"); failures += 1 }
 }
 
-// Control Center's Sound list on a Mac mini with a Studio Display XDR and a
-// HomePod called Living Room, as `OmacVM --sound tree` printed it (macOS
-// 27.2.1, 2026-11-20). The titles follow the Mac's language, the identifiers
-// do not.
-func list(display: String, livingRoom: String, mini: String = "0") -> [SoundElement] {
+// Control Center's Sound list on a Mac with a Studio Display and a HomePod
+// called Kitchen, as `OmacVM --sound tree` printed it (macOS 27.2.1; the
+// device names are placeholders). The titles follow the Mac's language, the
+// identifiers do not.
+func list(display: String, kitchen: String, builtIn: String = "0") -> [SoundElement] {
     [SoundElement(depth: 0, role: "AXWindow", subrole: "AXSystemDialog"),
      SoundElement(depth: 1, role: "AXGroup", subrole: "AXHostingView"),
      SoundElement(depth: 2, role: "AXStaticText", identifier: "controlcenter-volume", value: "Sound"),
@@ -24,27 +24,27 @@ func list(display: String, livingRoom: String, mini: String = "0") -> [SoundElem
      SoundElement(depth: 2, role: "AXButton", description: "Volume Higher"),
      SoundElement(depth: 2, role: "AXScrollArea"),
      SoundElement(depth: 3, role: "AXHeading", description: "Output"),
-     SoundElement(depth: 3, role: "AXCheckBox", subrole: "AXToggle", identifier: "sound-device-Mac mini Speakers", description: "Mac mini Speakers", value: mini),
-     SoundElement(depth: 3, role: "AXCheckBox", subrole: "AXToggle", identifier: "sound-device-Studio Display XDR Speakers", description: "Studio Display XDR Speakers", value: display),
-     SoundElement(depth: 3, role: "AXCheckBox", subrole: "AXToggle", identifier: "sound-device-Living Room", description: "Living Room", value: livingRoom),
+     SoundElement(depth: 3, role: "AXCheckBox", subrole: "AXToggle", identifier: "sound-device-MacBook Pro Speakers", description: "MacBook Pro Speakers", value: builtIn),
+     SoundElement(depth: 3, role: "AXCheckBox", subrole: "AXToggle", identifier: "sound-device-Studio Display Speakers", description: "Studio Display Speakers", value: display),
+     SoundElement(depth: 3, role: "AXCheckBox", subrole: "AXToggle", identifier: "sound-device-Kitchen", description: "Kitchen", value: kitchen),
      SoundElement(depth: 2, role: "AXButton", description: "Sound Settings…")]
 }
 
-let onDisplay = SoundList.rows(list(display: "1", livingRoom: "0"))
-expect(onDisplay == [SoundRow(name: "Mac mini Speakers", selected: false), SoundRow(name: "Studio Display XDR Speakers", selected: true),
-                     SoundRow(name: "Living Room", selected: false)],
+let onDisplay = SoundList.rows(list(display: "1", kitchen: "0"))
+expect(onDisplay == [SoundRow(name: "MacBook Pro Speakers", selected: false), SoundRow(name: "Studio Display Speakers", selected: true),
+                     SoundRow(name: "Kitchen", selected: false)],
        "the list on the display's speakers: three devices in Control Center's order, the display's with the checkmark")
 expect(SoundList.rows([SoundElement(depth: 0, role: "AXCheckBox", identifier: "controlcenter-airplay", value: "0"),
                        SoundElement(depth: 0, role: "AXCheckBox", identifier: "sound-device-", value: "1"),
-                       SoundElement(depth: 0, role: "AXButton", identifier: "sound-device-Living Room")]).isEmpty,
+                       SoundElement(depth: 0, role: "AXButton", identifier: "sound-device-Kitchen")]).isEmpty,
        "the Sound module's own button, a row without a name and a button are no devices")
 
 // The same Mac with AirPods Pro as its output, as Accessibility gave it
-// (2026-11-20, evidence airpods-tree-2 to -4): everything of the AirPods has
-// their identifier. A disclosure triangle before their row (1: open), the
-// row, whose description also has the battery, then per group of modes a
-// heading and its options. "Not Available" is not enabled.
-let airPods = "sound-device-AirPods Pro - Find My"
+// (macOS 27.2.1): everything of the AirPods has their identifier. A
+// disclosure triangle before their row (1: open), the row, whose description
+// also has the battery, then per group of modes a heading and its options.
+// "Not Available" is not enabled.
+let airPods = "sound-device-AirPods Pro"
 func airPodsList(listening: String = "Transparency", notAvailable: String = "0", open: Bool = true, playing: String = "1") -> [SoundElement] {
     func option(_ title: String, _ value: String, enabled: Bool = true) -> SoundElement {
         SoundElement(depth: 3, role: "AXCheckBox", subrole: "AXToggle", identifier: airPods, description: title, value: value, enabled: enabled)
@@ -70,27 +70,27 @@ func airPodsList(listening: String = "Transparency", notAvailable: String = "0",
             SoundElement(depth: 2, role: "AXSlider", identifier: "controlcenter-volume-slider", description: "sound volume", value: "0.5"),
             SoundElement(depth: 2, role: "AXScrollArea"),
             SoundElement(depth: 3, role: "AXHeading", description: "Output"),
-            device("Mac mini Speakers"), device("Studio Display XDR Speakers"),
+            device("MacBook Pro Speakers"), device("Studio Display Speakers"),
             SoundElement(depth: 3, role: "AXDisclosureTriangle", identifier: airPods, description: open ? "Go Down" : "Forward", value: open ? "1" : "0"),
-            SoundElement(depth: 3, role: "AXCheckBox", subrole: "AXToggle", identifier: airPods, description: "AirPods Pro - Find My, 100%, 90%", value: playing)]
+            SoundElement(depth: 3, role: "AXCheckBox", subrole: "AXToggle", identifier: airPods, description: "AirPods Pro, 100%, 90%", value: playing)]
         + (open ? modes : [])
-        + [device("Living Room"),
-           SoundElement(depth: 2, role: "AXButton", description: "AirPods Pro - Find My Settings…"),
+        + [device("Kitchen"),
+           SoundElement(depth: 2, role: "AXButton", description: "AirPods Pro Settings…"),
            SoundElement(depth: 2, role: "AXButton", description: "Sound Settings…")]
 }
 func listening(_ selected: String) -> SoundMode {
     SoundMode(title: "Listening Mode", options: ["Transparency", "Adaptive", "Noise Cancellation"].map { SoundOption(title: $0, selected: $0 == selected) })
 }
 let conversation = SoundMode(title: "Conversation Awareness", options: [SoundOption(title: "Off", selected: true), SoundOption(title: "On", selected: false)])
-let pods = "AirPods Pro - Find My"
+let pods = "AirPods Pro"
 let withAirPods = airPodsList()
 expect(SoundList.rows(withAirPods) == [
-    SoundRow(name: "Mac mini Speakers", selected: false), SoundRow(name: "Studio Display XDR Speakers", selected: false),
+    SoundRow(name: "MacBook Pro Speakers", selected: false), SoundRow(name: "Studio Display Speakers", selected: false),
     SoundRow(name: pods, selected: true, modes: [
         listening("Transparency"),
         SoundMode(title: "Spatial Audio", options: [SoundOption(title: "Not Available", selected: false, enabled: false)]),
         conversation]),
-    SoundRow(name: "Living Room", selected: false)],
+    SoundRow(name: "Kitchen", selected: false)],
        "AirPods with their modes open: one device, by its identifier, with macOS's three groups in its words, and none for a mode")
 let afterAdaptive = airPodsList(listening: "Adaptive", notAvailable: "1")
 expect(SoundList.rows(afterAdaptive).first { $0.name == pods }?.modes == [
@@ -120,7 +120,7 @@ final class Recorded: SoundWindow {
 expect((try? Recorded(closed, afterPress: withAirPods).shown()) == withAirPods,
        "the tree of a list this code reads: the list as a read gives it, with the AirPods' modes opened")
 // A macOS whose devices are radio buttons, not checkboxes (3 s: a read's wait for a list).
-let radios = list(display: "1", livingRoom: "0").map { e -> SoundElement in
+let radios = list(display: "1", kitchen: "0").map { e -> SoundElement in
     var e = e
     if e.identifier.hasPrefix("sound-device-") { e.role = "AXRadioButton" }
     return e
@@ -137,25 +137,27 @@ expect(SoundList.option(rowsNow, device: pods, group: "Spatial Audio", option: "
 expect(SoundList.optionIndex(withAirPods, device: pods, group: "Listening Mode", option: "Adaptive").map { withAirPods[$0].description } == "Adaptive"
        && SoundList.optionIndex(afterAdaptive, device: pods, group: "Listening Mode", option: "Noise Cancellation").map { afterAdaptive[$0].description } == "Noise Cancellation",
        "the option to press, found again in the list rebuilt after a press (with the level's images in it)")
-expect(SoundList.optionIndex(withAirPods, device: pods, group: "Listening Mode", option: "AirPods Pro - Find My, 100%, 90%") == nil
-       && SoundList.optionIndex(withAirPods, device: "Living Room", group: "Listening Mode", option: "Adaptive") == nil
+expect(SoundList.optionIndex(withAirPods, device: pods, group: "Listening Mode", option: "AirPods Pro, 100%, 90%") == nil
+       && SoundList.optionIndex(withAirPods, device: "Kitchen", group: "Listening Mode", option: "Adaptive") == nil
        && SoundList.optionIndex(closed, device: pods, group: "Listening Mode", option: "Adaptive") == nil,
        "never the device's own row, never another device's, and nothing while the modes are closed")
 expect(SoundList.isList(withAirPods) && !SoundList.isList([SoundElement(depth: 0, role: "")]) && !SoundList.isList(Array(withAirPods.prefix(7))),
        "a window that answers nothing, or a list being rebuilt without devices, is no list")
 
-// A press of Living Room on the HomePod, as Control Center's list moved
+// A press of Kitchen on the HomePod, as Control Center's list moved
 // (2026-11-20): the display's checkmark went after 16 ms, the HomePod's came
 // after 420 ms, when it was connected.
-let connecting = SoundList.rows(list(display: "0", livingRoom: "0"))
-let onHomePod = SoundList.rows(list(display: "0", livingRoom: "1"))
-expect(!SoundList.pressDone("Living Room", before: onDisplay, now: onDisplay, moved: false), "right after the press: not done")
-expect(!SoundList.pressDone("Living Room", before: onDisplay, now: connecting, moved: true), "while macOS connects (no checkmark anywhere): not done")
-expect(SoundList.pressDone("Living Room", before: onDisplay, now: onHomePod, moved: true), "the HomePod has the checkmark: done")
-expect(SoundList.pressDone("Living Room", before: onDisplay, now: onDisplay, moved: true),
+let connecting = SoundList.rows(list(display: "0", kitchen: "0"))
+let onHomePod = SoundList.rows(list(display: "0", kitchen: "1"))
+expect(!SoundList.pressDone("Kitchen", before: onDisplay, now: onDisplay, moved: false), "right after the press: not done")
+expect(!SoundList.pressDone("Kitchen", before: onDisplay, now: connecting, moved: true), "while macOS connects (no checkmark anywhere): not done")
+expect(SoundList.pressDone("Kitchen", before: onDisplay, now: onHomePod, moved: true), "the HomePod has the checkmark: done")
+expect(SoundList.switched("Kitchen", before: onDisplay, now: onHomePod) && !SoundList.switched("Kitchen", before: onDisplay, now: onDisplay),
+       "the press took effect only when the HomePod's checkmark changed: macOS going back is a failure, not a switch")
+expect(SoundList.pressDone("Kitchen", before: onDisplay, now: onDisplay, moved: true),
        "the speaker did not connect and the display has its checkmark again: done")
-expect(SoundList.pressDone("Living Room", before: onHomePod, now: connecting, moved: true), "a press of the playing HomePod takes its checkmark: done")
-expect(!SoundList.pressDone("Living Room", before: onDisplay, now: SoundList.rows(list(display: "0", livingRoom: "0")).dropLast(), moved: true),
+expect(SoundList.pressDone("Kitchen", before: onHomePod, now: connecting, moved: true), "a press of the playing HomePod takes its checkmark: done")
+expect(!SoundList.pressDone("Kitchen", before: onDisplay, now: SoundList.rows(list(display: "0", kitchen: "0")).dropLast(), moved: true),
        "the row is gone for a moment: not done")
 expect(SoundList.playing(onDisplay.dropLast()) == SoundList.playing(onDisplay),
        "a row without a checkmark that one read misses moves nothing")
@@ -170,11 +172,11 @@ expect(parse("GET", "{}") == .failure(.init(400, "bad-request")), "GET with a bo
 expect(parse("POST", #"{"read": true}"#) == .success(.read), "POST read")
 expect(parse("POST", #"{"read": false}"#) == .failure(.init(400, "bad-request")), "read: false is nothing to do")
 expect(parse("POST", #"{"read": 1}"#) == .failure(.init(400, "bad-request")), "read: 1 is a number, not true")
-expect(parse("POST", #"{"press": "Living Room"}"#) == .success(.press("Living Room")), "POST press with a device's name")
+expect(parse("POST", #"{"press": "Kitchen"}"#) == .success(.press("Kitchen")), "POST press with a device's name")
 expect(parse("POST", #"{"press": ""}"#) == .failure(.init(400, "bad-request")), "press: no name")
 expect(parse("POST", #"{"press": "a\nb"}"#) == .failure(.init(400, "bad-request")), "press: a name with a line break")
 expect(parse("POST", "{\"press\": \"\(String(repeating: "a", count: 256))\"}") == .failure(.init(400, "bad-request")), "press: a name of 256 characters")
-let mode = #"{"mode": {"device": "AirPods Pro - Find My", "group": "Listening Mode", "option": "Adaptive"}}"#
+let mode = #"{"mode": {"device": "AirPods Pro", "group": "Listening Mode", "option": "Adaptive"}}"#
 expect(parse("POST", mode) == .success(.mode(device: pods, group: "Listening Mode", option: "Adaptive")), "POST mode: a device, a group and an option")
 for bad in [#"{"mode": {"device": "AirPods", "group": "Listening Mode"}}"#,
             #"{"mode": {"device": "AirPods", "group": "Listening Mode", "option": "Adaptive", "level": 1}}"#,
@@ -184,12 +186,14 @@ for bad in [#"{"mode": {"device": "AirPods", "group": "Listening Mode"}}"#,
             #"{"mode": ["AirPods", "Listening Mode", "Adaptive"]}"#] {
     expect(parse("POST", bad) == .failure(.init(400, "bad-request")), "mode refused: \(bad)")
 }
-expect(parse("POST", #"{"balance": 0.25}"#) == .success(.balance(0.25)), "POST balance")
+let balance = #"{"balance": {"value": 0.25, "output": "display-speakers-uid"}}"#
+expect(parse("POST", balance) == .success(.balance(0.25, output: "display-speakers-uid")), "POST balance, of the output the panel showed it for")
+expect(parse("POST", #"{"balance": 0.25}"#) == .failure(.init(400, "bad-request")), "balance: without its output, refused")
 expect(parse("POST", #"{"allow": true}"#) == .success(.allow), "POST allow")
 expect(parse("POST", #"{"allow": "yes"}"#) == .failure(.init(400, "bad-request")), "allow: only true")
-expect(parse("POST", #"{"balance": 1.5}"#) == .failure(.init(400, "bad-request")), "balance: outside 0...1")
-expect(parse("POST", #"{"balance": true}"#) == .failure(.init(400, "bad-request")), "balance: true is no number")
-expect(parse("POST", #"{"read": true, "press": "Living Room"}"#) == .failure(.init(400, "bad-request")), "two keys: refused")
+expect(parse("POST", #"{"balance": {"value": 1.5, "output": "display-speakers-uid"}}"#) == .failure(.init(400, "bad-request")), "balance: outside 0...1")
+expect(parse("POST", #"{"balance": {"value": true, "output": "display-speakers-uid"}}"#) == .failure(.init(400, "bad-request")), "balance: true is no number")
+expect(parse("POST", #"{"read": true, "press": "Kitchen"}"#) == .failure(.init(400, "bad-request")), "two keys: refused")
 expect(parse("POST", #"["read"]"#) == .failure(.init(400, "bad-request")), "a body that is no object: refused")
 expect(parse("POST") == .failure(.init(400, "bad-request")), "POST without a body: refused")
 
@@ -203,9 +207,9 @@ func background(_ method: String, _ b: String? = nil) -> (Int, String) {
 }
 expect(background("GET").0 == 200 && asked == 0, "GET: the state, also for a VM in the background, without asking who is in front")
 expect(background("POST", #"{"read": true}"#) == (409, "not-front"), "a VM in the background cannot read the list")
-expect(background("POST", #"{"press": "Living Room"}"#) == (409, "not-front"), "nor press a device")
+expect(background("POST", #"{"press": "Kitchen"}"#) == (409, "not-front"), "nor press a device")
 expect(background("POST", mode) == (409, "not-front"), "nor switch a mode")
-expect(background("POST", #"{"balance": 0.5}"#) == (409, "not-front"), "nor set the balance")
+expect(background("POST", balance) == (409, "not-front"), "nor set the balance")
 expect(background("POST", #"{"allow": true}"#) == (409, "not-front"), "nor open the Mac's settings")
 expect(background("POST", #"{"nonsense": 1}"#) == (400, "bad-request"), "a bad request is a bad request, in front or not")
 expect(parse("PUT") == .failure(.init(405, "method")), "another method: refused")
@@ -219,16 +223,17 @@ expect(some["output"] as? String == "BuiltInSpeakerDevice", "the output's CoreAu
 expect((some["balance"] as? [String: Any])?["value"] as? NSNumber == NSDecimalNumber(string: "0.563")
        && (some["balance"] as? [String: Any])?["settable"] as? Bool == true, "the balance, rounded to three places")
 expect(String(decoding: try! JSONSerialization.data(withJSONObject: SoundGuest.devices(onHomePod.suffix(1)), options: [.sortedKeys]), as: UTF8.self)
-       == #"[{"name":"Living Room","selected":true}]"#, "a device in the answer: its name and its checkmark, and no modes without them")
+       == #"[{"name":"Kitchen","selected":true}]"#, "a device in the answer: its name and its checkmark, and no modes without them")
 expect(String(decoding: try! JSONSerialization.data(withJSONObject: SoundGuest.devices(Array(SoundList.rows(withAirPods)[2...2])), options: [.sortedKeys]), as: UTF8.self)
        == #"[{"modes":[{"options":[{"enabled":true,"selected":true,"title":"Transparency"},{"enabled":true,"selected":false,"title":"Adaptive"},"#
         + #"{"enabled":true,"selected":false,"title":"Noise Cancellation"}],"title":"Listening Mode"},"#
         + #"{"options":[{"enabled":false,"selected":false,"title":"Not Available"}],"title":"Spatial Audio"},"#
         + #"{"options":[{"enabled":true,"selected":true,"title":"Off"},{"enabled":true,"selected":false,"title":"On"}],"title":"Conversation Awareness"}],"#
-        + #""name":"AirPods Pro - Find My","selected":true}]"#,
+        + #""name":"AirPods Pro","selected":true}]"#,
        "the AirPods in the answer: their modes as macOS's groups, each option with its checkmark and whether it is offered")
 for (failure, code) in [(SoundPicker.Failure.notTrusted, "accessibility"), (.open, "busy"), (.unsupported("why"), "unsupported"),
-                        (.noDevice("Kitchen"), "no-device"), (.noOption, "no-option"), (.interrupted, "interrupted")] {
+                        (.noDevice("Kitchen"), "no-device"), (.noOption, "no-option"), (.interrupted, "interrupted"),
+                        (.notFront, "not-front"), (.unchanged, "unchanged")] {
     let r = SoundGuest.refusal(failure)
     expect(r.code == code && SoundGuest.error(code) != SoundGuest.error("method"), "\(failure): \(r.status) \(code), with a text of its own")
 }

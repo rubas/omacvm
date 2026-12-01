@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Mac's sound for the VM's audio panel (ADR 0075): GET or POST
+/// The Mac's sound for the VM's audio panel (ADR 0076): GET or POST
 /// /omacvm/app/sound on the VM's control port. The app answers it itself, as
 /// it does /omacvm/app/extra-brightness: what OmacVM Bridge's /audio does not
 /// have, the AirPlay speakers of Control Center's Sound list (SoundPicker)
@@ -9,10 +9,13 @@ import Foundation
 ///   GET                        {"accessibility", "output", "balance"}
 ///   POST {"read": true}        the list: + {"devices": [{"name", "selected", "modes"?}], "ms"}
 ///   POST {"press": NAME}       presses that device's row, answers the list once macOS is done
+///                              ("unchanged" when the speaker did not connect)
 ///   POST {"mode": {"device": NAME, "group": TITLE, "option": TITLE}}
 ///                              presses that option of the device's modes,
 ///                              answers the list once macOS has selected it
-///   POST {"balance": 0...1}    0 left, 0.5 centre, 1 right
+///   POST {"balance": {"value": 0...1, "output": UID}}
+///                              0 left, 0.5 centre, 1 right, of that output
+///                              only: the one the panel showed it for
 ///   POST {"allow": true}       opens the Mac's Accessibility settings, where
 ///                              the person turns OmacVM on (macOS lists it
 ///                              there once it has asked, which this does)
@@ -46,7 +49,7 @@ public enum SoundGuest {
         case read
         case press(String)
         case mode(device: String, group: String, option: String)
-        case balance(Double)
+        case balance(Double, output: String)
         case allow
     }
 
@@ -76,7 +79,10 @@ public enum SoundGuest {
            let device = text(m["device"]), let group = text(m["group"]), let option = text(m["option"]) {
             return .mode(device: device, group: group, option: option)
         }
-        if let v = o["balance"] as? NSNumber, !isBool(v), (0...1).contains(v.doubleValue) { return .balance(v.doubleValue) }
+        if let b = o["balance"] as? [String: Any], b.count == 2, let v = b["value"] as? NSNumber, !isBool(v),
+           (0...1).contains(v.doubleValue), let output = text(b["output"]) {
+            return .balance(v.doubleValue, output: output)
+        }
         return nil
     }
 
@@ -98,12 +104,14 @@ public enum SoundGuest {
         case .noDevice: return Refusal(409, "no-device")
         case .noOption: return Refusal(409, "no-option")
         case .interrupted: return Refusal(409, "interrupted")
+        case .notFront: return Refusal(409, "not-front")
+        case .unchanged: return Refusal(409, "unchanged")
         }
     }
 
     public static func error(_ code: String) -> String {
         switch code {
-        case "bad-request": return "send {\"read\": true}, {\"press\": NAME}, {\"mode\": {\"device\": NAME, \"group\": TITLE, \"option\": TITLE}}, {\"balance\": 0...1} or {\"allow\": true}"
+        case "bad-request": return "send {\"read\": true}, {\"press\": NAME}, {\"mode\": {\"device\": NAME, \"group\": TITLE, \"option\": TITLE}}, {\"balance\": {\"value\": 0...1, \"output\": UID}} or {\"allow\": true}"
         case "not-front": return "only while this VM's window is in front"
         case "accessibility": return "OmacVM is not allowed under Accessibility on the Mac"
         case "busy": return "Control Center is open on the Mac, or OmacVM is still at the last request"
@@ -111,7 +119,8 @@ public enum SoundGuest {
         case "no-device": return "macOS does not list that device now"
         case "no-option": return "macOS does not offer that option of the device now"
         case "interrupted": return "Control Center closed before macOS was done"
-        case "no-balance": return "this output has no balance that can be set"
+        case "unchanged": return "macOS did not switch: the speaker did not connect, or the mode stayed"
+        case "no-balance": return "the Mac's output is another one now, or has no balance that can be set"
         default: return "GET or POST"
         }
     }
@@ -139,9 +148,10 @@ public enum SoundGuest {
 }
 
 /// Answers SoundGuest's requests on this Mac. One Control Center session at
-/// a time: a request during one is refused.
+/// a time, whichever VM asks, as the Mac has one Control Center: a request
+/// during one is refused.
 public final class SoundService: @unchecked Sendable {
-    private let lock = NSLock()
+    private static let lock = NSLock()
     private let picker = SoundPicker()
     private let log: (String) -> Void
 
@@ -160,21 +170,21 @@ public final class SoundService: @unchecked Sendable {
             guard front() else { return refuse(SoundGuest.Refusal(409, "not-front")) }
             if !SoundPicker.trusted { SoundPicker.askAccess() }
             return (200, state())
-        case .success(.balance(let value)):
+        case .success(.balance(let value, let output)):
             guard front() else { return refuse(SoundGuest.Refusal(409, "not-front")) }
-            guard SoundOutput.setBalance(value) else { return refuse(SoundGuest.Refusal(409, "no-balance")) }
+            guard SoundOutput.setBalance(value, output: output) else { return refuse(SoundGuest.Refusal(409, "no-balance")) }
             return (200, state())
         case .success(.read):
-            return list("read the Sound list") { try picker.read() }
+            return list("read the Sound list") { try picker.read(front: front) }
         case .success(.press(let name)):
-            return list("pressed \(name)") { try picker.press(name) }
+            return list("pressed \(name)") { try picker.press(name, front: front) }
         case .success(.mode(let device, let group, let option)):
-            return list("\(device): \(group) \(option)") { try picker.mode(device: device, group: group, option: option) }
+            return list("\(device): \(group) \(option)") { try picker.mode(device: device, group: group, option: option, front: front) }
         }
 
         func list(_ what: String, _ work: () throws -> (elements: [SoundElement], took: Double)) -> (Int, [String: Any]) {
-            guard lock.try() else { return refuse(SoundGuest.refusal(.open)) }
-            defer { lock.unlock() }
+            guard Self.lock.try() else { return refuse(SoundGuest.refusal(.open)) }
+            defer { Self.lock.unlock() }
             guard front() else { return refuse(SoundGuest.Refusal(409, "not-front")) }
             do {
                 let (elements, took) = try work()

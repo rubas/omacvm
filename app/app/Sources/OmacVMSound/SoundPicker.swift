@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 
 /// Control Center's Sound list, read and pressed through Accessibility
-/// (ADR 0075). macOS has no public API for the AirPlay speakers of the Mac's
+/// (ADR 0076). macOS has no public API for the AirPlay speakers of the Mac's
 /// own sound output (AVRouting's system context and MediaPlayer's routing
 /// controller need Apple's entitlements), and Control Center's list differs
 /// from what Bonjour finds (a Mac that receives AirPlay is not in it). So the
@@ -32,6 +32,10 @@ public final class SoundPicker {
         case noOption
         /// Control Center closed while the app worked in it (a click elsewhere).
         case interrupted
+        /// The VM's window was no longer in front when Control Center would open.
+        case notFront
+        /// macOS did not switch: the speaker did not connect, or the mode stayed.
+        case unchanged
     }
 
     public static var trusted: Bool { AXIsProcessTrusted() }
@@ -52,8 +56,7 @@ public final class SoundPicker {
     static let menuBarAgent = "com.apple.MenuBarAgent"
     static let menuExtra = "com.apple.menuextra.controlcenter"
     static let soundToggle = "controlcenter-airplay"
-    /// How long macOS may take to connect a speaker before the app closes
-    /// Control Center and answers with the list as it is.
+    /// How long macOS may take to connect a speaker.
     static let connectLimit = 15.0
     /// How long macOS may take to select a mode (AirPods: 0.5 s).
     static let modeLimit = 5.0
@@ -61,34 +64,39 @@ public final class SoundPicker {
     public init() {}
 
     // MARK: Sessions
+    // `front`: the VM's window is the app in front, asked again right before
+    // Control Center opens.
 
     /// The list as Control Center shows it now, with the modes of the device
     /// that plays.
-    public func read() throws -> (elements: [SoundElement], took: Double) {
-        try session { details in try details.settledWithModes() }
+    public func read(front: () -> Bool) throws -> (elements: [SoundElement], took: Double) {
+        try session(front: front) { details in try details.settledWithModes() }
     }
 
     /// What the Sound module shows once its list is open, unchecked, for
     /// `OmacVM --sound tree` (SoundWindow.shown).
     func tree() throws -> [SoundElement] {
-        try session { details in try details.shown() }.elements
+        try session(front: { true }) { details in try details.shown() }.elements
     }
 
     /// Presses the device's row as a click in Control Center does, and waits
     /// until macOS is done with it: the row's checkmark changed (macOS takes
     /// the old output's checkmark away first and sets the new one once the
-    /// speaker is connected), or macOS gave up and the list is as before.
-    public func press(_ name: String) throws -> (elements: [SoundElement], took: Double) {
-        try session { details in
+    /// speaker is connected), or macOS gave up and the list is as before,
+    /// which is `unchanged`.
+    public func press(_ name: String, front: () -> Bool) throws -> (elements: [SoundElement], took: Double) {
+        try session(front: front) { details in
             let before = SoundList.rows(try details.settled())
             guard before.contains(where: { $0.name == name }) else { throw Failure.noDevice(name) }
             try details.press { $0.firstIndex { $0.identifier == SoundList.rowPrefix + name && $0.role == SoundList.rowRole } }
             var moved = false
-            return try details.wait(limit: Self.connectLimit) { now in
+            let after = try details.wait(limit: Self.connectLimit) { now in
                 let rows = SoundList.rows(now)
                 if SoundList.playing(rows) != SoundList.playing(before) { moved = true }
                 return SoundList.pressDone(name, before: before, now: rows, moved: moved)
             }
+            guard SoundList.switched(name, before: before, now: SoundList.rows(after)) else { throw Failure.unchanged }
+            return after
         }
     }
 
@@ -98,21 +106,24 @@ public final class SoundPicker {
     /// press, so every element is found again after it. An option that is
     /// selected already is not pressed: a press can also take a checkmark
     /// away, as on a device's row.
-    public func mode(device: String, group: String, option: String) throws -> (elements: [SoundElement], took: Double) {
-        try session { details in
+    public func mode(device: String, group: String, option: String, front: () -> Bool) throws -> (elements: [SoundElement], took: Double) {
+        try session(front: front) { details in
             let before = try details.settledWithModes()
             let rows = SoundList.rows(before)
             guard rows.contains(where: { $0.name == device }) else { throw Failure.noDevice(device) }
             guard let now = SoundList.option(rows, device: device, group: group, option: option), now.enabled else { throw Failure.noOption }
             if now.selected { return before }
             try details.press { SoundList.optionIndex($0, device: device, group: group, option: option) }
-            return try details.wait(limit: Self.modeLimit) {
-                SoundList.option(SoundList.rows($0), device: device, group: group, option: option)?.selected == true
+            func selected(_ list: [SoundElement]) -> Bool {
+                SoundList.option(SoundList.rows(list), device: device, group: group, option: option)?.selected == true
             }
+            let after = try details.wait(limit: Self.modeLimit, selected)
+            guard selected(after) else { throw Failure.unchanged }
+            return after
         }
     }
 
-    private func session(_ work: (Details) throws -> [SoundElement]) throws -> (elements: [SoundElement], took: Double) {
+    private func session(front: () -> Bool, _ work: (Details) throws -> [SoundElement]) throws -> (elements: [SoundElement], took: Double) {
         guard Self.trusted else { throw Failure.notTrusted }
         guard let cc = NSRunningApplication.runningApplications(withBundleIdentifier: Self.controlCenter).first else {
             throw Failure.unsupported("Control Center is not running")
@@ -123,13 +134,17 @@ public final class SoundPicker {
         guard open.isEmpty else { throw Failure.open }
         guard let extra = Self.extra(app) else { throw Failure.unsupported("no Control Center in the menu bar") }
         let away = Self.offScreen()
+        // Control Center takes the keyboard of the app in front: never another app's.
+        guard front() else { throw Failure.notFront }
         let start = ProcessInfo.processInfo.systemUptime
         guard AXUIElementPerformAction(extra, kAXPressAction as CFString) == .success else {
             throw Failure.unsupported("Control Center did not open")
         }
         // From here Control Center is open, or opening: it is closed on every way out.
-        defer { Self.close(app, extra) }
+        var home: CFTypeRef?
+        defer { Self.close(app, extra, home: home) }
         guard let window = AX.wait(2, { AX.windows(app)?.first }) else { throw Failure.unsupported("Control Center did not open") }
+        home = AX.attr(window, kAXPositionAttribute)
         AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, away)
         let details = Details(app: app, window: window, away: away)
         guard let toggle = AX.wait(2, { AX.find(window, identifier: Self.soundToggle) }) else {
@@ -143,7 +158,7 @@ public final class SoundPicker {
             throw Failure.unsupported("the Sound module has no list")
         }
         let elements = try work(details)
-        Self.close(app, extra)
+        Self.close(app, extra, home: home)
         return (elements, ProcessInfo.processInfo.systemUptime - start)
     }
 
@@ -176,8 +191,10 @@ public final class SoundPicker {
 
     /// A press of the menu bar item goes one page back (the list, then the
     /// modules), then closes Control Center. Done only once Control Center
-    /// says it has no window: no answer is not that, and is asked again.
-    private static func close(_ app: AXUIElement, _ extra: AXUIElement) {
+    /// says it has no window: no answer is not that, and is asked again. A
+    /// window that is still open keeps the Mac's keyboard, so it goes back
+    /// where macOS showed it (`home`), for the person to see and close.
+    private static func close(_ app: AXUIElement, _ extra: AXUIElement, home: CFTypeRef?) {
         for _ in 0..<6 {
             guard let windows = AX.windows(app) else { usleep(300_000); continue }
             guard let window = windows.first else { return }
@@ -188,6 +205,9 @@ public final class SoundPicker {
                 guard let first = w.first else { return true }
                 return (AX.find(first, identifier: SoundList.title) != nil) != list ? true : nil
             }
+        }
+        if let home, let window = AX.windows(app)?.first {
+            AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, home)
         }
     }
 
@@ -329,10 +349,21 @@ enum AX {
         return names as? [String] ?? []
     }
 
+    /// At most this many elements per read: Control Center's Sound list has
+    /// a few hundred; more is not the list this code knows (and the answer
+    /// to the VM stays small).
+    static let maxElements = 2000
+
     static func walk(_ e: AXUIElement, _ depth: Int, _ visit: (AXUIElement, Int) -> Void) {
-        guard depth < 24 else { return }
+        var seen = 0
+        walk(e, depth, &seen, visit)
+    }
+
+    private static func walk(_ e: AXUIElement, _ depth: Int, _ seen: inout Int, _ visit: (AXUIElement, Int) -> Void) {
+        guard depth < 24, seen < maxElements else { return }
+        seen += 1
         visit(e, depth)
-        for c in children(e) { walk(c, depth + 1, visit) }
+        for c in children(e) { walk(c, depth + 1, &seen, visit) }
     }
 
     static func find(_ root: AXUIElement, identifier: String, depth: Int = 0) -> AXUIElement? {

@@ -21,10 +21,10 @@ off, with and without a frame after it, and a first tick a second late
 Applies after omacvm-cocoa-present-tiles.patch and qemu-cocoa-gl-present-trim.patch,
 before omacvm-cocoa-no-app-nap.patch.
 diff --git a/ui/cocoa.m b/ui/cocoa.m
-index c5aa25a..12f1617 100644
+index 6218ad7..62a9861 100644
 --- a/ui/cocoa.m
 +++ b/ui/cocoa.m
-@@ -10704,16 +10704,16 @@ static void present_frame_absorb(PresentFrame *newer, PresentFrame *older)
+@@ -11228,16 +11228,16 @@ static void present_frame_absorb(PresentFrame *newer, PresentFrame *older)
  }
  
  /*
@@ -47,7 +47,7 @@ index c5aa25a..12f1617 100644
          present_frame_absorb(next, older);
      } else {
          present_frame_absorb(older, &present_pend);
-@@ -11168,6 +11168,11 @@ static bool cocoa_gl_present_vsync(double T)
+@@ -11692,6 +11692,11 @@ static bool cocoa_gl_present_vsync(double T)
      }
      present_sync.win_ticks++;
      present_sync.ticks++;
@@ -59,7 +59,7 @@ index c5aa25a..12f1617 100644
      if (present_sync.queued) {
          /*
           * Input is coming: frames that wait behind a newer one are old news
-@@ -11261,8 +11266,9 @@ static bool cocoa_gl_present_vsync(double T)
+@@ -11785,8 +11790,9 @@ static bool cocoa_gl_present_vsync(double T)
          present_sync.merge =
              present_sync.win_flushes > present_sync.win_ticks * 5 / 4;
          if (!present_fixed && present_sync.win_gap2 >= PRESENT_CLOSE_S &&

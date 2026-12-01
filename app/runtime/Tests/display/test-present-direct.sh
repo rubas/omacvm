@@ -57,11 +57,11 @@ wiring() {
   chk "the first-frame depth hold runs before the direct present" order "$present" \
     'int first = omacvm_hf_first(' 'if (gsurf) {'
   chk "the first-frame depth hold compares against direct frames' depth" has "$present" \
-    'present_direct_have_depth'
-  chk "direct present records its frame's depth" has "$direct" \
-    'present_direct_deep = deep;'
+    'bool shown = present_direct_deep >= 0 || present_surf[0] != NULL;'
+  chk "direct present records its frame's depth" has "$present" \
+    'present_direct_deep = gdeep;'
   chk "a drawn frame clears direct depth tracking" has "$present" \
-    'present_direct_have_depth = false;'
+    'present_direct_deep = -1;'
   chk "(kept) the present after a tick runs for a whole frame" order "$bh" 'if (qatomic_read(&present_tiles_full)) {' 'gl_dirty = true;'
   chk "(kept) a shown frame schedules the present after the tick" order "$vsync" 'present_frame_show(&show);' 'qemu_bh_schedule(present_bh);'
   trims=$(grep -cF 'present_frame_skip(&present_sync.queue[0], present_sync.queued > 1 ?' <<<"$vsync")

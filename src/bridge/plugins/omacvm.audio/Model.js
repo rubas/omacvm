@@ -144,6 +144,16 @@ function outputStops(outputs, airplay) {
   return stops
 }
 
+// Where a stop of an earlier list is in a new one: the same row, by name, and
+// the same group of its modes, by title; -1 once it is gone.
+function stopIndex(stops, stop) {
+  var group = stop.group ? stop.group.title : null
+  for (var i = 0; i < stops.length; i++) {
+    if (stops[i].row.name === stop.row.name && (stops[i].group ? stops[i].group.title : null) === group) return i
+  }
+  return -1
+}
+
 // Where the cursor lands in a group: on the option macOS has selected, else
 // on the first it offers; delta walks the options it offers from `from`.
 function optionCursor(group, from, delta) {
@@ -200,6 +210,7 @@ function soundFailureText(code) {
   if (code === "busy") return "Close Control Center and try again"
   if (code === "no-device") return "That speaker is no longer available"
   if (code === "no-option") return "That mode isn't available right now"
+  if (code === "unchanged") return "The Mac didn't switch, try again"
   if (code === "interrupted") return "A click interrupted us, try again"
   return "We couldn't read the Mac's speakers"
 }
@@ -219,6 +230,7 @@ if (typeof module !== "undefined") {
     deviceRows: deviceRows,
     outputLists: outputLists,
     outputStops: outputStops,
+    stopIndex: stopIndex,
     optionCursor: optionCursor,
     listRead: listRead,
     listAnswered: listAnswered,

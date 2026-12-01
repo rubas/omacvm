@@ -44,8 +44,10 @@ Item {
   // one may have read the state before the reason for the new one.
   property bool refreshAgain: false
 
-  // Until the app echoes it back, the panel shows the balance asked for.
+  // Until the app echoes it back, the panel shows the balance asked for. The
+  // app sets it only while the output it was asked for still plays.
   property real pendingBalance: -1
+  property string pendingOutput: ""
   readonly property real balanceValue: pendingBalance >= 0 ? pendingBalance : (balance ? balance.value : 0.5)
 
   readonly property var command: ["/usr/bin/env", "/usr/local/bin/omacvm", "sound"]
@@ -93,6 +95,7 @@ Item {
   function setBalance(v) {
     if (!balance || !balance.settable) return
     pendingBalance = Math.max(0, Math.min(1, v))
+    pendingOutput = output
     balanceSend.restart()
   }
 
@@ -158,7 +161,7 @@ Item {
     onTriggered: {
       if (balanceProc.running) { restart(); return }
       if (sound.pendingBalance < 0) return
-      balanceProc.command = sound.command.concat(["balance", String(Math.round(sound.pendingBalance * 100)), "--json"])
+      balanceProc.command = sound.command.concat(["balance", String(Math.round(sound.pendingBalance * 100)), sound.pendingOutput, "--json"])
       balanceProc.running = true
     }
   }
