@@ -19,9 +19,10 @@
 (* cocoa_gl_present_vsync), and omacvm-cocoa-present-skipped-last.patch    *)
 (* (a drawn frame that a tick skips last).                                 *)
 (*                                                                         *)
-(* Abstractions: every frame is a direct frame (the guest's buffers are    *)
-(* IOSurfaces): drawn frames and their tiles are out, so a skipped frame   *)
-(* never has a tile frame after it. A tick with nothing queued shows a     *)
+(* Abstractions: every frame is a direct frame (Show frames directly on,   *)
+(* the guest's buffers IOSurfaces, each scanout the whole buffer): drawn   *)
+(* frames and their tiles are out, so a skipped frame never has a tile     *)
+(* frame after it. A tick with nothing queued shows a                      *)
 (* drawn frame waiting in present_pend; with Fix no direct frame waits     *)
 (* there, so that step is left out. "how" is the present's filter and HDR  *)
 (* (present_direct_last_how). Each action is one locked step of the code;  *)
@@ -38,7 +39,7 @@
 (* unlinked show make after present_lock: both actions here show under the *)
 (* lock.                                                                   *)
 (*                                                                         *)
-(* Last matched these patches at #35.                                      *)
+(* Last matched these patches at #54.                                      *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
