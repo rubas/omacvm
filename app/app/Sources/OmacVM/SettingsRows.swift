@@ -418,6 +418,27 @@ struct PresentTilesRow: View {
     }
 }
 
+/// Show frames directly (Settings.presentDirect, experimental, off by
+/// default; #864): read by each start of the VM.
+struct PresentDirectRow: View {
+    var tick = 0
+    /// nil in the Battery saver group (its top row has it).
+    var badge: String? = "experimental"
+    @State private var on = Settings.presentDirect
+
+    static let info = PresentDirectInfo.text
+
+    var body: some View {
+        SettingRow(title: "Show frames directly", badge: badge,
+                   subtitle: Settings.gpuSafeMode ? "Off while GPU safe mode is on." : "The VM's own picture goes on the window, without a copy. From the next start of the VM.",
+                   info: Self.info, probe: "present-direct") {
+            RowSwitch(title: "Show frames directly", isOn: $on, enabled: !Settings.gpuSafeMode)
+        }
+        .onChange(of: on) { _, v in if v != Settings.presentDirect { Settings.presentDirect = v } }
+        .onChange(of: tick) { _, _ in on = Settings.presentDirect }
+    }
+}
+
 /// The sound on its own thread (Settings.audioThread, on by default from
 /// 3.1.17): read by each start of the VM, so a change counts from the next one.
 struct SoundThreadRow: View {
@@ -641,6 +662,43 @@ struct KeyboardRow: View {
         // Red: first clear an old "control the computer" entry (KeyAccess.reset).
         if keyNote == .needsUser, preview == nil {
             KeyAccess.clearOldEntryOnce { refreshKeyNote() }
+        }
+    }
+}
+
+/// Mac key layout (#784, MacKeyLayout): XKB's Mac variant of this VM's
+/// layout or the PC one, in vm.env's KEYBOARD, which omacvm apply reads at
+/// the next Update VM. Shown only for a layout that has both.
+struct MacKeyLayoutRow: View {
+    @ObservedObject var state: AppState
+    @State private var error: String?
+    /// The layout this row wrote while the VM runs: it counts from the next Update VM.
+    @State private var changed = false
+
+    var body: some View {
+        if MacKeyLayout.hasChoice(state.config.keyboard) {
+            SettingRow(title: MacKeyLayout.title,
+                       subtitle: error ?? (changed ? MacKeyLayout.pending : MacKeyLayout.subtitle),
+                       subtitleIsError: error != nil, subtitleIsNote: error == nil && changed,
+                       info: MacKeyLayout.info, probe: "mac-key-layout") {
+                RowSwitch(title: MacKeyLayout.title,
+                          isOn: Binding(get: { MacKeyLayout.isMac(state.config.keyboard) }, set: set))
+            }
+            .onChange(of: state.config.folder) { _, _ in error = nil; changed = false }
+        }
+    }
+
+    private func set(_ mac: Bool) {
+        guard let kb = MacKeyLayout.keyboard(state.config.keyboard, mac: mac), kb != state.config.keyboard else { return }
+        var c = state.config
+        c.keyboard = kb
+        do {
+            try c.writeEnv(["KEYBOARD": MacKeyLayout.envValue(kb)])
+            state.config = c
+            changed = true
+            error = nil
+        } catch {
+            self.error = "Could not save: \(error.localizedDescription)"
         }
     }
 }

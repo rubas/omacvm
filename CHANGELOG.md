@@ -5,26 +5,12 @@ in more words.
 
 ## Unreleased
 
-- **Scroll momentum: Chrome scrolls as far as macOS again.** Chromium's field trial config, which
-  Chrome for Testing applies, turns on `WaylandUnscaledTouchpadScrolling`, and a two-finger scroll
-  then moved the page a fifth of what macOS moves it. Scroll momentum now turns that feature off in
-  the flags files where it puts `--disable-smooth-scrolling` (restart Chromium once). T3 Code, an
-  Electron app, gets the scroll factor of the other Chromium-based apps: it scrolled 3.7 times as
-  far as macOS.
 - **Keyboard access: OmacVM is in the list by itself.** Allow… asked macOS with a request that no
   list of Privacy & Security shows (macOS 27.2: OmacVM was in no list, and had to be added with +).
   OmacVM now asks with Accessibility's own request, so macOS lists OmacVM under Accessibility
   ("Device Control and Data Access" on macOS 27.2), switched off, and you only turn it on. It asks at
   each start of a VM too while macOS refuses the VM's key tap; the dialog holds no start. A grant
   that works is kept as before, and a further click on Allow… changes nothing.
-- **The Mac's own cursor as the VM's pointer** (hidden, off: `defaults write org.omacvm.app
-  macPointer -bool true`). The setting has been in the app since 3.2 and did nothing, because
-  Hyprland could not put its pointer on a virtual GPU's cursor plane. Now the VM builds Omarchy's
-  aquamarine again with a patch that sends the pointer's hotspot, and uses it only in a start with
-  the setting. The pointer then moves as the Mac's cursor does, without waiting for the VM, and
-  looks the same. To switch it on: the setting, start the VM, Update VM, start it again. Dragged
-  windows follow the pointer a little later than before. `omacvm check` has a "Mac pointer" line;
-  ADR 0074.
 - **A disk of its own for your home folder** (off by default). `omacvm build --home-gb N` builds a
   VM whose `/home` is a second disk, `data.img`, on xfs; the system stays on btrfs with its update
   snapshots. btrfs copies a block before it changes it and compresses what it writes, which costs
@@ -35,6 +21,105 @@ in more words.
   Change…); xfs cannot shrink. `omacvm check` has a "home disk" line. Only for VMs built here
   with the option: other VMs, prebuilt VMs and the app's own setup are as before; the steps for a
   VM you have are in docs/routes/app.md.
+
+## 3.6.1
+
+Apple Watch for Touch ID, AirPlay and headphone modes in the Audio panel, and a few fixes.
+All need the app update; the guest parts come with Update VM.
+
+- **Touch ID takes your Apple Watch** (#865, by @rubas): sudo, polkit and 1Password in the VM
+  also accept a double-click on an Apple Watch that may approve for the Mac, also with the lid
+  closed. With the lid closed and no watch, the VM now says so and asks for your password.
+- **AirPlay, headphone modes and balance in the Audio panel** (#862, by @rubas): the panel lists
+  the Mac's AirPlay speakers and TVs, shows AirPods' modes (Transparency, Noise Cancellation,
+  Spatial Audio and so on) and a balance slider when the output has one. AirPlay and modes need
+  OmacVM allowed under Accessibility; OmacVM opens Control Center out of sight for about a second
+  to read or switch, and keys typed in that second do not reach the VM. The panel is calmer too.
+- **omacvm build skips names that are taken** (#868, by @d521bb85): a folder left by a stopped
+  build counts as taken, so the build picks the next free name instead of stopping after the
+  questions. The folder stays as it is.
+- **The end of a scroll always shows** (#866, by @rubas): the last frame of a scroll or the last
+  lines a terminal printed no longer stay hidden until the VM draws again.
+- **Omanotch: a quick drag reorders** (#867, by @rubas): a quick drag of an icon along the strip
+  beside the notch no longer turns into a click where it ends.
+- **Show frames directly (experimental)** (#864, by @rubas): a new switch in Battery saver, off by
+  default. With it on, the VM's frames go on the window without a copy on the Mac's GPU first. No
+  saving measured yet. Not yet tested with HDR on an XDR display or on M1 and M2 Macs.
+
+## 3.6.0
+
+The Mac's own pointer on Omarchy, Mac key layouts for new VMs, dragging icons in the notch strip,
+and two new switches for Macs that have the hardware: the Apple logo's light and touch displays.
+All need the app update; the guest parts come with Update VM.
+
+- **The Mac's own cursor as the VM's pointer** (#821, by @rubas; hidden, off: `defaults write
+  org.omacvm.app macPointer -bool true`). With it on, Update VM builds Omarchy's aquamarine with a
+  patch that sends the pointer's hotspot (Omarchy's recipe, pinned by commit and checksum), and the
+  pointer moves exactly as the Mac's cursor does. A system update never breaks the desktop: the VM
+  runs Omarchy's own library until the next Update VM, and nothing is built once Omarchy's own
+  aquamarine has the fix. `omacvm check` has a "Mac pointer" line.
+- **Mac key layouts** (#784, reported by @epicoun): a new VM on a German, Swiss, French, British,
+  Italian, Dutch, Portuguese, Swedish, Danish, Finnish or Icelandic Mac types with the Mac's own
+  layout (Option-L for @ on German). The left Option key stays Alt for Omarchy's shortcuts.
+  Existing VMs type as before; the new "Mac key layout" row under Input switches them at the next
+  Update VM.
+- **Omanotch: drag icons along the strip** (#849, reported by @dandomin): on Omarchy 4.5, hold an
+  icon in the strip beside the notch and drag it to reorder it, as on the bar itself.
+- **The Apple logo's light** (#844, #845, by @rubas): on a MacBook Pro with a lit Apple logo,
+  `omacvm-logo` in the VM sets it to macOS's own (`auto`), `off`, steady (`on 1-100`) or breathing
+  (`breathe 6-30` a minute). Dark while the display sleeps, macOS's again once no VM runs. Off by
+  default; the switch under Display shows only on a Mac with the lit logo.
+- **Touch display (experimental)** (#847, by @mlamoure): on a Mac with a touch display, a switch
+  under Input passes it to the VM: tap to click, move to scroll, hold and move to drag, hold and
+  lift for a right click, pinch to zoom in apps that know touch screens. Off by default; shown only
+  on a Mac with a touch display. Not tested on a touch display by us yet.
+
+## 3.5.2
+
+A desktop fix for Omarchy 4.0 VMs after their next system update, no flash at the HDR switch,
+brightness that stays put after sleep, a login fix for new VMs, and gesture fixes for the newest
+MacBook Pros.
+
+- **Omarchy 4.0 VMs keep their desktop after a system update that brings Mesa 26.3** (#857, #858).
+  Mesa 26.3 asks the Mac for the memory layout of shared images, but only when the Mac says it can
+  give one. OmacVM said so by mistake and then refused the question, so the desktop's GPU contexts
+  were lost at every start and the screen stayed black. OmacVM no longer says so. Forcing Zink on
+  X11 under Mesa 26.3 could also stop the VM; that app now gets an error and the VM keeps running.
+  Needs the app update.
+- **HDR only in full screen: no flash at the switch.** When the VM's display switched between SDR
+  and HDR (leaving or entering full screen), one black frame showed: Hyprland's first frame after
+  the switch was not drawn yet. OmacVM now keeps the last picture until the VM's next frame (at
+  most 200 ms). Needs the app update.
+- **Brightness after sleep**: after the Mac or its display woke, the brightness could run to full
+  bright or full dark, and the brightness keys seemed stuck until it was set in macOS. OmacVM Bridge
+  repeated a held brightness key until the key's release came, and a release lost around a wake
+  let it run through the whole range. A held key now repeats only while the keyboard still reads it
+  down; sleep, wake and the lock screen end any held key; a key on a sleeping display is left to
+  macOS. Needs the app update.
+- **Login on a new VM** (#837, reported by @xa4): a VM made with "Build it yourself" had no saved
+  user for the login screen, and Omarchy's login screen has no user name field, so no password
+  worked with autologin off. Setting up the VM now saves its user when none is saved; an existing
+  VM gets it at its next Update VM, and `omacvm check` warns while it is missing.
+- **Omanotch: no window stays on the hidden NOTCH output** (#848, reported by @dandomin): windows
+  on a numbered workspace that landed on the notch output stayed there, out of sight. They now go
+  back to the built-in display, whatever the workspace is called.
+- **Gestures on the M5 MacBook Pro** (#838 and #839 by @mlamoure): its trackpad reports most
+  fingers in contact with no pressure, so four-finger swipes did nothing. A finger in contact now
+  counts whatever its pressure.
+- **Gestures: swiping on into the VM** (#841 and #842 by @mlamoure): a swipe from macOS's desktops
+  on into the VM's workspaces now carries on instead of bouncing until the fingers rest.
+- **Gestures: no late step after a swipe out** (#840 by @mlamoure): when you swiped again right
+  after a swipe out to macOS, the helper could move you a second time the wrong way.
+- **Gestures: the touch display is not a trackpad** (#846 by @mlamoure, part of #843): on a MacBook
+  Pro with the touch display, the helper no longer takes the display for a second trackpad.
+- **Scroll momentum: Chrome scrolls as far as macOS again** (#851 by @rubas). Chromium's field trial
+  config, which Chrome for Testing applies, turns on `WaylandUnscaledTouchpadScrolling`, and a
+  two-finger scroll then moved the page a fifth of what macOS moves it. Scroll momentum now turns
+  that feature off in the flags files where it puts `--disable-smooth-scrolling` (restart Chromium
+  once). T3 Code, an Electron app, gets the scroll factor of the other Chromium-based apps: it
+  scrolled 3.7 times as far as macOS.
+- **Omanotch check** (#850 by @rubas): when the bar copy's folder has no `Bar.qml`, `omacvm check`
+  says the copy is missing instead of "back".
 
 ## 3.5.1
 

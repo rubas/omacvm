@@ -185,7 +185,10 @@ VM runs, and goes back by itself when a new version does not start
   starts Chromium (`omacvm-chrome-webgpu`: Google Chrome) with its
   compositor on Vulkan, which Chrome needs before it gives pages the Mac's
   GPU for WebGPU; the normal Chromium entry stays as it is (that mode costs
-  WebGL about a fifth and decodes video on the CPU, and Chrome's other
+  more the larger the window: close to normal in a small window, less than
+  half the WebGL and scroll speed and about 40 % of a 60 fps video's frames
+  dropped in a full-size window on a large Retina display, as video decodes
+  on the CPU there (measured by @rubas, #863); and Chrome's other
   route, ANGLE on Vulkan, has no WebGL 2 on Venus); Firefox gets WebGPU on
   (`dom.webgpu.enabled`; Omarchy has no Firefox, it counts once you add
   it). `omacvm check` has a "WebGPU in Chromium" row.
@@ -201,7 +204,7 @@ VM runs, and goes back by itself when a new version does not start
   The VM gets OpenCL (rusticl on Zink), WebGPU in Firefox, and a
   "Chromium (WebGPU)" menu entry that starts Chromium with WebGPU on the
   Mac's GPU (the normal Chromium keeps its software WebGPU: its Vulkan mode
-  costs WebGL about a fifth), with OmacVM's own Mesa (pinned 26.2.4 with
+  costs more the larger the window, see above), with OmacVM's own Mesa (pinned 26.2.4 with
   five patches) in `/opt/omacvm-mesa`, and Vulkan whatever the Graphics
   setting. The first time the VM builds that Mesa: about 3 minutes on an M4
   Max and a 140 MB download (Mesa's source and Rust; Omarchy has LLVM and
@@ -551,7 +554,7 @@ the VM's SSH on `127.0.0.1:<port>`.
   and frame rate at 60 Hz (8-bit and HDR) and 120 Hz (HDR).
 - Mac pointer for the VM (experimental, off, no switch in the window yet:
   `defaults write org.omacvm.app macPointer -bool true`, from the VM's
-  next start; ADR 0074): Omarchy puts its pointer on virtio-gpu's cursor
+  next start; ADR 0075): Omarchy puts its pointer on virtio-gpu's cursor
   plane (Hyprland's hardware cursor) and QEMU makes that image the Mac's
   own cursor over the VM's windows, so the pointer moves with the Mac's
   cursor instead of waiting for a guest frame or QEMU's pointer layer, and
@@ -562,7 +565,8 @@ the VM's SSH on `127.0.0.1:<port>`.
   (Linux 6.8, DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT), and Omarchy's aquamarine
   (0.15.1, 0.16.0) does not. So the VM builds that aquamarine again with one
   patch (`src/app/guest/aquamarine/`: Omarchy's own recipe of the installed
-  version, `aquamarine-cursor-plane-hotspot.patch` on top, as a user id of
+  version, pinned by commit and sha256 in `recipes`,
+  `aquamarine-cursor-plane-hotspot.patch` on top, as a user id of
   its own; 3 to 10 minutes), keeps only the library in
   `/usr/local/lib/omacvm/aquamarine/<version>/`, and `omacvm-app-host` hands
   it to Hyprland only in a start that asks (`/run/omacvm/mac-pointer.env`,
@@ -570,9 +574,11 @@ the VM's SSH on `127.0.0.1:<port>`.
   `no_hardware_cursors` off). Omarchy's package stays as it is. To switch
   it on: the setting, a start of the VM, Update VM (`omacvm apply` builds
   the library in a start that asks; or `sudo omacvm-aquamarine-build` in the
-  VM before), and one more start. A pacman hook builds again after an
-  aquamarine update. Without a current build (not built yet, the build
-  failed, a version Omarchy's recipes do not have) the start runs Omarchy's
+  VM before), and one more start. After an aquamarine update the next
+  Update VM builds again (no pacman hook); once Omarchy's own aquamarine
+  sends the hotspots (omacom/omarchy-pkgs#2973) nothing is built and the
+  Mac pointer runs on it. Without a current build (not built yet, the build
+  failed, a version without a pin) the start runs Omarchy's
   aquamarine and Hyprland draws the pointer itself, also with "Pointer on
   its own layer" on: the two do not go together. `omacvm check` says which
   ("Mac pointer"). Until the guest's first image after a reset and with a

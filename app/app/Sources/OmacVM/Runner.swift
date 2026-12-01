@@ -242,8 +242,20 @@ final class Runner {
         // Drag and drop (drag-drop on only; docs/drag-and-drop.md): its port
         // and the read-only drop share after everything, the Mac folder too,
         // so turning it on or off moves no other device (DropPlan.finish).
-        return DropPlan.finish(arguments: a, on: links.dragDrop, folder: c.dropFolder.path, portSocket: q(c.dropPortSocket.path))
+        a = DropPlan.finish(arguments: a, on: links.dragDrop, folder: c.dropFolder.path, portSocket: q(c.dropPortSocket.path))
+        // A touch screen for the VM, only with the Touch display switch
+        // (experimental, off by default) on a Mac with one (#843): QEMU's
+        // window sends a pinch's two fingers to it (TouchDisplay). Last of
+        // all, so no other device moves with or without it; the VM finds it
+        // by what it is.
+        touchSetting = Settings.touchDisplay
+        touchScreen = TouchDisplay.wanted(setting: touchSetting)
+        return a + TouchDisplay.arguments(on: touchScreen)
     }
+
+    /// The VM's touch screen at this start (TouchDisplay).
+    private(set) var touchScreen = false
+    private var touchSetting = false
 
     /// The USB switch at this start (USBSwitch), and its qemu.log record.
     private(set) var usbOn = false
@@ -458,6 +470,8 @@ final class Runner {
         let missionControlPending = MissionControl.switchState.prepareStart(folder: c.folder)
         // Fewer animations switched in the window while it was stopped: the same way.
         let animationsPending = FewerAnimations.switchState.prepareStart(folder: c.folder)
+        // The Apple logo's light switched in the window while it was stopped: the same way.
+        let logoPending = LogoLight.switchState.prepareStart(folder: c.folder)
         // What of the Mac this start may use (its features), read once.
         links = MacLinks.load(folder: c.folder)
         // The strip beside the notch (NotchArea, #339): FullPanel only with the
@@ -482,6 +496,8 @@ final class Runner {
         extraBright = Settings.extraBrightnessStart()
         // Draw only what changed: one answer for the guest, QEMU and qemu.log.
         tiles = Settings.presentTilesStart()
+        // Show frames directly: one answer for QEMU and qemu.log.
+        direct = Settings.presentDirectStart()
         // Partial present: one answer for QEMU and qemu.log (not for HDR starts yet).
         partial = Settings.partialPresentStart(hdr: hdr.on)
         // Drag and drop: this app's side listens before QEMU starts (QEMU
@@ -535,6 +551,7 @@ final class Runner {
         if Settings.macShortcuts { env["OMACVM_MAC_SHORTCUTS"] = "1" }
         if !Settings.pointerStart { env["OMACVM_POINTER_START"] = "0" }
         if Settings.macPointer { env["OMACVM_HW_CURSOR"] = "1" }
+        env["OMACVM_TOUCH"] = TouchDisplay.environment(on: touchScreen)   // after arguments(), which decides it
         if !Settings.globeKeyToVM { env["OMACVM_GLOBE_KEY"] = "mac" }
         // Keyboard sharing apps see the keys before QEMU's tap (#350, omacvm-cocoa-keys-last.patch).
         ShareKeyboard.apply(Settings.shareKeyboard, to: &env)
@@ -659,6 +676,10 @@ final class Runner {
         if tiles.on {
             env["OMACVM_GL_PRESENT_TILES"] = env["OMACVM_GL_PRESENT_TILES"] == "check" ? "check" : "1"
         }
+        // Show frames directly (Settings.presentDirectStart, experimental; #864):
+        // virglrenderer makes the VM's screen buffers IOSurfaces and QEMU shows
+        // them as they are. Off (an inherited value too): every frame drawn as before.
+        env["OMACVM_GL_PRESENT_DIRECT"] = direct.on ? "1" : nil
         // Partial present (Settings.partialPresentStart, on by default for SDR
         // starts; ADR 0051): QEMU draws only what the VM changed into the
         // window's picture and says once a minute how the frames went. An
@@ -700,6 +721,7 @@ final class Runner {
         if let n = sizeNote { log.write(Data("OmacVM: resources: \(c.cpus) CPUs, \(c.memoryMB) MB for this start: \(n)\n".utf8)) }
         if let g = graphics { log.write(Data("OmacVM: graphics: \(g.record)\n".utf8)) }
         log.write(Data("OmacVM: USB devices: \(usbRecord)\n".utf8))
+        log.write(Data("OmacVM: touch screen: \(TouchDisplay.record(on: touchScreen, setting: touchSetting))\n".utf8))
         log.write(Data("OmacVM: media controls: \(Settings.mediaControls ? "on" : "off") (the app's switch AirPods and media controls)\n".utf8))
         if Settings.firmwareWait > 0 {
             log.write(Data("OmacVM: the firmware waits \(Settings.firmwareWait) s for a key (firmwareWait)\n".utf8))
@@ -729,6 +751,10 @@ final class Runner {
         log.write(Data("OmacVM: partial present: \(partial.on ? "on" : "off") (\(partial.why))\n".utf8))
         if Settings.presentTiles {
             log.write(Data("OmacVM: tiled present: \(tiles.on ? "on" : "off") (\(tiles.why))\n".utf8))
+        }
+        // Show frames directly, while the switch is on (virglrenderer and QEMU's minute lines follow).
+        if Settings.presentDirect {
+            log.write(Data("OmacVM: direct present: \(direct.on ? "on" : "off") (\(direct.why))\n".utf8))
         }
         // A wireless output at the start (#548): QEMU opens it with larger buffers.
         if audioFramesStart > 0 {
@@ -874,6 +900,12 @@ final class Runner {
                     Task { @MainActor in self?.appendLog(line) }
                 }
             }
+            if let on = logoPending {
+                FeatureStart.run(config: c, switch: LogoLight.switchState, what: "The Apple logo's light", on: on, agentPath: agentPath,
+                                 until: agentDeadline, running: { kill(pid, 0) == 0 }) { [weak self] line in
+                    Task { @MainActor in self?.appendLog(line) }
+                }
+            }
             if let on = gpuComputePending {
                 FeatureStart.run(config: c, switch: GPUCompute.switchState, what: "WebGPU and GPU compute", on: on, agentPath: agentPath,
                                  until: agentDeadline, running: { kill(pid, 0) == 0 }) { [weak self] line in
@@ -928,6 +960,8 @@ final class Runner {
     private(set) var hdr: (on: Bool, why: String) = (false, "switch off")
     /// Draw only what changed at this start (Settings.presentTilesStart), set in start().
     private(set) var tiles: (on: Bool, why: String) = (false, "switch off")
+    /// Show frames directly at this start (Settings.presentDirectStart), set in start().
+    private(set) var direct: (on: Bool, why: String) = (false, "switch off")
     /// Partial present at this start (Settings.partialPresentStart), set in start().
     private(set) var partial: (on: Bool, why: String) = (false, "switch off")
     /// Ghostty on the Mac's GPU at this start (Settings.ghosttyGPUStart), set in arguments().
@@ -1273,11 +1307,14 @@ final class Runner {
         // GPU safe mode, not today's setting (that counts from the next start).
         let safeMode = !ExtraBrightness.start(on: true, display: true, gpuSafeMode: Settings.gpuSafeMode,
                                               layerPresent: ProcessInfo.processInfo.environment["OMACVM_GL_PRESENT"] == "layer").on
+        let front: @MainActor () -> Bool = { [weak self] in (self?.qemuIsActive ?? false) || Self.testAnyWindow }
+        let folder = config.folder
         let app = NativeControlBridge.AppSide(
-            extraBrightness: { [weak self] in
+            front: front,
+            bridgeOn: { MacLinks.load(folder: folder).bridge },
+            extraBrightness: {
                 ExtraBrightnessGuest.Context(display: Mac.hasExtraBrightnessDisplay, safeMode: safeMode,
-                                             front: (self?.qemuIsActive ?? false) || Self.testAnyWindow,
-                                             on: Settings.extraBrightness)
+                                             front: front(), on: Settings.extraBrightness)
             },
             setExtraBrightness: { [weak self] on in
                 guard on != Settings.extraBrightness else { return }

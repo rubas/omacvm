@@ -164,6 +164,9 @@ jobs:
       - name: OmacVM.app sound delay for the VM (QEMU's part, the Mac's output, limits)
         working-directory: app/app
         run: swift run audio-tests
+      - name: OmacVM.app the Mac's sound for the VM (Control Center's lists as recorded, AirPods' modes too, the route's rules)
+        working-directory: app/app
+        run: swift run sound-tests
       - name: OmacVM.app AirPods and media controls (the port's lines, when the VM is Now Playing, a fuzz)
         working-directory: app/app
         run: swift run media-tests
@@ -194,6 +197,9 @@ jobs:
         run: |
           src/omanotch/mac/test.sh
           src/omanotch/guest/tests/test.sh
+
+      - name: Keyboard layouts (Mac variants for new VMs, PC layout kept for VMs before, XKB names only; offline)
+        run: src/keyboard/test.sh
 
       - name: External display brightness offline tests (Bridge and VM side)
         run: |
@@ -331,6 +337,9 @@ jobs:
       - name: omacvm build checks free space on the drive the VM goes to (every route, no VM)
         run: src/tests/build-space.sh
 
+      - name: omacvm build treats existing VM folders (half-built, symlink, case) as taken
+        run: src/tests/build-name.sh
+
 
       - name: omacvm-netd offline tests
         run: src/net/mac/test.sh
@@ -377,6 +386,9 @@ jobs:
       - name: Magic Mouse swipe setting (3 or 4 fingers) and its row, only with a Magic Mouse
         run: src/tests/app-mouse-swipe.sh
 
+      - name: The VM's touch screen (a pinch's fingers), only on a Mac with a touch display (#843)
+        run: src/tests/app-touch-display.sh
+
       - name: Tests that build the app's SwiftUI sources take a toolchain with SwiftUI's macro plugins (Xcode's when a CLT swiftc comes first)
         run: src/tests/swift-macros.sh
 
@@ -409,6 +421,9 @@ jobs:
 
       - name: Feature state truth (the record against the fast network and SDDM autologin)
         run: src/tests/feature-truth.sh
+
+      - name: Omarchy's login screen names the VM's user (SDDM's last user, #837); install.sh sets it, check.sh warns while it names nobody
+        run: src/tests/sddm-last-user.sh
 
       - name: After an update from an older OmacVM (Textual without pacman, the Vulkan driver's words)
         run: src/tests/upgrade-path.sh
@@ -629,12 +644,18 @@ jobs:
         run: |
           app/runtime/Tests/display/test-pointer-hover.sh
           app/runtime/Tests/display/test-pointer-hover.sh --self-test
+      - name: Touch on a touch display, taps, scrolling, hold-drag and right click (#843; the rules, the checks catch code without it)
+        run: |
+          app/runtime/Tests/touch/test-touch.sh
+          app/runtime/Tests/touch/test-touch.sh --self-test
       - name: Tiled present, only the changed tiles to WindowServer; every tile drawn equals the whole frame (the checks catch code without it)
         run: |
           app/runtime/Tests/display/test-present-tiles.sh
           app/runtime/Tests/display/test-present-tiles.sh --self-test
       - name: Tiled present also when frames are shown when drawn (hidden test windows; the checks catch code without it)
         run: app/runtime/Tests/display/test-present-tiles-direct.sh --self-test
+      - name: A drawn frame that the vsync queue skips last goes on the layer at the next tick (the queue test catches code without it)
+        run: app/runtime/Tests/display/test-present-skip.sh --self-test
 
       - name: Extra brightness's gain, shader and omacvm check line (ADR 0050; the checks catch code without it)
         run: |
@@ -660,6 +681,9 @@ jobs:
 
       - name: Keyboard light steps (offline)
         run: src/tests/keyboard-light.sh
+
+      - name: The Apple logo's light (offline, a made-up logo)
+        run: src/tests/logo-light.sh
 
       - name: A feature that is off is off on every route (VM side, checks, Mac side)
         run: src/tests/features-off.sh
@@ -947,6 +971,9 @@ jobs:
       - name: OmacVM's edits of Omarchy's shell on Linux (GNU tools, as in the VM)
         run: src/tests/omarchy-shell.sh
 
+      - name: The audio panel's output list and its reads of macOS's Sound list on random orders of events (node)
+        run: src/tests/audio-panel-model.sh
+
       - name: Per-display workspaces step aside on Omarchy 4.5 on Linux (GNU awk, as in the VM)
         run: src/tests/workspaces-45.sh
 
@@ -978,6 +1005,9 @@ jobs:
 
       - name: OmacVM's aquamarine builder on Linux (GNU tools, as in the VM)
         run: src/tests/aquamarine-build.sh
+
+      - name: Keyboard layouts on Linux (each Mac variant's level 3 key in xkeyboard-config, when installed)
+        run: src/keyboard/test.sh
 
       - name: OmacVM's virtio-gpu patches with GNU patch, as the builder in the VM (no fuzz)
         run: src/tests/virtio-gpu-patches.sh
@@ -1029,7 +1059,7 @@ jobs:
           src/ime/tests/build-addon.sh
           src/ime/tests/run.sh
 
-      - name: Hyprland Lua files parse (omacvm_app.lua), and keep the outputs' rules over a config reload
+      - name: Hyprland Lua files parse (omacvm_app.lua), and keep the outputs' rules over a config reload; no window stays on Omanotch's NOTCH output (#848)
         run: |
           # Hyprland 0.56 runs Lua 5.5 (a loop variable is read-only there; 5.4 accepts it)
           # www.lua.org's download fails now and then: retries, then PUC-Rio's copy of
@@ -1045,6 +1075,7 @@ jobs:
           /tmp/lua-5.5.0/src/luac -p src/app/guest/omacvm_app.lua src/omanotch/guest/hypr/notchbar.lua src/guest/omacvm_vm.lua
           d=$(mktemp -d)
           XDG_RUNTIME_DIR=$d XDG_CONFIG_HOME=$d /tmp/lua-5.5.0/src/lua src/app/guest/tests/omacvm_app_test.lua src/app/guest/omacvm_app.lua
+          /tmp/lua-5.5.0/src/lua src/omanotch/guest/tests/notchbar_test.lua src/omanotch/guest/hypr/notchbar.lua
 
       - name: Transparent panels on Hyprland 0.57 (#630) on every route; omacvm_vm.lua, its installer, its check line
         run: LUA=/tmp/lua-5.5.0/src/lua src/tests/dmabuf-alpha.sh
