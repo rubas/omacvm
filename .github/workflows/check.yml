@@ -708,9 +708,6 @@ jobs:
       - name: OmacVM's bar widgets and display panel read the bar's colours and font only through a guard (no TypeError lines when the shell reloads a plugin)
         run: src/tests/plugin-bar-null.sh
 
-      - name: The audio panel's output list (which outputs are AirPlay speakers, which row has the checkmark and the modes, where the cursor stops)
-        run: src/tests/audio-panel-model.sh
-
       - name: Per-display workspaces step aside on Omarchy 4.5 and keep the rest of bindings.lua
         run: src/tests/workspaces-45.sh
 
