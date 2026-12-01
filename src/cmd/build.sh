@@ -14,7 +14,7 @@
 #   --user NAME   --full-name "NAME"
 #   --home-gb N: a second disk of N GB for /home, on xfs (needs --build)
 #   --feature NAME=on|off, or --FEATURE / --no-FEATURE (omacvm features lists
-#   them: bridge wallpaper gestures scroll-momentum omanotch mac-clock camera battery external-brightness no-idle-lock autologin thp-kernel
+#   them: bridge wallpaper gestures scroll-momentum omanotch mac-clock camera battery logo-light external-brightness no-idle-lock autologin thp-kernel
 #   x86-apps; idle-lock, its name before 3.0.1, the other way round)
 # The keyboard layout, timezone and language come from this Mac. Needs Apple
 # Silicon and macOS 15 or newer; OmacVM.app is installed after asking when it
@@ -47,7 +47,7 @@ linux_name() {
 }
 TYPE=app; VM="Omarchy"; RES=""; CPUS=""; MEM_GB=""; DISK_GB=""; HOME_GB=""; U=$(linux_name "$(id -un)"); FULL=""; HOST="omarchy"
 [[ -n $U ]] || U=omarchy
-BRIDGE=1; WALLPAPER=1; GESTURES=1; GLIDE=1; OMANOTCH=""; MAC_CLOCK=1; CAMERA=1; BATTERY=""; EXT_BRIGHTNESS=1; CHROMIUM_VIDEO=1; GPU_COMPUTE=1; NO_IDLE_LOCK=0; AUTOLOGIN=0; THP=0; CONTROL=1; X86=0
+BRIDGE=1; WALLPAPER=1; GESTURES=1; GLIDE=1; OMANOTCH=""; MAC_CLOCK=1; CAMERA=1; BATTERY=""; LOGO=""; EXT_BRIGHTNESS=1; CHROMIUM_VIDEO=1; GPU_COMPUTE=1; NO_IDLE_LOCK=0; AUTOLOGIN=0; THP=0; CONTROL=1; X86=0
 YES=0; DRY=0; PLAN=0; JSON=0; IMAGE=0; SOURCE=""
 usage() { echo "omacvm build: $*" >&2; exit 2; }
 needs_person() { printf '\033[1;31mneeds you:\033[0m %s\n' "$*" >&2; exit 3; }
@@ -56,7 +56,7 @@ feature_flag() {   # NAME on|off
   case $1 in
     idle-lock) [[ $2 == on || $2 == off ]] || usage "--feature $1=$2: on or off"
                feature_flag no-idle-lock "$( [[ $2 == on ]] && echo off || echo on)"; return ;;   # its name before 3.0.1
-    bridge) BRIDGE=$v; (( v )) || { WALLPAPER=0; EXT_BRIGHTNESS=0; } ;;
+    bridge) BRIDGE=$v; (( v )) || { WALLPAPER=0; EXT_BRIGHTNESS=0; LOGO=0; } ;;
     wallpaper) WALLPAPER=$v ;;
     gestures) GESTURES=$v ;;
     scroll-momentum) GLIDE=$v ;;
@@ -64,6 +64,7 @@ feature_flag() {   # NAME on|off
     mac-clock) MAC_CLOCK=$v ;;
     camera) CAMERA=$v ;;
     battery) BATTERY=$v ;;
+    logo-light) LOGO=$v ;;
     external-brightness) EXT_BRIGHTNESS=$v ;;
     chromium-video) CHROMIUM_VIDEO=$v ;;
     gpu-compute) GPU_COMPUTE=$v ;;
@@ -174,6 +175,10 @@ fi
 i=$(feature_index battery)
 if [[ -z $BATTERY ]]; then [[ $(feature_default "$i") == on ]] && BATTERY=1 || BATTERY=0
 elif (( BATTERY )) && ! feature_available "$i"; then (( JSON )) || info "${FTITLE[$i]}: off ($REASON)"; BATTERY=0; fi
+# The Apple logo's light: opt-in, only with a lit logo.
+i=$(feature_index logo-light)
+if [[ -z $LOGO ]]; then [[ $(feature_default "$i") == on ]] && LOGO=1 || LOGO=0
+elif (( LOGO )) && ! feature_available "$i"; then (( JSON )) || info "${FTITLE[$i]}: off ($REASON)"; LOGO=0; fi
 # ---------- build it here, or download a prebuilt VM ----------
 build_minutes() { echo "10 to 30"; }
 PB_OK=0
@@ -214,25 +219,48 @@ app_name_bad() { [[ $1 == *..* ]]; }
 [[ $VM =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]*$ ]] || usage "--vm-name: letters, digits, spaces, dots, _ and - only (got '$VM')"
 [[ $VM =~ $NAME_RE ]] || usage "--vm-name: at most 64 characters for OmacVM.app"
 app_name_bad "$VM" && usage "--vm-name: no '..' for OmacVM.app"
-# A name is taken, also by a retired VM: omacvm --vm NAME has to find one VM.
+VM_DIR=$(app_vms_root)
+VMS_LIST=$(vms_list)
+# A name is taken if any VM has it (also a retired VM: omacvm --vm NAME has to
+# find one VM, case-insensitively like VMPick.freeName), or if its folder
+# already exists in VM_DIR (e.g. a half-built VM from a stopped build without
+# disk.img, which app_list skips).
+vm_in_list() {
+  awk -F'\t' -v n="$1" 'tolower($1) == tolower(n) { f = 1 } END { exit !f }' <<<"$VMS_LIST"
+}
 vm_taken() {
-  vms_list | awk -F'\t' -v n="$1" '$1 == n { f = 1 } END { exit !f }'
+  [[ -e $VM_DIR/$1 || -L $VM_DIR/$1 ]] && return 0
+  vm_in_list "$1"
 }
 if vm_taken "$VM"; then
   n=2; while vm_taken "$VM $n"; do n=$((n + 1)); done
   if (( YES )); then
-    [[ -n ${NAME_GIVEN:-} ]] && usage "a VM named '$VM' already exists (choose another --vm-name, e.g. '$VM $n')"
+    if [[ -n ${NAME_GIVEN:-} ]]; then
+      if vm_in_list "$VM"; then
+        usage "a VM named '$VM' already exists (choose another --vm-name, e.g. '$VM $n')"
+      else
+        usage "$VM_DIR/$VM already exists (choose another --vm-name, e.g. '$VM $n')"
+      fi
+    fi
     VM="$VM $n"   # the default name, taken: the next free one
   fi
 fi
 if vm_taken "$VM"; then
-  hd "You already have a VM named '$VM'"
+  if vm_in_list "$VM"; then
+    hd "You already have a VM named '$VM'"
+  elif [[ -f $VM_DIR/$VM/vm.env && ! -f $VM_DIR/$VM/disk.img ]]; then
+    hd "A half-built '$VM' folder is already at $(sed "s|^$HOME|~|" <<<"$VM_DIR/$VM")"
+    say "    It stays as it is; pick another name."
+  else
+    hd "$(sed "s|^$HOME|~|" <<<"$VM_DIR/$VM") already exists"
+  fi
   while :; do
     name=$(ask_value "name for the new VM" "$VM $n" "$NAME_RE")
     app_name_bad "$name" && { say "    OmacVM.app takes no '..' in a name"; continue; }
     VM=$name
     vm_taken "$VM" || break
     say "    '$VM' exists too"
+    n=2; while vm_taken "$VM $n"; do n=$((n + 1)); done
   done
 fi
 # ---------- 2. resources ----------
@@ -274,11 +302,10 @@ vm_dir_problem() {   # DIR -> a reason it does not work, or nothing
   local g; g=$(free_gb_at "$1")
   (( g >= SPACE_VM_GB )) || echo "only $g GB free on $(drive_name "$1") (the VM needs about $SPACE_VM_GB)"
 }
-VM_DIR=$(app_vms_root)
 if d=$(app_missing_drive "$VM_DIR"); then
   needs_person "$d is not connected, and OmacVM.app's VMs folder is on it ($VM_DIR): connect it, or pick another folder in the app"
 fi
-[[ ! -e $VM_DIR/$VM ]] || usage "$VM_DIR/$VM already exists (choose another --vm-name)"
+[[ ! -e $VM_DIR/$VM && ! -L $VM_DIR/$VM ]] || usage "$VM_DIR/$VM already exists (choose another --vm-name)"
 if [[ -d $VM_DIR ]]; then p=$(vm_dir_problem "$VM_DIR"); [[ -z $p ]] || needs_person "$VM_DIR (OmacVM.app's VMs): $p"; fi
 # Room to build on the drives the build writes to: the VM's folder, and the
 # downloads folder when it is on another drive (not this Mac's disk when the
@@ -301,7 +328,7 @@ fvar() {
   case $1 in
     bridge) echo BRIDGE ;; wallpaper) echo WALLPAPER ;; gestures) echo GESTURES ;;
     scroll-momentum) echo GLIDE ;; omanotch) echo OMANOTCH ;; mac-clock) echo MAC_CLOCK ;; camera) echo CAMERA ;; no-idle-lock) echo NO_IDLE_LOCK ;;
-    battery) echo BATTERY ;; external-brightness) echo EXT_BRIGHTNESS ;; chromium-video) echo CHROMIUM_VIDEO ;; gpu-compute) echo GPU_COMPUTE ;;
+    battery) echo BATTERY ;; logo-light) echo LOGO ;; external-brightness) echo EXT_BRIGHTNESS ;; chromium-video) echo CHROMIUM_VIDEO ;; gpu-compute) echo GPU_COMPUTE ;;
     autologin) echo AUTOLOGIN ;; thp-kernel) echo THP ;; control-centre) echo CONTROL ;;
     x86-apps) echo X86 ;;
   esac
@@ -317,7 +344,7 @@ explain_features() {
     state=$( ((v)) && echo on || echo off)
     [[ ${FN[$i]} == no-idle-lock ]] && state=$( ((v)) && echo "on, the Mac's lock" || echo "off, Omarchy's own")
     [[ ${FN[$i]} == omanotch && $NOTCH != notch ]] && state="off (no notch)"
-    feature_has_tag "$i" laptop && ! feature_available "$i" && state="off ($REASON)"
+    { feature_has_tag "$i" laptop || feature_has_tag "$i" logo; } && ! feature_available "$i" && state="off ($REASON)"
     printf '    %-48s %s%s\n' "${FTITLE[$i]}" "$state" "$(feature_has_tag "$i" experimental && echo "  (experimental)")"
   done
 }
@@ -339,7 +366,7 @@ if (( ! YES )); then
   for ((i = 0; i < ${#UI_KEYS[@]}; i++)); do fput "${UI_KEYS[$i]}" "${UI_ON[$i]}"; done
 fi
 (( GESTURES )) || GLIDE=0
-(( BRIDGE )) || { WALLPAPER=0; EXT_BRIGHTNESS=0; }
+(( BRIDGE )) || { WALLPAPER=0; EXT_BRIGHTNESS=0; LOGO=0; }
 
 # ---------- 4. you ----------
 : "${FULL:=$(id -F 2>/dev/null || echo "$U")}"
@@ -367,7 +394,7 @@ esac
 (( IMAGE )) && { KB=us; KB_NOTE=""; KB_SHOWN=us; TZ_MAC=UTC; LANG_VM=en_US.UTF-8; }
 
 FEATS=(bridge "$BRIDGE" wallpaper "$WALLPAPER" gestures "$GESTURES" scroll-momentum "$GLIDE" omanotch "$OMANOTCH"
-       mac-clock "$MAC_CLOCK" camera "$CAMERA" battery "$BATTERY" external-brightness "$EXT_BRIGHTNESS" chromium-video "$CHROMIUM_VIDEO" gpu-compute "$GPU_COMPUTE" no-idle-lock "$NO_IDLE_LOCK" autologin "$AUTOLOGIN" thp-kernel "$THP"
+       mac-clock "$MAC_CLOCK" camera "$CAMERA" battery "$BATTERY" logo-light "$LOGO" external-brightness "$EXT_BRIGHTNESS" chromium-video "$CHROMIUM_VIDEO" gpu-compute "$GPU_COMPUTE" no-idle-lock "$NO_IDLE_LOCK" autologin "$AUTOLOGIN" thp-kernel "$THP"
        control-centre "$CONTROL" x86-apps "$X86")
 # The one-time steps only a person can do on the Mac, one per line.
 human_steps() {

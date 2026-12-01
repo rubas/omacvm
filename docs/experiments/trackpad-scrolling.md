@@ -537,8 +537,8 @@ Results: "much better, love it". This is the state that shipped as Glide.
 
 ### 30. Chromium's unscaled touchpad scrolling (2026-11-22)
 
-Chrome for Testing 158 scrolled a fifth as far as macOS on a MacBook Pro M5
-Pro. It applies Chromium's field trial config, which turns on
+Chrome for Testing 158 scrolled a fifth as far as macOS. It applies
+Chromium's field trial config, which turns on
 `WaylandUnscaledTouchpadScrolling`: a touchpad's axis values then become
 pixels times its `scroll_scaling_factor`, 2.5, instead of the old `/ 10 *
 120`, 12 (`ui/ozone/platform/wayland/host/wayland_event_source.cc` and
