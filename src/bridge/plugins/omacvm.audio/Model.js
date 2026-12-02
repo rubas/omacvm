@@ -144,12 +144,17 @@ function outputStops(outputs, airplay) {
   return stops
 }
 
-// Where a stop of an earlier list is in a new one: the same row, by name, and
-// the same group of its modes, by title; -1 once it is gone.
+// Where a stop of an earlier list is in a new one: the same row, by its
+// CoreAudio uid (two outputs of the same make share a name), by name where
+// one of the two has none (a row that only macOS's list offers, such as a
+// headset that is not connected); the same group of its modes, by title; -1
+// once it is gone.
 function stopIndex(stops, stop) {
   var group = stop.group ? stop.group.title : null
   for (var i = 0; i < stops.length; i++) {
-    if (stops[i].row.name === stop.row.name && (stops[i].group ? stops[i].group.title : null) === group) return i
+    var row = stops[i].row
+    var same = row.uid && stop.row.uid ? row.uid === stop.row.uid : row.name === stop.row.name
+    if (same && (stops[i].group ? stops[i].group.title : null) === group) return i
   }
   return -1
 }
