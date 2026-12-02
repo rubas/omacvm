@@ -24,9 +24,9 @@ changed; framebuffers attach it again. Spares are charged to the guest's GPU mem
 budget as display memory, the shadow too (past the budget a spare is made all the
 same: at most three a buffer, as nothing may write a buffer on screen, and at most
 512 MB of them for all buffers together: past that a runaway guest writes the
-buffer on screen and a shadow is not made, so its samplers read black); with three
-spares all in use the oldest is let go (WindowServer frees it when done) for a new
-one. Nothing waits.
+buffer on screen and a shadow is not made, so its samplers read black until a later
+draw can make it); with three spares all in use the oldest is let go (WindowServer
+frees it when done) for a new one. Nothing waits.
 QEMU waits for a fence made after the guest's last write into the buffer (at the end
 of each submit or upload and before a plain switch of GL contexts, in the writing
 context) before the buffer goes on the window: the guest's contexts and QEMU's are
@@ -331,17 +331,26 @@ index 354eb66..5cca1ae 100644
     if (render_condition_enabled == false)
        vrend_pause_render_condition(ctx, true);
  
-@@ -6935,6 +7015,9 @@ static GLuint vrend_draw_bind_samplers_shader(struct vrend_sub_context *sub_ctx,
+@@ -6935,6 +7015,18 @@ static GLuint vrend_draw_bind_samplers_shader(struct vrend_sub_context *sub_ctx,
        if (tview && tview->texture &&
            (tview->texture->heap_reader || tview->texture->iosurface_data))
           vrend_resource_heap_refresh(sub_ctx, tview->texture);
-+      if (tview && tview->texture && tview->texture->scanout &&
-+          tview->gl_id == tview->texture->scanout->shadow)
-+         vrend_scanout_shadow(sub_ctx->parent, tview->texture);
++      /* a 2D view of a scanout IOSurface samples its shadow (vrend_create_sampler_view) */
++      if (tview && tview->texture && tview->texture->scanout && tview->target == GL_TEXTURE_2D) {
++         GLuint shadow = vrend_scanout_shadow(sub_ctx->parent, tview->texture);
++         /* made while no shadow could be, the view read texture 0: it reads the shadow
++          * now, and every slot binds its view again */
++         if (tview->gl_id != shadow) {
++            tview->gl_id = shadow;
++            for (int t = 0; t < PIPE_SHADER_TYPES; t++)
++               sub_ctx->views[t].dirty_mask = ~0u;
++            dirty = ~0u;
++         }
++      }
     }
  #endif
  
-@@ -6999,17 +7082,22 @@ static GLuint vrend_draw_bind_samplers_shader(struct vrend_sub_context *sub_ctx,
+@@ -6999,17 +7091,22 @@ static GLuint vrend_draw_bind_samplers_shader(struct vrend_sub_context *sub_ctx,
              /* OmacVM: the texture's swizzle as this draw needs it: none where the shader
               * applies the view's (a texture shared by views with different swizzles),
               * else the view's own (another slot may have set the shared one since) */
@@ -368,7 +377,7 @@ index 354eb66..5cca1ae 100644
                 }
              }
  
-@@ -8257,6 +8345,9 @@ int vrend_draw_vbo(struct vrend_context *ctx,
+@@ -8257,6 +8354,9 @@ int vrend_draw_vbo(struct vrend_context *ctx,
        return ENOTRECOVERABLE;
  
     vrend_video_ready_sub(sub_ctx);
@@ -378,7 +387,7 @@ index 354eb66..5cca1ae 100644
     if (info->instance_count && !has_feature(feat_draw_instance))
        return EINVAL;
  
-@@ -10250,7 +10341,7 @@ int vrend_renderer_init(const struct vrend_if_cbs *cbs, uint32_t flags)
+@@ -10250,7 +10350,7 @@ int vrend_renderer_init(const struct vrend_if_cbs *cbs, uint32_t flags)
        goto fail;
     }
  
@@ -387,7 +396,7 @@ index 354eb66..5cca1ae 100644
     gl_ver = epoxy_gl_version();
  
     /* Surface the full GL strings early for debugging/profile confirmation. */
-@@ -10555,7 +10646,7 @@ vrend_renderer_fini(void)
+@@ -10555,7 +10655,7 @@ vrend_renderer_fini(void)
  
  static void vrend_destroy_sub_context(struct vrend_sub_context *sub)
  {
@@ -396,7 +405,7 @@ index 354eb66..5cca1ae 100644
  
     if (has_feature(feat_images)) {
        for (int shader_type = PIPE_SHADER_VERTEX;
-@@ -10697,7 +10788,7 @@ void vrend_destroy_context(struct vrend_context *ctx)
+@@ -10697,7 +10797,7 @@ void vrend_destroy_context(struct vrend_context *ctx)
        vrend_state.current_hw_ctx = NULL;
     }
  
@@ -405,7 +414,7 @@ index 354eb66..5cca1ae 100644
     /* reset references on framebuffers */
     vrend_set_framebuffer_state(ctx, 0, NULL, 0);
  
-@@ -11487,6 +11578,504 @@ static void vrend_resource_gbm_init(struct vrend_resource *gr, uint32_t format)
+@@ -11487,6 +11587,506 @@ static void vrend_resource_gbm_init(struct vrend_resource *gr, uint32_t format)
  #endif
  }
  
@@ -838,6 +847,8 @@ index 354eb66..5cca1ae 100644
 +      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 +      glBindTexture(GL_TEXTURE_2D, bound);
 +      s->shadow_gen = s->gen - 1;
++      /* GL's default swizzle, not one a draw set while views read texture 0 */
++      s->shadow_swizzle[0] = -1;
 +   }
 +   if (ctx && s->shadow_gen != s->gen) {
 +      vrend_scanout_gpu_wait(s);
@@ -910,7 +921,7 @@ index 354eb66..5cca1ae 100644
  static int vrend_resource_alloc_texture(struct vrend_resource *gr,
                                          enum virgl_formats format,
                                          void *image_oes)
-@@ -11513,6 +12102,11 @@ static int vrend_resource_alloc_texture(struct vrend_resource *gr,
+@@ -11513,6 +12113,11 @@ static int vrend_resource_alloc_texture(struct vrend_resource *gr,
        image_oes = gr->egl_image;
     }
  
@@ -922,7 +933,7 @@ index 354eb66..5cca1ae 100644
     gr->target = tgsitargettogltarget(pr->target, pr->nr_samples);
     gr->storage_bits |= VREND_STORAGE_GL_TEXTURE;
  
-@@ -11689,6 +12283,9 @@ static int vrend_resource_alloc_texture(struct vrend_resource *gr,
+@@ -11689,6 +12294,9 @@ static int vrend_resource_alloc_texture(struct vrend_resource *gr,
  #endif
     }
  
@@ -932,7 +943,7 @@ index 354eb66..5cca1ae 100644
     gt->state.max_lod = -1;
     gt->cur_swizzle[0] = gt->cur_swizzle[1] = gt->cur_swizzle[2] = gt->cur_swizzle[3] = -1;
     gt->cur_base = -1;
-@@ -12770,6 +13367,7 @@ void vrend_renderer_resource_destroy(struct vrend_resource *res)
+@@ -12770,6 +13378,7 @@ void vrend_renderer_resource_destroy(struct vrend_resource *res)
     if (res->iosurface_rect)
        glDeleteTextures(1, &res->iosurface_rect);
     virgl_metal_iosurface_release(res->iosurface);
@@ -940,7 +951,7 @@ index 354eb66..5cca1ae 100644
  #endif
     free(res);
  }
-@@ -13176,6 +13774,10 @@ static int vrend_renderer_transfer_write_iov(struct vrend_context *ctx,
+@@ -13176,6 +13785,10 @@ static int vrend_renderer_transfer_write_iov(struct vrend_context *ctx,
  {
     void *data;
  
@@ -951,7 +962,7 @@ index 354eb66..5cca1ae 100644
     vrend_resource_contents_changed(res);
     if ((is_only_bit(res->storage_bits, VREND_STORAGE_GUEST_MEMORY) ||
         has_bit(res->storage_bits, VREND_STORAGE_HOST_SYSTEM_MEMORY)) && res->iov) {
-@@ -14780,6 +15382,9 @@ void vrend_renderer_resource_copy_region(struct vrend_context *ctx,
+@@ -14780,6 +15393,9 @@ void vrend_renderer_resource_copy_region(struct vrend_context *ctx,
     }
     vrend_video_ready(src_res);
     vrend_video_ready(dst_res);
@@ -961,7 +972,7 @@ index 354eb66..5cca1ae 100644
  
     if (!resource_contains_box(src_res, src_box, src_level)) {
        vrend_report_context_error(ctx, VIRGL_ERROR_CTX_ILLEGAL_CMD_BUFFER, src_handle);
-@@ -15305,12 +15910,38 @@ static void vrend_renderer_blit_int(struct vrend_context *ctx,
+@@ -15305,12 +15921,38 @@ static void vrend_renderer_blit_int(struct vrend_context *ctx,
        blit_info.has_texture_srgb_decode = has_feature(feat_srgb_write_control);
  
        VREND_DEBUG(dbg_blit, ctx, "BLIT_INT: use GL fallback\n");
@@ -1000,7 +1011,7 @@ index 354eb66..5cca1ae 100644
        glDeleteTextures(1, &blit_info.src_view);
  
     if (blit_info.dst_view != dst_res->gl_id)
-@@ -15337,6 +15968,9 @@ void vrend_renderer_blit(struct vrend_context *ctx,
+@@ -15337,6 +15979,9 @@ void vrend_renderer_blit(struct vrend_context *ctx,
     }
     vrend_video_ready(src_res);
     vrend_video_ready(dst_res);
@@ -1010,7 +1021,7 @@ index 354eb66..5cca1ae 100644
  
     if (ctx->in_error)
        return;
-@@ -15807,7 +16441,7 @@ static void vrend_finish_context_switch(struct vrend_context *ctx)
+@@ -15807,7 +16452,7 @@ static void vrend_finish_context_switch(struct vrend_context *ctx)
  
     vrend_state.current_hw_ctx = ctx;
  
@@ -1019,7 +1030,7 @@ index 354eb66..5cca1ae 100644
  }
  
  void
-@@ -17387,8 +18021,15 @@ void *vrend_renderer_get_cursor_contents(struct pipe_resource *pres,
+@@ -17387,8 +18032,15 @@ void *vrend_renderer_get_cursor_contents(struct pipe_resource *pres,
     if (res->base.width0 > 128 || res->base.height0 > 128)
        return NULL;
  
@@ -1036,7 +1047,7 @@ index 354eb66..5cca1ae 100644
  
     if (!width || !height)
        return NULL;
-@@ -17695,7 +18336,7 @@ void vrend_renderer_create_sub_ctx(struct vrend_context *ctx, int sub_ctx_id)
+@@ -17695,7 +18347,7 @@ void vrend_renderer_create_sub_ctx(struct vrend_context *ctx, int sub_ctx_id)
  
     sub->gl_context = vrend_clicbs->create_gl_context(0, &ctx_params);
     sub->parent = ctx;
@@ -1045,7 +1056,7 @@ index 354eb66..5cca1ae 100644
  
     /* enable if vrend_renderer_init function has done it as well */
     if (has_feature(feat_debug_cb)) {
-@@ -17770,7 +18411,7 @@ void vrend_renderer_destroy_sub_ctx(struct vrend_context *ctx, int sub_ctx_id)
+@@ -17770,7 +18422,7 @@ void vrend_renderer_destroy_sub_ctx(struct vrend_context *ctx, int sub_ctx_id)
              ctx->sub = ctx->sub0;
           }
           vrend_destroy_sub_context(sub);
@@ -1054,7 +1065,7 @@ index 354eb66..5cca1ae 100644
           break;
        }
     }
-@@ -17781,7 +18422,7 @@ void vrend_renderer_set_sub_ctx(struct vrend_context *ctx, int sub_ctx_id)
+@@ -17781,7 +18433,7 @@ void vrend_renderer_set_sub_ctx(struct vrend_context *ctx, int sub_ctx_id)
     struct vrend_sub_context *sub = vrend_renderer_find_sub_ctx(ctx, sub_ctx_id);
     if (sub && ctx->sub != sub) {
        ctx->sub = sub;
@@ -1063,7 +1074,7 @@ index 354eb66..5cca1ae 100644
     }
  }
  
-@@ -17877,6 +18518,13 @@ void vrend_renderer_borrow_texture_for_scanout(struct pipe_resource *pres)
+@@ -17877,6 +18529,13 @@ void vrend_renderer_borrow_texture_for_scanout(struct pipe_resource *pres)
     struct vrend_texture *tex = (struct vrend_texture *)pres;
     struct vrend_format_table *tex_conv = &tex_conv_table[tex->base.base.format];
  
