@@ -644,6 +644,7 @@ def peek_46(text):
     (read straight, the hover's own opening would change what it reads while
     it is being set)."""
     text = replace_once(text, '''    if (JSON.stringify(now) !== JSON.stringify(notchIndicatorSpans)) notchIndicatorSpans = now
+  }
 ''', '''    if (JSON.stringify(now) !== JSON.stringify(notchIndicatorSpans)) notchIndicatorSpans = now
     var open = notchIndicatorOpenNow()
     if (JSON.stringify(open) !== JSON.stringify(notchIndicatorOpen)) notchIndicatorOpen = open
@@ -671,6 +672,7 @@ def peek_46(text):
       if (on && (win ? m !== n : root.notchRoleFor(w ? w.screen : null) === "")) continue
       t.setIndicatorItemHovered(on, who)
     }
+  }
 ''')
     # Omanotch's strip: the parked copy's places decide, as on 4.5.
     text = replace_once(text, '''      if (root.notchPeeking) { root.notchPeeking = false; root.setBarHovered(false) }
