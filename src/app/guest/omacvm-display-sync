@@ -130,19 +130,32 @@ def scale_for_mode(
             raise OSError("not the main output's")
         # Omarchy 4.6 saves each monitor's scale in its state file, one line
         # per monitor with its identity last (omarchy-hyprland-monitor-persist):
-        # its scale command and omacvm-displays for the panel.
+        # its scale command and omacvm-displays for the panel. The last line of
+        # the monitor counts, as in Omarchy's monitor-settings.lua, which leaves
+        # the file out while monitors.lua sets omarchy_monitor_panel_settings = false.
+        try:
+            config = pathlib.Path(sys.argv[2]).read_text()
+        except OSError:
+            config = ""
+        if re.search(r"^\s*(?:_G\.)?omarchy_monitor_panel_settings\s*=\s*false\b",
+                     re.sub(r"--[^\n]*", "", config), re.MULTILINE):
+            raise OSError("Omarchy's saved choices are off")
         state = pathlib.Path(os.environ.get("XDG_STATE_HOME") or pathlib.Path.home() / ".local/state")
         lines = (state / "omarchy/monitors/settings").read_text().splitlines()
         identity = subprocess.run(
             ["omarchy-hyprland-monitor-identity", "Virtual-1"],
             capture_output=True, text=True, timeout=5, check=True,
         ).stdout.rstrip("\n")
+        saved_scale = None
         for fields in (line.split("\t") for line in lines):
-            if len(fields) >= 4 and fields[-1] == identity:
-                saved_scale = float(fields[2])
-                if isfinite(saved_scale) and saved_scale >= 0.25:
-                    requested = saved_scale
-    except (OSError, ValueError, subprocess.SubprocessError):
+            if identity and len(fields) in (4, 5) and fields[-1] == identity:
+                try:
+                    saved_scale = float(fields[2])
+                except ValueError:
+                    saved_scale = None
+        if saved_scale is not None and isfinite(saved_scale) and saved_scale >= 0.25:
+            requested = saved_scale
+    except (OSError, subprocess.SubprocessError):
         pass
     try:
         if requested is not None or sys.argv[3] != "Virtual-1":

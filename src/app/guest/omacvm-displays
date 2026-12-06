@@ -160,9 +160,8 @@ from __future__ import annotations
 
 import ctypes
 import errno
-import functools
 import json
-from math import gcd
+from math import gcd, isfinite
 import os
 from pathlib import Path
 import re
@@ -259,58 +258,82 @@ def omarchy_saves_per_monitor() -> bool:
     return shutil.which("omarchy-hyprland-monitor-persist") is not None
 
 
-def omarchy_saved_scale(output: str) -> float | None:
+def panel_settings_off(lua: str) -> bool:
+    """monitors.lua says omarchy_monitor_panel_settings = false: Omarchy 4.6
+    then leaves its saved choices out, and monitors.lua alone sets the outputs."""
+    return re.search(r"^\s*(?:_G\.)?omarchy_monitor_panel_settings\s*=\s*false\b",
+                     re.sub(r"--[^\n]*", "", lua), re.MULTILINE) is not None
+
+
+class SavedScaleUnknown(Exception):
+    """Omarchy 4.6's saved scale cannot be read now (its file, or the monitor's identity)."""
+
+
+SAVED_SCALES: dict = {}   # Omarchy's file, as last read: (path, stamp) and {identity: scale}
+
+
+def omarchy_saved_scale(output: str, lua: str) -> float | None:
     """Omarchy 4.6's saved scale for OUTPUT's monitor (one line per monitor,
-    its identity last), else None. Read again only when the file changed: the
-    agent asks at every report."""
+    its identity last; the last line of that monitor counts, as in Omarchy's
+    monitor-settings.lua), else None, also while monitors.lua (LUA) switches
+    those choices off. Raises SavedScaleUnknown when it cannot tell now: only
+    the file is kept, re-read when it changed (the agent asks at every
+    report), and the identity is asked each time."""
+    if panel_settings_off(lua):
+        return None
     try:
         st = OMARCHY_MONITORS.stat()
-    except OSError:
+    except FileNotFoundError:
         return None
-    return saved_scale_in(OMARCHY_MONITORS, output, (st.st_ino, st.st_mtime_ns, st.st_size))
-
-
-@functools.lru_cache(maxsize=4)
-def saved_scale_in(path: Path, output: str, _stamp: tuple) -> float | None:
+    except OSError as error:
+        raise SavedScaleUnknown(str(error)) from error
+    key = (OMARCHY_MONITORS, st.st_ino, st.st_mtime_ns, st.st_size)
+    if SAVED_SCALES.get("key") != key:
+        scales = {}
+        try:
+            lines = OMARCHY_MONITORS.read_text().splitlines()
+        except OSError as error:
+            raise SavedScaleUnknown(str(error)) from error
+        for fields in (line.split("\t") for line in lines):
+            if len(fields) in (4, 5) and fields[-1]:
+                try:
+                    scales[fields[-1]] = float(fields[2])
+                except ValueError:
+                    scales[fields[-1]] = None
+        SAVED_SCALES.update(key=key, scales=scales)
+    if not SAVED_SCALES["scales"]:
+        return None
     try:
-        lines = path.read_text().splitlines()
         identity = subprocess.run(["omarchy-hyprland-monitor-identity", output], capture_output=True,
                                   text=True, timeout=5, check=True).stdout.rstrip("\n")
-    except (OSError, subprocess.SubprocessError):
-        return None
-    scale = None
-    for fields in (line.split("\t") for line in lines):
-        if len(fields) >= 4 and fields[-1] == identity:
-            try:
-                scale = float(fields[2])
-            except ValueError:
-                scale = None
-    return scale
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SavedScaleUnknown(str(error)) from error
+    if not identity:
+        raise SavedScaleUnknown(f"no identity for {output}")
+    return SAVED_SCALES["scales"].get(identity)
 
 
 def wanted_scale() -> float | None:
-    """The main output's scale: Omarchy 4.6's saved scale for Virtual-1
-    (display-sync reads it first too), else Omarchy 4.5's scale rule for
-    Virtual-1 (the last, as Hyprland takes it), else omarchy_monitor_scale in
-    monitors.lua; None for automatic. Omarchy's clean scale for its 4x preset
-    can be above 4."""
-    value = omarchy_saved_scale("Virtual-1")
-    if value is not None:
-        return round(value, 6) if value >= 1 else None
+    """The main output's scale for the Mac: Omarchy 4.6's saved scale for
+    Virtual-1 (display-sync reads it first too), else Omarchy 4.5's scale rule
+    for Virtual-1 (the last, as Hyprland takes it), else omarchy_monitor_scale
+    in monitors.lua. None for automatic, while Omarchy's saved scale cannot be
+    read, and outside 1 to 4, the sizes QEMU makes (Omarchy's clean 4x can be
+    above 4: Hyprland still gets it)."""
     try:
         text = MONITORS_LUA.read_text()
     except OSError:
+        text = None
+    try:
+        value = omarchy_saved_scale("Virtual-1", text or "")
+    except SavedScaleUnknown:
         return None
-    rules = omarchy_scale_rules(text)
-    if rules:
-        value = float(rules[-1])
-    else:
+    if value is None and text is not None:
+        rules = omarchy_scale_rules(text)
         m = re.search(r"^\s*local\s+omarchy_monitor_scale\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*(?:--[^\n]*)?$",
                       text, re.MULTILINE)
-        if not m:
-            return None
-        value = float(m.group(1))
-    return round(value, 6) if value >= 1 else None
+        value = float(rules[-1]) if rules else float(m.group(1)) if m else None
+    return round(value, 6) if value is not None and isfinite(value) and 1 <= value <= 4 else None
 
 
 def clean_scale(scale: float, width: int, height: int) -> float:
@@ -372,18 +395,29 @@ def lua_scale_text(text: str, scale: float | None, gdk: int | None = None) -> st
 def fold_scale_rule() -> None:
     """A VM where Omarchy 4.5 (or OmacVM's panel before #738) wrote its scale
     rule for Virtual-1: its scale goes back into omarchy_monitor_scale (Omarchy
-    4.6: into its saved scale for Virtual-1, unless it has one) and the rule
-    out, so the screen follows the window again with that scale. Only that
-    exact rule; any other rule stays the user's."""
+    4.6: into its saved scale for Virtual-1, unless it has one; read back
+    before the rule goes) and the rule out, so the screen follows the window
+    again with that scale. Only that exact rule; any other rule stays the
+    user's, and on 4.6 so does Omarchy's rule beside the user's own rule for
+    Virtual-1 or with Omarchy's saved choices switched off."""
     try:
         text = MONITORS_LUA.read_text()
     except OSError:
         return
     rules = omarchy_scale_rules(text)
     if rules and omarchy_saves_per_monitor():
-        if (omarchy_saved_scale("Virtual-1") is None
-                and subprocess.call(["omarchy-hyprland-monitor-persist", "Virtual-1", rules[-1]])):
-            log("could not save Omarchy's scale rule for Virtual-1 as its saved scale")
+        # monitors.lua in charge (the panel's choices off), or the user's own rule for Virtual-1: as it is.
+        if panel_settings_off(text) or own_main_rule(text):
+            return
+        try:
+            if omarchy_saved_scale("Virtual-1", text) is None:
+                # Its persist command can end well without writing (no set -e): read back.
+                subprocess.call(["omarchy-hyprland-monitor-persist", "Virtual-1", rules[-1]])
+                if omarchy_saved_scale("Virtual-1", text) is None:
+                    log("could not save Omarchy's scale rule for Virtual-1 as its saved scale")
+                    return
+        except SavedScaleUnknown as error:
+            log(f"Omarchy's scale rule for Virtual-1 stays for now: its saved scale is not readable ({error})")
             return
         new = without_scale_rules(text)
     else:
@@ -410,7 +444,8 @@ def set_main_scale(scale: float, focused: dict, output: str | None = None) -> in
     "preferred" mode undid the Mac's size (#738). Omarchy 4.6 saves the scale
     per monitor itself and sets GDK_SCALE from it: its saved scale for
     Virtual-1 (display-sync reads it first), never its command, which also
-    fixes the output's mode now. None of Omarchy's locals in an older
+    fixes the output's mode now; not while monitors.lua switches those saved
+    choices off. None of Omarchy's locals in an older
     monitors.lua, or the user's own rule for Virtual-1 (which would win at the
     next reload): Omarchy's own command, as before."""
     try:
@@ -422,7 +457,7 @@ def set_main_scale(scale: float, focused: dict, output: str | None = None) -> in
         return omarchy_scaling(f"{scale:g}", output)
     width, height = int(focused.get("width", 0)), int(focused.get("height", 0))
     new = clean_scale(scale, width, height) if width > 0 and height > 0 else scale
-    if omarchy_saves_per_monitor():
+    if omarchy_saves_per_monitor() and not panel_settings_off(text):
         value = scale_text(new)
         code = subprocess.call(["omarchy-hyprland-monitor-persist", "Virtual-1", value])
         if code:

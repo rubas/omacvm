@@ -2450,6 +2450,7 @@ class Scale(unittest.TestCase):
             patcher = mock.patch.object(od, target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        od.SAVED_SCALES.clear()
         # Omarchy before 4.6 unless a test says otherwise (not this machine's Omarchy).
         self.per_monitor = mock.patch.object(od, "omarchy_saves_per_monitor", return_value=False)
         self.per_monitor.start()
@@ -2463,8 +2464,10 @@ class Scale(unittest.TestCase):
         self.assertEqual(od.wanted_scale(), 1.666667)
         self.lua.write_text('local omarchy_monitor_scale = "auto"\n')
         self.assertIsNone(od.wanted_scale())
+        self.lua.write_text("local omarchy_monitor_scale = 4\n")
+        self.assertEqual(od.wanted_scale(), 4)
         self.lua.write_text("local omarchy_monitor_scale = 4.083333\n")
-        self.assertEqual(od.wanted_scale(), 4.083333)                 # Omarchy's clean 4x
+        self.assertIsNone(od.wanted_scale())                          # Omarchy's clean 4x: QEMU makes up to 4
         self.lua.write_text("local omarchy_monitor_scale = 0.5\n")
         self.assertIsNone(od.wanted_scale())                          # under 1
 
@@ -2801,6 +2804,10 @@ class Scale(unittest.TestCase):
                 self.assertEqual(od.set_main_scale(1.6, {"width": 2944, "height": 1912}), 1)
             call.assert_called_once_with(persist + ["1.6"])         # not saved: nothing applied
             poke.assert_not_called()
+            # Omarchy's saved choices off in monitors.lua: its command, whose change lasts until a reload.
+            self.lua.write_text(LUA_46 + "omarchy_monitor_panel_settings = false\n")
+            rc, pokes, calls = self.set_scale([(3024, 1968)], fullpanel=False, output="Virtual-1")
+            self.assertEqual(calls, [["omarchy-hyprland-monitor-scaling", "--monitor", "Virtual-1", "1.6"]])
         # Omarchy before 4.6 without the local (the user's own file): Omarchy's command, as before.
         self.lua.write_text(LUA_46)
         rc, pokes, calls = self.set_scale([(3024, 1968)], fullpanel=False)
@@ -2826,9 +2833,10 @@ class Scale(unittest.TestCase):
         with self.identity("QEMU Virtual-1") as run:
             self.assertEqual(od.wanted_scale(), 1.25)                 # as display-sync reads it
             self.assertEqual(od.wanted_scale(), 1.25)
-            self.assertEqual(run.call_count, 1)                       # asked again only for a new file
+            self.saved("3024x1964\t0x0\t4\tQEMU Virtual-1\n")
+            self.assertEqual(od.wanted_scale(), 4)                    # the new file
             self.saved("3024x1964\t0x0\t4.083333\tQEMU Virtual-1\n")
-            self.assertEqual(od.wanted_scale(), 4.083333)             # Omarchy's clean 4x
+            self.assertIsNone(od.wanted_scale())                      # Omarchy's clean 4x: not for QEMU
             self.saved("\t\t2.5\t\tDell U2723QE\n")
             self.assertEqual(od.wanted_scale(), 2)                    # another monitor's only: the local
         self.omarchy.unlink()
@@ -2836,30 +2844,89 @@ class Scale(unittest.TestCase):
             self.assertEqual(od.wanted_scale(), 2)
         run.assert_not_called()                                       # no file: nobody asked
 
+    def test_omarchys_saved_scale_as_omarchy_reads_it(self):
+        # The last line of the monitor counts (a scale that is not a number: none), a
+        # line with an empty identity or more fields than Omarchy's is no monitor's.
+        self.lua.write_text("local omarchy_monitor_scale = 2\n")
+        for text, scale in (("\t\tx\t\tQEMU Virtual-1\n\t\t1.25\t\tQEMU Virtual-1\n", 1.25),
+                            ("\t\t1.25\t\tQEMU Virtual-1\n\t\t\t\tQEMU Virtual-1\n", 2),
+                            ("\t\t1.25\t\t\n", 2),
+                            ("\t\t1.25\t\t\tQEMU Virtual-1\n", 2),
+                            ("\t\tnan\t\tQEMU Virtual-1\n", None)):
+            with self.subTest(text=text), self.identity("QEMU Virtual-1"):
+                self.saved(text)
+                self.assertEqual(od.wanted_scale(), scale)
+        with self.identity(""):
+            self.assertIsNone(od.wanted_scale())                      # no identity: nothing matched
+
+    def test_omarchys_saved_scale_after_a_failed_lookup(self):
+        # Asked before Hyprland is up the identity fails: nothing of that is kept, the
+        # next look finds the saved scale.
+        self.saved("\t\t1.25\t\tQEMU Virtual-1\n")
+        with mock.patch.object(od.subprocess, "run", side_effect=od.subprocess.CalledProcessError(1, "x")):
+            self.assertIsNone(od.wanted_scale())
+        with self.identity("QEMU Virtual-1") as run:
+            self.assertEqual(od.wanted_scale(), 1.25)
+            self.assertEqual(od.wanted_scale(), 1.25)
+        self.assertEqual(run.call_count, 2)                           # the identity each time, the file once
+
+    def test_omarchys_saved_scale_off_in_monitors_lua(self):
+        # omarchy_monitor_panel_settings = false: Omarchy leaves its saved choices out.
+        self.saved("\t\t1.25\t\tQEMU Virtual-1\n")
+        for lua, scale in (("local omarchy_monitor_scale = 2\nomarchy_monitor_panel_settings = false\n", 2),
+                           ("local omarchy_monitor_scale = 2\n_G.omarchy_monitor_panel_settings = false -- mine\n", 2),
+                           ("local omarchy_monitor_scale = 2\n-- omarchy_monitor_panel_settings = false\n", 1.25),
+                           ("omarchy_monitor_panel_settings = true\n", 1.25)):
+            with self.subTest(lua=lua), self.identity("QEMU Virtual-1"):
+                self.lua.write_text(lua)
+                self.assertEqual(od.wanted_scale(), scale)
+
     def test_fold_on_omarchy_46(self):
         # A 4.5 VM updated to 4.6: the default local gone, Omarchy 4.5's rules for
         # Virtual-1 left. The last one's scale is Omarchy's saved scale for Virtual-1,
         # unless it has one, and the rules go.
         self.per_monitor.stop()
         lua = LUA_46 + RULE_45.format(1.25) + RULE_45.format(1.6)
+        persist = ["omarchy-hyprland-monitor-persist", "Virtual-1", "1.6"]
+        saves = lambda argv: self.saved("\t\t" + argv[2] + "\t\tQEMU Virtual-1\n") or 0
         with mock.patch.object(od, "omarchy_saves_per_monitor", return_value=True), \
-             mock.patch.object(od.subprocess, "call", return_value=0) as call, mock.patch("sys.stderr"):
+             mock.patch.object(od.subprocess, "call", side_effect=saves) as call, \
+             self.identity("QEMU Virtual-1"), mock.patch("sys.stderr"):
             self.lua.write_text(lua)
             od.fold_scale_rule()
-            call.assert_called_once_with(["omarchy-hyprland-monitor-persist", "Virtual-1", "1.6"])
+            call.assert_called_once_with(persist)
             self.assertEqual(self.lua.read_text(), LUA_46)
+            self.assertEqual(od.wanted_scale(), 1.6)
             self.lua.write_text(lua)
             self.saved("\t\t2\t\tQEMU Virtual-1\n")
             call.reset_mock()
-            with self.identity("QEMU Virtual-1"):
-                od.fold_scale_rule()
+            od.fold_scale_rule()
             call.assert_not_called()                                  # Omarchy's own stays
             self.assertEqual(self.lua.read_text(), LUA_46)
-            self.lua.write_text(lua)
-            self.omarchy.unlink()
-            call.return_value = 1
+            # Not saved after all (its persist command ends well without writing): the rules stay.
+            for code in (1, 0):
+                self.omarchy.unlink(missing_ok=True)
+                self.lua.write_text(lua)
+                call.side_effect, call.return_value = None, code
+                od.fold_scale_rule()
+                self.assertEqual(self.lua.read_text(), lua)
+            # The user's own rule for Virtual-1, or Omarchy's saved choices off: monitors.lua as it is.
+            call.reset_mock()
+            for text in (lua + 'hl.monitor({ output = "Virtual-1", mode = "3024x1964@120", position = "0x0", scale = 1 })\n',
+                         lua + "omarchy_monitor_panel_settings = false\n"):
+                self.lua.write_text(text)
+                od.fold_scale_rule()
+                self.assertEqual(self.lua.read_text(), text)
+            call.assert_not_called()
+        # Omarchy's saved scale not readable now (the identity, before Hyprland is up): the rules stay.
+        self.saved("\t\t2\t\tDell U2723QE\n")
+        self.lua.write_text(lua)
+        with mock.patch.object(od, "omarchy_saves_per_monitor", return_value=True), \
+             mock.patch.object(od.subprocess, "run", side_effect=OSError("no hyprctl")), \
+             mock.patch.object(od.subprocess, "call") as call, mock.patch("sys.stderr"):
             od.fold_scale_rule()
-            self.assertEqual(self.lua.read_text(), lua)               # not saved: the rules stay
+        call.assert_not_called()
+        self.assertEqual(self.lua.read_text(), lua)
 
     def test_scale_command_line(self):
         with mock.patch.object(od, "set_scale", return_value=0) as set_scale:

@@ -386,6 +386,29 @@ class ModeAndScale(SyncCase):
         self.run_sync()
         self.assertAlmostEqual(self.shown()["scale"], clean_scale(2940, 1912, 1.25), places=4)
 
+    def test_omarchys_saved_scale_as_omarchy_reads_it(self):
+        # As Omarchy 4.6's monitor-settings.lua: the monitor's last line counts (one
+        # without a number before it does not stop the read), a line with an empty
+        # identity is no monitor's, and omarchy_monitor_panel_settings = false in
+        # monitors.lua leaves the file out (its local scale then, here 2).
+        saved = self.tmp / "state-home/omarchy/monitors/settings"
+        saved.parent.mkdir(parents=True)
+        identity = self.bin / "omarchy-hyprland-monitor-identity"
+        self.set_window(2940, 1912)
+        for script, lua, text, scale in (
+                (FAKE_IDENTITY, "", "\t\tx\t\tQEMU Virtual-1\n\t\t1.25\t\tQEMU Virtual-1\n", 1.25),
+                ("#!/bin/sh\necho\n", "", "\t\t1.25\t\t\n", 2),
+                (FAKE_IDENTITY, "omarchy_monitor_panel_settings = false\n", "\t\t1.25\t\tQEMU Virtual-1\n", 2),
+                (FAKE_IDENTITY, "-- omarchy_monitor_panel_settings = false\n", "\t\t1.25\t\tQEMU Virtual-1\n", 1.25)):
+            with self.subTest(script=script, lua=lua, text=text):
+                identity.write_text(script)
+                identity.chmod(0o755)
+                self.config.write_text(MONITORS_LUA.format(scale=2) + lua)
+                saved.write_text(text)
+                r = self.run_sync()
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertAlmostEqual(self.shown()["scale"], clean_scale(2940, 1912, scale), places=4)
+
     def test_bad_secondary_preferences_keep_edid_density(self):
         self.set_window(1920, 2160, "Virtual-2")
         scales = self.tmp / "config/omacvm/scales"
