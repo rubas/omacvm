@@ -252,21 +252,6 @@ def own_main_rule(text: str) -> bool:
                for line in text.splitlines() if not OMARCHY_SCALE_RULE.fullmatch(line))
 
 
-def output_scale_file(name: str) -> Path:
-    """OmacVM's own scale for an output, which display-sync reads before
-    anything in monitors.lua."""
-    return CONFIG.parent / "scales" / name
-
-
-def save_output_scale(name: str, value: str) -> None:
-    import tempfile
-    folder = output_scale_file(name).parent
-    folder.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as f:
-        f.write(f"{value}\n")
-    Path(f.name).replace(folder / name)
-
-
 def omarchy_saves_per_monitor() -> bool:
     """Omarchy 4.6 and newer: it saves each monitor's scale in its own state
     file (omarchy-hyprland-monitor-persist) and sets GDK_SCALE from it, at once
@@ -341,17 +326,17 @@ def clean_scale(scale: float, width: int, height: int) -> float:
     return k / 120
 
 
-def write_lua(text: str) -> None:
-    """monitors.lua at once (Hyprland reloads on every write): a temp file
-    beside the real one, through a symlink, then renamed over it."""
-    target = MONITORS_LUA.resolve()
+def write_atomic(path: Path, text: str) -> None:
+    """PATH at once (Hyprland reloads on every write of monitors.lua): a temp
+    file beside it, with its mode, then renamed over it."""
     import tempfile
-    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w") as f:
             f.write(text)
-        os.chmod(tmp, target.stat().st_mode & 0o7777)
-        os.replace(tmp, target)
+        if path.exists():
+            os.chmod(tmp, path.stat().st_mode & 0o7777)
+        os.replace(tmp, path)
     except OSError:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -405,7 +390,7 @@ def fold_scale_rule() -> None:
         new = lua_scale_text(text, None)
     if new is not None and new != text:
         try:
-            write_lua(new)
+            write_atomic(MONITORS_LUA.resolve(), new)
             log(f"Omarchy's scale rule for Virtual-1 taken out, scale {wanted_scale()}")
         except OSError as error:
             log(f"could not move Omarchy's scale rule for Virtual-1: {error}")
@@ -459,7 +444,7 @@ def set_main_scale(scale: float, focused: dict, output: str | None = None) -> in
         return omarchy_scaling(f"{scale:g}", output)
     if out != text:
         try:
-            write_lua(out)
+            write_atomic(MONITORS_LUA.resolve(), out)
         except OSError as error:
             log(f"scale {scale:g}: could not write {MONITORS_LUA}: {error}")
             return 1
@@ -553,8 +538,12 @@ def set_scale(value: str, wait: float = SCALE_WAIT, output: str | None = None) -
     if secondary:
         # Omarchy persists a global scale even when it changed an external
         # output. Keep that choice separately: no fixed mode, no change to
-        # the main display or the other outputs' density defaults.
-        save_output_scale(name, f"{scale:g}")
+        # the main display or the other outputs' density defaults. The clean
+        # scale for its size, as the panel labels it.
+        folder = CONFIG.parent / "scales"
+        folder.mkdir(parents=True, exist_ok=True)
+        clean = clean_scale(scale, int(focused.get("width", 0)), int(focused.get("height", 0)))
+        write_atomic(folder / name, f"{scale_text(clean)}\n")
         return subprocess.call([SYNC, "--once"])
     if name == "Virtual-1" and focused:
         return set_main_scale(scale, focused, output)

@@ -2695,6 +2695,11 @@ class Scale(unittest.TestCase):
         self.assertIn(str(self.lua), err.getvalue())
         self.assertIn("edit", err.getvalue().lower())
 
+    def test_secondary_choice_is_its_clean_scale(self):
+        # As the panel labels it: 1.25 on a 2940x1912 display is Omarchy's 1.333333.
+        self.set_scale([(2940, 1912)], fullpanel=False, focused="Virtual-2", value="1.25")
+        self.assertEqual((od.CONFIG.parent / "scales/Virtual-2").read_text(), "1.333333\n")
+
     def test_secondary_choices_are_independent(self):
         for output, value in (("Virtual-2", "1.25"), ("Virtual-3", "1.6"), ("Virtual-2", "2")):
             self.set_scale([(1920, 2160)], fullpanel=False, focused=output, value=value)
