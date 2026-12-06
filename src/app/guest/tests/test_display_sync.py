@@ -325,6 +325,33 @@ class ModeAndScale(SyncCase):
         self.assertEqual(self.shown()["scale"], 1.6)
         self.assertEqual(self.config.read_text(), original)
 
+    def test_main_scale_on_omarchy_46(self):
+        # Omarchy 4.6's monitors.lua has no omarchy_monitor_scale, and its panel names
+        # the output: the scale picked for Virtual-1 is OmacVM's own, and stays through
+        # a reload and the window's next size.
+        from test_omacvm_displays import od, LUA_46
+        from unittest import mock
+        self.set_window(2940, 1840)
+        self.config.write_text(LUA_46)
+        self.run_sync()
+        with mock.patch.object(od, "CONFIG", self.tmp / "config/omacvm/displays.conf"), \
+             mock.patch.object(od, "MONITORS_LUA", self.config), \
+             mock.patch.object(od, "fullpanel_output", return_value=None), \
+             mock.patch.object(od, "omarchy_saves_per_monitor", return_value=True), \
+             mock.patch.object(od, "target_monitor", return_value=self.shown()), \
+             mock.patch.object(od, "hypr_json", return_value=[self.shown()]), \
+             mock.patch.object(od, "poke"), \
+             mock.patch.object(od.subprocess, "call", side_effect=lambda argv: self.run_sync().returncode) as call:
+            self.assertEqual(od.set_scale("1.6", output="Virtual-1"), 0)
+            call.assert_called_once_with([od.SYNC, "--once"])
+        self.assertAlmostEqual(self.shown()["scale"], 5 / 3, places=4)
+        self.assertEqual(self.config.read_text(), LUA_46)
+        self.hyprland_reloads(1920, 1080)
+        self.set_window(3024, 1964)
+        self.run_sync()
+        self.assertEqual(self.shown()["width"], 3024)
+        self.assertAlmostEqual(self.shown()["scale"], clean_scale(3024, 1964, 5 / 3), places=4)
+
     def test_bad_secondary_preferences_keep_edid_density(self):
         self.set_window(1920, 2160, "Virtual-2")
         scales = self.tmp / "config/omacvm/scales"

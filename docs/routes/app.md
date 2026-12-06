@@ -1240,7 +1240,12 @@ window per guest screen:
   (Omarchy's clean value for the output's size) into `omarchy_monitor_scale`
   itself and runs display-sync, never Omarchy's command; with a rule of your
   own for Virtual-1, or no `omarchy_monitor_scale` line, it runs Omarchy's
-  command as before. The
+  command as before. Omarchy 4.6's `monitors.lua` has no such line (its
+  update takes out the default one) and its command saves the scale per
+  monitor where display-sync does not look: there Virtual-1's scale goes
+  into `~/.config/omacvm/scales/Virtual-1`, as a secondary output's. Omarchy
+  4.6's panel names the display it sets (`omacvm-displays scale SCALE
+  OUTPUT`), whichever has the focus. The
   wrapper also works from a terminal on the focused output. A secondary
   output with a named rule in `monitors.lua` is refused without changes:
   edit that rule, or remove it to use automatic sizing and independent zoom.

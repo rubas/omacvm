@@ -2397,6 +2397,15 @@ local omarchy_gdk_scale = 2
 hl.env("GDK_SCALE", tostring(omarchy_gdk_scale))
 """
 RULE_45 = 'hl.monitor({{ output = "Virtual-1", mode = "preferred", position = "auto", scale = {} }})\n'
+# Omarchy 4.6's monitors.lua (config/hypr/monitors.lua, v4.6.0): no scale of
+# Omarchy's; the panel's choices are saved per monitor in its own state file.
+LUA_46 = """-- Scale, resolution and arrangement are set from the monitor panel in the top
+-- bar, as are refresh rate and rotation, and saved for each monitor in
+-- ~/.local/state/omarchy/monitors/settings.
+-- omarchy_monitor_panel_settings = false
+-- hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1.6 })
+-- hl.env("GDK_SCALE", "1")
+"""
 
 
 class Scale(unittest.TestCase):
@@ -2415,6 +2424,10 @@ class Scale(unittest.TestCase):
             patcher = mock.patch.object(od, target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Omarchy before 4.6 unless a test says otherwise (not this machine's Omarchy).
+        self.per_monitor = mock.patch.object(od, "omarchy_saves_per_monitor", return_value=False)
+        self.per_monitor.start()
+        self.addCleanup(self.per_monitor.stop)
 
     def test_wanted_scale(self):
         self.assertIsNone(od.wanted_scale())                          # no monitors.lua
@@ -2486,8 +2499,9 @@ class Scale(unittest.TestCase):
         a.lua_changed()
         self.assertEqual(sent[-1], {"scale": 2.0})
 
-    def set_scale(self, sizes, fullpanel=True, focused="Virtual-1", value="1.6"):
-        """set_scale with the focused output's sizes one after the other (the Mac's change)."""
+    def set_scale(self, sizes, fullpanel=True, focused="Virtual-1", value="1.6", output=None, others=()):
+        """set_scale with the focused output's sizes one after the other (the Mac's change);
+        OUTPUT named as Omarchy 4.6's panel does, OTHERS the outputs beside it (not focused)."""
         if fullpanel:
             self.env.write_text("OMACVM_FULLPANEL=645.5x824.5x34x1470x956\n")
         sizes = list(sizes)
@@ -2495,12 +2509,13 @@ class Scale(unittest.TestCase):
 
         def monitors(cmd):
             w, h = sizes.pop(0) if len(sizes) > 1 else sizes[0]
-            return [{"name": focused, "focused": True, "width": w, "height": h}]
+            return [{"name": focused, "focused": True, "width": w, "height": h}] + \
+                [{"name": name, "focused": False, "width": w, "height": h} for name in others]
         with mock.patch.object(od, "hypr_json", monitors), \
              mock.patch.object(od, "poke", lambda path=None, message=b"": pokes.append(message)), \
              mock.patch.object(od.subprocess, "call", lambda argv: calls.append(argv) or 0), \
              mock.patch.object(od.time, "sleep", lambda s: None), mock.patch("sys.stderr"):
-            rc = od.set_scale(value, wait=0.5)
+            rc = od.set_scale(value, wait=0.5, output=output)
         return rc, pokes, calls
 
     def test_scale_in_fullpanel(self):
@@ -2686,6 +2701,92 @@ class Scale(unittest.TestCase):
         with mock.patch("sys.stderr"):
             self.assertEqual(od.set_scale("0.5"), 2)
             self.assertEqual(od.set_scale("big"), 2)
+
+    # Omarchy 4.6's panel shows one display of its picker and sets each by name,
+    # whichever has the focus: `scale SCALE OUTPUT`.
+    def test_scale_for_the_output_named(self):
+        self.lua.write_text(LUA_45)
+        rc, pokes, calls = self.set_scale([(1920, 2160)], fullpanel=False, focused="Virtual-1",
+                                          value="1.25", output="Virtual-2", others=("Virtual-2",))
+        self.assertEqual((rc, pokes, calls), (0, [], [[od.SYNC, "--once"]]))
+        self.assertEqual((od.CONFIG.parent / "scales/Virtual-2").read_text(), "1.25\n")
+        self.assertEqual(self.lua.read_text(), LUA_45)               # not the focused Virtual-1's
+        rc, pokes, calls = self.set_scale([(3024, 1968)], fullpanel=False, focused="Virtual-2",
+                                          output="Virtual-1", others=("Virtual-1",))
+        self.assertEqual((rc, calls), (0, [[od.SYNC, "--once"]]))
+        self.assertIn("\nlocal omarchy_monitor_scale = 1.6\n", self.lua.read_text())
+        self.assertEqual((od.CONFIG.parent / "scales/Virtual-2").read_text(), "1.25\n")
+
+    def test_scale_for_the_output_named_in_fullpanel(self):
+        # The Mac's size for the output named, not for the focused one.
+        self.lua.write_text(LUA_45)
+        rc, pokes, calls = self.set_scale([(2940, 1912), (2944, 1912)], focused="Virtual-2",
+                                          output="Virtual-1", others=("Virtual-1",))
+        self.assertEqual((rc, pokes, calls), (0, [b"scale 1.6\n"], [[od.SYNC, "--once"]]))
+        self.assertIn("\nlocal omarchy_monitor_scale = 1.6\n", self.lua.read_text())
+
+    def test_scale_for_an_output_not_there(self):
+        self.lua.write_text(LUA_45)
+        rc, pokes, calls = self.set_scale([(3024, 1968)], output="Virtual-3")
+        self.assertEqual((rc, pokes, calls), (2, [], []))
+        self.assertEqual(self.lua.read_text(), LUA_45)
+
+    def test_scale_for_another_output_named_is_omarchys(self):
+        # Not a VM output, or the user's own rule for Virtual-1: Omarchy's command for that output.
+        rc, pokes, calls = self.set_scale([(3840, 2160)], fullpanel=False, output="DP-1", others=("DP-1",))
+        self.assertEqual(calls, [["omarchy-hyprland-monitor-scaling", "--monitor", "DP-1", "1.6"]])
+        own = 'hl.monitor({ output = "Virtual-1", mode = "3024x1964@120", position = "0x0", scale = 1 })\n'
+        self.lua.write_text(LUA_46 + own)
+        rc, pokes, calls = self.set_scale([(3024, 1968)], fullpanel=False, focused="Virtual-2",
+                                          output="Virtual-1", others=("Virtual-1",))
+        self.assertEqual(calls, [["omarchy-hyprland-monitor-scaling", "--monitor", "Virtual-1", "1.6"]])
+
+    def test_main_scale_on_omarchy_46(self):
+        # Omarchy 4.6's monitors.lua has no omarchy_monitor_scale (its migration drops
+        # "auto"), and its command saves the scale where display-sync does not look:
+        # OmacVM's own scale for Virtual-1, which display-sync reads first, and the Mac's.
+        self.per_monitor.stop()
+        self.lua.write_text(LUA_46)
+        saved = od.CONFIG.parent / "scales/Virtual-1"
+        with mock.patch.object(od, "omarchy_saves_per_monitor", return_value=True):
+            rc, pokes, calls = self.set_scale([(2940, 1840)], fullpanel=False, output="Virtual-1")
+            self.assertEqual((rc, calls), (0, [[od.SYNC, "--once"]]))
+            self.assertEqual(saved.read_text(), "1.666667\n")       # Omarchy's clean value for the size
+            self.assertEqual(pokes, [b"scale 1.666667\n"])           # the Mac keeps it (#355)
+            self.assertEqual(self.lua.read_text(), LUA_46)
+            self.assertEqual(od.wanted_scale(), 1.666667)
+            rc, pokes, calls = self.set_scale([(2940, 1912), (2944, 1912)], output="Virtual-1")
+            self.assertEqual((rc, calls), (0, [[od.SYNC, "--once"]]))
+            self.assertEqual(saved.read_text(), "1.6\n")
+            # monitors.lua with Omarchy's local again: the local, and OmacVM's own scale goes.
+            self.lua.write_text(LUA_45)
+            self.set_scale([(3024, 1968)], fullpanel=False, value="2")
+            self.assertIn("\nlocal omarchy_monitor_scale = 2\n", self.lua.read_text())
+            self.assertFalse(saved.exists())
+            self.assertEqual(od.wanted_scale(), 2)
+        # Omarchy before 4.6 without the local (the user's own file): Omarchy's command, as before.
+        self.lua.write_text(LUA_46)
+        rc, pokes, calls = self.set_scale([(3024, 1968)], fullpanel=False)
+        self.assertEqual(calls, [["omarchy-hyprland-monitor-scaling", "1.6"]])
+        self.assertFalse(saved.exists())
+
+    def test_wanted_scale_reads_omacvms_own_first(self):
+        saved = od.CONFIG.parent / "scales/Virtual-1"
+        saved.parent.mkdir(parents=True)
+        saved.write_text("1.25\n")
+        self.lua.write_text("local omarchy_monitor_scale = 2\n")
+        self.assertEqual(od.wanted_scale(), 1.25)                     # as display-sync reads it
+        saved.write_text("9\n")
+        self.assertIsNone(od.wanted_scale())
+        saved.write_text("big\n")
+        self.assertEqual(od.wanted_scale(), 2)
+
+    def test_scale_command_line(self):
+        with mock.patch.object(od, "set_scale", return_value=0) as set_scale:
+            self.assertEqual(od.main(["omacvm-displays", "scale", "1.6"]), 0)
+            self.assertEqual(od.main(["omacvm-displays", "scale", "1.6", "Virtual-2"]), 0)
+        self.assertEqual(set_scale.call_args_list, [mock.call("1.6", output=None),
+                                                    mock.call("1.6", output="Virtual-2")])
 
 
 def client(ws, fs=2, address="0x1", **extra):
