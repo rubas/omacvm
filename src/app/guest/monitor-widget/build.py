@@ -51,16 +51,17 @@ PROPS = """
   // OmacVM.app: the output in "Full screen including notch" ("" otherwise).
   property string macFullPanel: ""
 """
-# The display the scale hint is for: the focused one (up to 4.5), the shown one (4.6).
+# The display the scale buttons set, for the scale hint: the focused one (up to
+# 4.5), the shown one (4.6).
 PROPS_45 = PROPS + """  // OmacVM.app: the focused display's width, for the scale hint below.
-  readonly property int macFocusedWidth: {
+  readonly property int macScaleWidth: {
     for (var i = 0; i < displays.length; i++)
       if (displays[i] && displays[i].focused) return displays[i].width
     return 0
   }
 """
 PROPS_46 = PROPS + """  // OmacVM.app: the shown display's width, for the scale hint below.
-  readonly property int macShownWidth: current ? current.width : 0
+  readonly property int macScaleWidth: current ? current.width : 0
 """
 
 FUNCS = """
@@ -88,21 +89,17 @@ FUNCS = """
   // main output's scale kept where the screen still follows the window (#738) ----
 """
 
-# Which displays' scale goes through omacvm-displays: the focused one's (up to
-# 4.5), the one named (4.6, whose panel sets each display by name).
-SCALE_ROUTE_45 = """  function macScaleManagedFocused() {
-    for (var i = 0; i < displays.length; i++) {
-      var display = displays[i]
-      if (display && display.focused)
-        return (root.macFullPanel !== "" && display.name === root.macFullPanel)
-          || /^Virtual-[1-9][0-9]*$/.test(display.name)
-    }
-    return false
+# Which displays' scale goes through omacvm-displays: the one named (4.6, whose
+# panel sets each display by name), the focused one (up to 4.5).
+SCALE_ROUTE = """  function macScaleManaged(name) {
+    return (root.macFullPanel !== "" && name === root.macFullPanel) || /^Virtual-[1-9][0-9]*$/.test(name)
   }
 """
 
-SCALE_ROUTE_46 = """  function macScaleManaged(name) {
-    return (root.macFullPanel !== "" && name === root.macFullPanel) || /^Virtual-[1-9][0-9]*$/.test(name)
+SCALE_ROUTE_45 = SCALE_ROUTE + """  function macScaleManagedFocused() {
+    for (var i = 0; i < displays.length; i++)
+      if (displays[i] && displays[i].focused) return root.macScaleManaged(displays[i].name)
+    return false
   }
 """
 
@@ -228,7 +225,7 @@ SECTION = """          // ---------- OmacVM.app: Mac displays ----------
 # and light ones there (docs/troubleshooting.md, finding 24).
 SCALE_HINT = """          // ---------- OmacVM.app: which scale suits a 4K or 5K display ----------
           Text {
-            visible: root.macFocusedWidth >= 3840
+            visible: root.macScaleWidth >= 3840
             width: parent.width
             leftPadding: Style.space(6)
             rightPadding: Style.space(6)
@@ -242,14 +239,23 @@ SCALE_HINT = """          // ---------- OmacVM.app: which scale suits a 4K or 5K
 
 """
 
-SCALE_HINT_46 = SCALE_HINT.replace("root.macFocusedWidth", "root.macShownWidth")
-
 # Omarchy's colours as Commons.Color: on Qt 6.12 a bare Color is QtQuick's
 # own (#376). Omarchy's panel imports the alias itself from about October 2026.
 COMMONS = "import qs.Commons\n"
 COMMONS_ALIAS = "import qs.Commons as Commons\n"
 
 # (anchor, replacement): every anchor must be found exactly once.
+# Both forms: the Mac's state asked when the panel opens, its functions before the button.
+ASK_MAC = ("    if (!stateProc.running) stateProc.running = true\n",
+           "    if (!stateProc.running) stateProc.running = true\n"
+           "    if (!macStateProc.running) macStateProc.running = true\n"
+           "    if (!macFullPanelProc.running) macFullPanelProc.running = true\n")
+
+
+def before_button(funcs: str) -> tuple:
+    return ("  BarIconButton {\n    id: button\n", funcs + "  BarIconButton {\n    id: button\n")
+
+
 # Omarchy's panel up to 4.5: one display, the focused one.
 EDITS_45 = [
     # The VM's outputs through omacvm-displays; anything else stays Omarchy's.
@@ -272,12 +278,8 @@ EDITS_45 = [
      '      return\n'
      '    }\n'
      '    if (focusSection === "monitors" && selectedIndex >= 0 && selectedIndex < displays.length) {\n'),
-    ("    if (!stateProc.running) stateProc.running = true\n",
-     "    if (!stateProc.running) stateProc.running = true\n"
-     "    if (!macStateProc.running) macStateProc.running = true\n"
-     "    if (!macFullPanelProc.running) macFullPanelProc.running = true\n"),
-    ("  BarIconButton {\n    id: button\n",
-     FUNCS + SCALE_ROUTE_45 + FUNCS_TAIL + "  BarIconButton {\n    id: button\n"),
+    ASK_MAC,
+    before_button(FUNCS + SCALE_ROUTE_45 + FUNCS_TAIL),
     ("          // ---------- Monitors ----------\n",
      SCALE_HINT + "          // ---------- Monitors ----------\n"),
     ("          Item {\n            width: parent.width\n            height: Style.space(4)\n          }\n",
@@ -309,14 +311,10 @@ EDITS_46 = [
      '      return\n'
      '    }\n'
      '    if (focusSection === "mirror" && selectedIndex >= 0 && selectedIndex < mirrorModes.length) {\n'),
-    ("    if (!stateProc.running) stateProc.running = true\n",
-     "    if (!stateProc.running) stateProc.running = true\n"
-     "    if (!macStateProc.running) macStateProc.running = true\n"
-     "    if (!macFullPanelProc.running) macFullPanelProc.running = true\n"),
-    ("  BarIconButton {\n    id: button\n",
-     FUNCS + SCALE_ROUTE_46 + FUNCS_TAIL + "  BarIconButton {\n    id: button\n"),
+    ASK_MAC,
+    before_button(FUNCS + SCALE_ROUTE + FUNCS_TAIL),
     ("          // ---------- Resolution ----------\n",
-     SCALE_HINT_46 + "          // ---------- Resolution ----------\n"),
+     SCALE_HINT + "          // ---------- Resolution ----------\n"),
     # The end of the layout section, the last in the column.
     ("              opacity: shown ? 1 : 0\n            }\n          }\n",
      "              opacity: shown ? 1 : 0\n            }\n          }\n\n" + SECTION.rstrip("\n") + "\n"),
@@ -598,46 +596,35 @@ EXTRA_ROW_46 = EXTRA_ROW.replace("root.macExtraShown && !root.brightnessAvailabl
                                  "root.macExtraShown && root.currentBrightness < 0")
 
 # (anchor, replacement) on the panel after EDITS: Omarchy's lines and the ones EDITS wrote.
-EXTRA_EDITS_45 = [
+EXTRA_EDITS = [
     ('  property string macFullPanel: ""\n', '  property string macFullPanel: ""\n' + EXTRA_PROPS),
+    ('    if (section === "mac") return 1\n',
+     '    if (section === "mac") return 1\n'
+     '    if (section === "extra") return 1\n'),
+    ('    if (focusSection === "mac") {\n',
+     '    if (focusSection === "extra") {\n'
+     '      toggleMacExtra()\n'
+     '      return\n'
+     '    }\n'
+     '    if (focusSection === "mac") {\n'),
+    ("    if (!macFullPanelProc.running) macFullPanelProc.running = true\n",
+     "    if (!macFullPanelProc.running) macFullPanelProc.running = true\n"
+     "    root.askMacExtra()\n"),
+    before_button(EXTRA_FUNCS),
+]
+
+EXTRA_EDITS_45 = EXTRA_EDITS + [
     ('    if (brightnessAvailable) list.push("brightness")\n',
      '    if (brightnessAvailable) list.push("brightness")\n'
      '    if (macExtraShown) list.push("extra")\n'),
-    ('    if (section === "mac") return 1\n',
-     '    if (section === "mac") return 1\n'
-     '    if (section === "extra") return 1\n'),
     ('section === "scale" || section === "mac"\n', 'section === "scale" || section === "mac" || section === "extra"\n'),
-    ('    if (focusSection === "mac") {\n',
-     '    if (focusSection === "extra") {\n'
-     '      toggleMacExtra()\n'
-     '      return\n'
-     '    }\n'
-     '    if (focusSection === "mac") {\n'),
-    ("    if (!macFullPanelProc.running) macFullPanelProc.running = true\n",
-     "    if (!macFullPanelProc.running) macFullPanelProc.running = true\n"
-     "    root.askMacExtra()\n"),
-    ("  BarIconButton {\n    id: button\n", EXTRA_FUNCS + "  BarIconButton {\n    id: button\n"),
     ("          // ---------- Text size ----------\n", EXTRA_ROW + "          // ---------- Text size ----------\n"),
 ]
 
-EXTRA_EDITS_46 = [
-    ('  property string macFullPanel: ""\n', '  property string macFullPanel: ""\n' + EXTRA_PROPS),
+EXTRA_EDITS_46 = EXTRA_EDITS + [
     ('    if (currentBrightness >= 0) list.push("brightness")\n',
      '    if (currentBrightness >= 0) list.push("brightness")\n'
      '    if (macExtraShown) list.push("extra")\n'),
-    ('    if (section === "mac") return 1\n',
-     '    if (section === "mac") return 1\n'
-     '    if (section === "extra") return 1\n'),
-    ('    if (focusSection === "mac") {\n',
-     '    if (focusSection === "extra") {\n'
-     '      toggleMacExtra()\n'
-     '      return\n'
-     '    }\n'
-     '    if (focusSection === "mac") {\n'),
-    ("    if (!macFullPanelProc.running) macFullPanelProc.running = true\n",
-     "    if (!macFullPanelProc.running) macFullPanelProc.running = true\n"
-     "    root.askMacExtra()\n"),
-    ("  BarIconButton {\n    id: button\n", EXTRA_FUNCS + "  BarIconButton {\n    id: button\n"),
     ("          // ---------- Text size ----------\n", EXTRA_ROW_46 + "          // ---------- Text size ----------\n"),
 ]
 

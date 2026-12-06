@@ -71,7 +71,8 @@ class Build(unittest.TestCase):
         # undoes the window's size; the VM's main output goes through omacvm-displays too.
         self.assertEqual(self.build(), 0)
         text = (self.out / "Panel.qml").read_text()
-        self.assertIn('|| /^Virtual-[1-9][0-9]*$/.test(display.name)', text)
+        self.assertIn('|| /^Virtual-[1-9][0-9]*$/.test(name)', text)
+        self.assertIn("if (displays[i] && displays[i].focused) return root.macScaleManaged(displays[i].name)", text)
         self.assertNotIn('display.name !== "Virtual-1"', text)
 
     def test_every_scale_in_fullpanel(self):
@@ -328,12 +329,12 @@ class Omarchy46(unittest.TestCase):
         self.assertIn("          }\n        }\n      }\n\n      // The layout map's right-click menu", self.text)
 
     def test_scale_hint_for_the_shown_display(self):
-        self.assertIn("  readonly property int macShownWidth: current ? current.width : 0\n", self.text)
+        self.assertIn("  readonly property int macScaleWidth: current ? current.width : 0\n", self.text)
         hint = self.text.index("which scale suits a 4K or 5K display")
         self.assertLess(self.text.index("// ---------- Scale ----------"), hint)
         self.assertLess(hint, self.text.index("// ---------- Resolution ----------"))
-        self.assertIn("visible: root.macShownWidth >= 3840", self.text)
-        self.assertNotIn("macFocusedWidth", self.text)
+        self.assertIn("visible: root.macScaleWidth >= 3840", self.text)
+        self.assertEqual(self.text.count("macScaleWidth"), 2)       # one property, read once
 
     def test_extra_brightness_under_brightness(self):
         self.assertIn('    if (currentBrightness >= 0) list.push("brightness")\n'
