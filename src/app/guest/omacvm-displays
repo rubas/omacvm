@@ -430,11 +430,17 @@ def fold_scale_rule() -> None:
             log(f"could not move Omarchy's scale rule for Virtual-1: {error}")
 
 
-def omarchy_scaling(value: str, output: str | None) -> int:
+def omarchy_scaling(value: str, output: str | None, target: dict | None) -> int:
     """Omarchy's own scale command: for OUTPUT (Omarchy 4.6's --monitor), else
-    for the focused output."""
-    monitor = ["--monitor", output] if output and omarchy_saves_per_monitor() else []
-    return subprocess.call(["omarchy-hyprland-monitor-scaling", *monitor, value])
+    for the focused output. Omarchy 4.5's sets only the focused output: an
+    OUTPUT named that does not have the focus (TARGET, Hyprland's) is refused."""
+    if output and not omarchy_saves_per_monitor():
+        if not (target or {}).get("focused"):
+            print(f"omacvm-displays: Omarchy's scale command sets only the focused output, not {output}",
+                  file=sys.stderr)
+            return 2
+        output = None
+    return subprocess.call(["omarchy-hyprland-monitor-scaling", *(["--monitor", output] if output else []), value])
 
 
 def set_main_scale(scale: float, focused: dict, output: str | None = None) -> int:
@@ -454,7 +460,7 @@ def set_main_scale(scale: float, focused: dict, output: str | None = None) -> in
         text = ""
     if own_main_rule(text):
         log(f"scale {scale:g}: Virtual-1 has its own rule in {MONITORS_LUA}: Omarchy's command")
-        return omarchy_scaling(f"{scale:g}", output)
+        return omarchy_scaling(f"{scale:g}", output, focused)
     width, height = int(focused.get("width", 0)), int(focused.get("height", 0))
     new = clean_scale(scale, width, height) if width > 0 and height > 0 else scale
     if omarchy_saves_per_monitor() and not panel_settings_off(text):
@@ -477,7 +483,7 @@ def set_main_scale(scale: float, focused: dict, output: str | None = None) -> in
     out = lua_scale_text(text, new, gdk)
     if out is None:
         log(f"scale {scale:g}: no omarchy_monitor_scale in {MONITORS_LUA}: Omarchy's command")
-        return omarchy_scaling(f"{scale:g}", output)
+        return omarchy_scaling(f"{scale:g}", output, focused)
     if out != text:
         try:
             write_atomic(MONITORS_LUA.resolve(), out)
@@ -573,7 +579,7 @@ def set_scale(value: str, wait: float = SCALE_WAIT, output: str | None = None) -
         return subprocess.call([SYNC, "--once"])
     if name == "Virtual-1" and focused:
         return set_main_scale(scale, focused, output)
-    return omarchy_scaling(value, output)
+    return omarchy_scaling(value, output, focused)
 
 
 class ConfigWatch:
