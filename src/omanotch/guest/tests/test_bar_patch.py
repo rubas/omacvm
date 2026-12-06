@@ -3218,7 +3218,8 @@ class Matrix(unittest.TestCase):
         out = []
         for k in range(0, len(args), 4000):
             js = MATRIX.replace("BODY", body).replace("CASES", json.dumps(args[k:k + 4000]))
-            out += json.loads(subprocess.run(["node", "-e", js], check=True, capture_output=True, text=True).stdout)
+            # On stdin: Linux takes no single argument over 128 KiB.
+            out += json.loads(subprocess.run(["node", "-"], input=js, check=True, capture_output=True, text=True).stdout)
         return out
 
     @staticmethod
