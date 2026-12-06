@@ -674,6 +674,19 @@ def peek_46(text):
     }
   }
 ''')
+    # Their own place: Omarchy 4.6's hover zone of theirs.
+    text = replace_once(text, '''      var own = s.width > 0 ? [x, x + s.width]
+        : !(f > 0) ? null
+        : s.fixedEdge === "start" ? [x, x + f] : s.fixedEdge === "end" ? [x - f, x] : [x - f / 2, x + f / 2]
+''', '''      // Omarchy 4.6: their own hover zone reaches past them on the side they
+      // grow toward, by the hidden ones' width (half of it while they show),
+      // where Skip the notch did not move them; never into the housing.
+      var reach = sh && sh.peekAt !== undefined ? 0 : f - (Number(s.notchPeekShown) || 0) / 2
+      var own = !(s.width + reach > 0) ? null
+        : s.fixedEdge === "start" ? [x, x + s.width + reach] : [x - reach, x + s.width]
+      if (own && w.notchLayout && x >= notchRight) own[0] = Math.max(own[0], notchRight)
+      else if (own && w.notchLayout && x + s.width <= notchLeft) own[1] = Math.min(own[1], notchLeft)
+''')
     # Omanotch's strip: the parked copy's places decide, as on 4.5.
     text = replace_once(text, '''      if (root.notchPeeking) { root.notchPeeking = false; root.setBarHovered(false) }
 ''', '''      root.notchStripLetGo()

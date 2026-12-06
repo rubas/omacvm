@@ -2555,7 +2555,7 @@ class Omarchy46(unittest.TestCase):
         # and what the hover reads are 4.6's own.
         names = re.findall(r"^  function (notch\w+)\(", self.full45, re.M)
         self.assertGreater(len(names), 50)
-        own = {"notchHover", "notchIndicatorTick", "notchPeekHeldTick"}
+        own = {"notchHover", "notchIndicatorTick", "notchPeekHeldTick", "notchIndicatorSpansNow"}
         for name in names:
             if name not in own:
                 self.assertEqual(function(self.full, name), function(self.full45, name), name)
@@ -2617,6 +2617,34 @@ strip("gone", -1);
         self.assertEqual(r["left the strip"], ["off", ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false",
                                                        "Virtual-2 omanotch-strip false"]])
         self.assertEqual(r["gone"], ["off", []])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_strip_takes_their_own_hover_zone(self):
+        # Omarchy 4.6's indicators open over their own hover zone, which
+        # reaches past them on the side they grow toward (84 left of the bell,
+        # half that while they show), never into the housing.
+        r = self.run_js("""
+var parked = Win("Virtual-1", undefined, true), notch = Win("NOTCH", undefined, true);
+notchBarVariants.instances = [notch, parked];
+moduleSlots = [Slot(parked, 1164, 32, { full: 84 }), Slot(notch, 1164, 32, { full: 84 })];
+strip("where the hidden ones open", 1100);
+strip("past it", 1070);
+moduleSlots[0].notchPeekShown = 84;
+strip("open: half of it", 1130);
+strip("open: past half of it", 1110);
+moduleSlots = [Slot(parked, 980, 32, { full: 84 }), Slot(notch, 980, 32, { full: 84 })];
+strip("by the housing: under it", 940);
+strip("by the housing: beside it", 960);
+moduleSlots = [Slot(parked, 700, 32, { full: 84, edge: "start" }), Slot(notch, 700, 32, { full: 84, edge: "start" })];
+strip("left of the housing: under it", 800);
+strip("left of the housing: beside it", 760);
+""")
+        on = ["free", ["Virtual-1 omanotch-strip true", "NOTCH omanotch-strip true"]]
+        off = ["free", ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false"]]
+        self.assertEqual([r[k] for k in ("where the hidden ones open", "past it")], [on, off])
+        self.assertEqual([r[k] for k in ("open: half of it", "open: past half of it")], [on, off])
+        self.assertEqual([r[k] for k in ("by the housing: under it", "by the housing: beside it")], [["free", []], on])
+        self.assertEqual([r[k] for k in ("left of the housing: under it", "left of the housing: beside it")], [off, on])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_strip_lets_go_when_it_says_nothing_more(self):
