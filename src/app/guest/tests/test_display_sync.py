@@ -17,12 +17,14 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 SYNC = HERE.parent / "omacvm-display-sync"
+sys.path.insert(0, str(HERE))       # test_omacvm_displays, from any folder
 
 
 def guest_bash() -> str | None:
@@ -161,6 +163,21 @@ if args and args[0] == "eval":
 raise SystemExit(1)
 '''
 
+# Omarchy 4.6's commands that keep a monitor's choices, as far as display-sync
+# and omacvm-displays see them: Virtual-1's identity is not its connector.
+FAKE_IDENTITY = r'''#!/bin/sh
+[ "$1" = Virtual-1 ] && echo "QEMU Virtual-1" || echo "$1"
+'''
+FAKE_PERSIST = r'''#!/usr/bin/env python3
+import os, subprocess, sys
+path = os.path.join(os.environ["XDG_STATE_HOME"], "omarchy/monitors/settings")
+identity = subprocess.run(["omarchy-hyprland-monitor-identity", sys.argv[1]], capture_output=True, text=True).stdout.strip()
+os.makedirs(os.path.dirname(path), exist_ok=True)
+lines = open(path).read().splitlines() if os.path.exists(path) else []
+lines = [line for line in lines if line.split("\t")[-1] != identity] + [f"\t\t{sys.argv[2]}\t\t{identity}"]
+open(path, "w").write("".join(line + "\n" for line in lines))
+'''
+
 MONITORS_LUA = """-- Omarchy's monitors.lua
 local omarchy_monitor_scale = {scale}
 hl.monitor({{ output = "", mode = "preferred", position = "auto", scale = omarchy_monitor_scale }})
@@ -220,6 +237,7 @@ class SyncCase(unittest.TestCase):
             "OMACVM_DISPLAY_SYNC_STATE": str(self.state),
             "XDG_CONFIG_HOME": str(self.tmp / "config"),
             "XDG_RUNTIME_DIR": str(self.tmp / "run"),
+            "XDG_STATE_HOME": str(self.tmp / "state-home"),
         })
         # Not the Hyprland of the shell running the tests.
         env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
@@ -327,10 +345,21 @@ class ModeAndScale(SyncCase):
 
     def test_main_scale_on_omarchy_46(self):
         # Omarchy 4.6's monitors.lua has no omarchy_monitor_scale, and its panel names
-        # the output: the scale picked for Virtual-1 is OmacVM's own, and stays through
-        # a reload and the window's next size.
+        # the output: the scale picked for Virtual-1 is Omarchy's saved one, and stays
+        # through a reload and the window's next size; so does one its keys picked.
         from test_omacvm_displays import od, LUA_46
         from unittest import mock
+        for name, text in (("omarchy-hyprland-monitor-identity", FAKE_IDENTITY),
+                           ("omarchy-hyprland-monitor-persist", FAKE_PERSIST)):
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "XDG_STATE_HOME": str(self.tmp / "state-home")}
+
+        def call(argv):
+            if argv[0] == od.SYNC:
+                return self.run_sync().returncode
+            return subprocess.run(argv, env=env).returncode
+
         self.set_window(2940, 1840)
         self.config.write_text(LUA_46)
         self.run_sync()
@@ -339,18 +368,23 @@ class ModeAndScale(SyncCase):
              mock.patch.object(od, "fullpanel_output", return_value=None), \
              mock.patch.object(od, "omarchy_saves_per_monitor", return_value=True), \
              mock.patch.object(od, "target_monitor", return_value=self.shown()), \
-             mock.patch.object(od, "hypr_json", return_value=[self.shown()]), \
              mock.patch.object(od, "poke"), \
-             mock.patch.object(od.subprocess, "call", side_effect=lambda argv: self.run_sync().returncode) as call:
+             mock.patch.object(od.subprocess, "call", side_effect=call):
             self.assertEqual(od.set_scale("1.6", output="Virtual-1"), 0)
-            call.assert_called_once_with([od.SYNC, "--once"])
         self.assertAlmostEqual(self.shown()["scale"], 5 / 3, places=4)
         self.assertEqual(self.config.read_text(), LUA_46)
+        self.assertEqual((self.tmp / "state-home/omarchy/monitors/settings").read_text(),
+                         "\t\t1.666667\t\tQEMU Virtual-1\n")
         self.hyprland_reloads(1920, 1080)
         self.set_window(3024, 1964)
         self.run_sync()
         self.assertEqual(self.shown()["width"], 3024)
         self.assertAlmostEqual(self.shown()["scale"], clean_scale(3024, 1964, 5 / 3), places=4)
+        # Omarchy's own scale key saves 1.25 for the monitor: kept at the next size.
+        self.assertEqual(call(["omarchy-hyprland-monitor-persist", "Virtual-1", "1.25"]), 0)
+        self.set_window(2940, 1912)
+        self.run_sync()
+        self.assertAlmostEqual(self.shown()["scale"], clean_scale(2940, 1912, 1.25), places=4)
 
     def test_bad_secondary_preferences_keep_edid_density(self):
         self.set_window(1920, 2160, "Virtual-2")

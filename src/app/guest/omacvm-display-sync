@@ -14,12 +14,14 @@ layout_file=${OMACVM_DISPLAYS_LAYOUT:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/oma
 state_dir=${OMACVM_DISPLAY_SYNC_STATE:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/omacvm/display-sync}
 
 # preferred_mode_from_edid EDID OUTPUT: explicit zoom per output, otherwise
-# the main output's legacy Omarchy setting or each display's EDID density.
+# the main output's Omarchy setting (4.6's saved scale, 4.5's rule, the local)
+# or each display's EDID density.
 preferred_mode_from_edid() {
   python3 - "$1" "$monitor_config" "$2" <<'PY'
 import os
 import pathlib
 import re
+import subprocess
 import sys
 from math import gcd, hypot, isfinite, isqrt
 
@@ -122,6 +124,25 @@ def scale_for_mode(
         if isfinite(saved_scale) and saved_scale >= 0.25:
             requested = saved_scale
     except (OSError, ValueError):
+        pass
+    try:
+        if requested is not None or sys.argv[3] != "Virtual-1":
+            raise OSError("not the main output's")
+        # Omarchy 4.6 saves each monitor's scale in its state file, one line
+        # per monitor with its identity last (omarchy-hyprland-monitor-persist):
+        # its scale command and omacvm-displays for the panel.
+        state = pathlib.Path(os.environ.get("XDG_STATE_HOME") or pathlib.Path.home() / ".local/state")
+        lines = (state / "omarchy/monitors/settings").read_text().splitlines()
+        identity = subprocess.run(
+            ["omarchy-hyprland-monitor-identity", "Virtual-1"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout.rstrip("\n")
+        for fields in (line.split("\t") for line in lines):
+            if len(fields) >= 4 and fields[-1] == identity:
+                saved_scale = float(fields[2])
+                if isfinite(saved_scale) and saved_scale >= 0.25:
+                    requested = saved_scale
+    except (OSError, ValueError, subprocess.SubprocessError):
         pass
     try:
         if requested is not None or sys.argv[3] != "Virtual-1":
