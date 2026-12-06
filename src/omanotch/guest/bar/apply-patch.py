@@ -639,10 +639,11 @@ def peek_46(text):
     counts as one where Skip the notch opens their hidden ones left of the
     housing and, while they are open, on the way there from their own place
     (root.notchPeeksAt, Omarchy's answer false), and Omanotch's strip as one
-    on the bars in the strip. The hover reads whether they are open from
-    root.notchIndicatorOpen, which their slot refreshes once a change is done
-    (read straight, the hover's own opening would change what it reads while
-    it is being set)."""
+    on the bars in the strip. There those two take the place of their own
+    hover zone, which is off, and keep out of the housing. The hover reads
+    whether they are open from root.notchIndicatorOpen, which their slot
+    refreshes once a change is done (read straight, the hover's own opening
+    would change what it reads while it is being set)."""
     text = replace_once(text, '''    if (JSON.stringify(now) !== JSON.stringify(notchIndicatorSpans)) notchIndicatorSpans = now
   }
 ''', '''    if (JSON.stringify(now) !== JSON.stringify(notchIndicatorSpans)) notchIndicatorSpans = now
@@ -680,16 +681,25 @@ def peek_46(text):
         : s.fixedEdge === "start" ? [x, x + f] : s.fixedEdge === "end" ? [x - f, x] : [x - f / 2, x + f / 2]
 ''', '''      // Omarchy 4.6: their own hover zone reaches past them on the side they
       // grow toward, by the hidden ones' width (half of it while they show),
-      // where Skip the notch did not move them; never into the housing.
-      var reach = sh && sh.peekAt !== undefined ? 0 : f - (Number(s.notchPeekShown) || 0) / 2
+      // where Skip the notch did not move them; on a bar in the notch strip
+      // never into the housing. What shows is read from the slot's laid-out
+      // width, as its place is: their area takes its new width before the
+      // list lays the slot out again.
+      var shown = Math.max(0, Math.min(f, s.width - (Number(s.notchPeekRest) || 0)))
+      var reach = sh && sh.peekAt !== undefined ? 0 : f - shown / 2
       var own = !(s.width + reach > 0) ? null
         : s.fixedEdge === "start" ? [x, x + s.width + reach] : [x - reach, x + s.width]
-      if (own && w.notchLayout && x >= notchRight) own[0] = Math.max(own[0], notchRight)
-      else if (own && w.notchLayout && x + s.width <= notchLeft) own[1] = Math.min(own[1], notchLeft)
+      if (own && w.notchLayout) {
+        if (s.fixedEdge === "start" && x < notchLeft) own[1] = Math.min(own[1], notchLeft)
+        else if (s.fixedEdge !== "start" && x + s.width > notchRight) own[0] = Math.max(own[0], notchRight)
+        if (own[0] >= notchLeft && own[1] <= notchRight) own = null
+      }
 ''')
     # Omanotch's strip: the parked copy's places decide, as on 4.5.
-    text = replace_once(text, '''      if (root.notchPeeking) { root.notchPeeking = false; root.setBarHovered(false) }
-''', '''      root.notchStripLetGo()
+    text = replace_once(text, '''    if (x < 0 || root.barHidden || root.notchFullscreen) {
+      if (root.notchPeeking) { root.notchPeeking = false; root.setBarHovered(false) }
+''', '''    if (x < 0 || root.barHidden || root.notchFullscreen || root.position !== "top") {
+      root.notchStripLetGo()
 ''')
     # Its hover goes with the strip also where the strip says nothing more.
     text = replace_once(text, '''    function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchTraySet(false, "", "") }
@@ -701,6 +711,7 @@ def peek_46(text):
   Connections {
     target: root
     function onNotchParkedChanged() { root.notchStripLetGo() }
+    function onNotchParkedScreenChanged() { root.notchStripLetGo() }
     function onBarHiddenChanged() { if (root.barHidden) root.notchStripLetGo() }
     function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchStripLetGo() }
     function onPositionChanged() { if (root.position !== "top") root.notchStripLetGo() }
@@ -715,11 +726,17 @@ def peek_46(text):
 ''', '''    // Omarchy 4.6: the strip hovers the indicators of the bars in it itself.
     if (!stock) {
       root.notchHovering = true
+      // The parked bar draws no frame (1 px tall), so its lists lay their
+      // slots out only when asked: the indicators' place as it is now.
+      var pw = root.notchParkedWindow()
+      for (var i = 0; i < moduleSlots.length; i++) {
+        var s = moduleSlots[i], list = s && s.notchPeekBlock && sameWindow(slotWindow(s), pw) ? s.parent : null
+        if (list && typeof list.ensurePolished === "function") list.ensurePolished()
+      }
       // On the parked copy, at the place of the item the strip shows at x.
       var qx = root.notchParkedX(x)
       if (isNaN(qx)) qx = x
-      var open = root.notchPeeksAt(root.notchParkedWindow(), null, { x: qx }, false, root.notchIndicatorSpansNow(),
-                                   root.notchPeeking)
+      var open = root.notchPeeksAt(pw, null, { x: qx }, false, root.notchIndicatorSpansNow(), root.notchPeeking)
       if (open !== root.notchPeeking) { root.notchPeeking = open; root.notchPeekOn(null, "omanotch-strip", open) }
       return root.notchTargetAt(x, 0) ? "widget" : "free"
     }
@@ -749,21 +766,27 @@ def peek_46(text):
     }
 ''', '''      area.enabled = !gone
       // Omarchy 4.6: their own hover zone reaches past them on the side they
-      // grow toward. Where Skip the notch opens them elsewhere or hides them,
-      // or that reach would cross the housing, it would open them where they
-      // do not show: off, and its hover let go.
+      // grow toward, also into the housing or where Skip the notch moved or
+      // hid them. On a bar in the notch strip the bar's hover and the strip's
+      // take its place (notchIndicatorSpansNow keeps them out of the
+      // housing): off there, and its hover let go.
       var kids = activeItem ? activeItem.children || [] : [], zone = null
       for (var i = 0; i < kids.length; i++) if (kids[i].objectName === "hiddenBlockZone") zone = kids[i]
       if (!zone) return
-      var z0 = s ? s.n + s.x + zone.mapToItem(slot, 0, 0).x : 0
-      var off = !!s && (s.peekAt !== undefined || gone || (z0 < root.notchRight && z0 + zone.width > root.notchLeft))
-      zone.visible = !off
-      if (off && typeof activeItem.setIndicatorAreaHovered === "function") activeItem.setIndicatorAreaHovered(false)
+      zone.visible = !notchInStrip
+      if (notchInStrip && typeof activeItem.setIndicatorAreaHovered === "function") activeItem.setIndicatorAreaHovered(false)
     }
 ''')
     return peek_slot(text, '''    // Omarchy 4.6: whether they show their hidden ones now.
     readonly property bool notchPeekOpen: !!notchPeekBlock && !!activeItem && activeItem.revealInactiveIndicators === true
     onNotchPeekOpenChanged: Qt.callLater(root.notchIndicatorTick)
+    // Omarchy 4.6: whether their bar is in the notch strip, where their own
+    // hover zone is off (notchPeekApply).
+    readonly property bool notchInStrip: {
+      var w = notchPeekBlock ? root.slotWindow(slot) : null
+      return !!w && w.notchLayout === true
+    }
+    onNotchInStripChanged: notchPeekApply()
 ''')
 
 
@@ -2364,8 +2387,11 @@ EXCLUSION
     color: "transparent"
 ''')
         text = replace_once(text, '''    return Math.round(thicknessFor(screen) * 1.5)
-''', '''    // omarchy-notch-bar: under a notch role's bar, its strip (parkedSize).
-    var bar = notchRoleFor(screen) === "" ? null : panels.instances.find(w => w.screen === screen)
+''', '''    // omarchy-notch-bar: none under the parked bar or on NOTCH (the mist
+    // window is not shown there); under FullPanel's bar, its strip (parkedSize).
+    var role = notchRoleFor(screen)
+    if (role === "parked" || role === "notch") return 0
+    var bar = role === "" ? null : panels.instances.find(w => w.screen === screen)
     return Math.round((bar ? bar.parkedSize : thicknessFor(screen)) * 1.5)
 ''')
 

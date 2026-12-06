@@ -2471,7 +2471,10 @@ PEEK_46 = (PEEK.replace('var moduleSlots = [], calls = [];',
                     '           activeItem: ind ? { setIndicatorItemHovered: function(on, who) {\n'
                     '             calls.push(win.screen.name + " " + who + " " + on) } } : {} };')
            .replace('root.setBarHovered = function(h) { calls.push("bar " + h) };',
-                    'root.notchPeekOn = notchPeekOn; root.notchRoleFor = notchRoleFor; root.notchStripLetGo = notchStripLetGo;'))
+                    'root.notchPeekOn = notchPeekOn; root.notchRoleFor = notchRoleFor; root.notchStripLetGo = notchStripLetGo;\n'
+                    'root.position = "top";')
+           .replace('notchShift: ind && ind.shift ? ind.shift : null,',
+                    'notchShift: ind && ind.shift ? ind.shift : null, notchPeekRest: ind ? w : 0,'))
 
 
 class Omarchy46(unittest.TestCase):
@@ -2548,6 +2551,7 @@ class Omarchy46(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_mist_under_fullpanels_bar_is_from_its_strip(self):
+        # None under the parked bar or on NOTCH, where the mist is not shown.
         js = """
 var main = { name: "Virtual-1" }, other = { name: "Virtual-2" }, role = {};
 function thicknessFor(screen) { return 30 }
@@ -2557,11 +2561,13 @@ function mistDepthFor(screen) {%s}
 var out = [mistDepthFor(main)];
 role["Virtual-1"] = "fullpanel";
 out.push(mistDepthFor(main), mistDepthFor(other));
+role["Virtual-1"] = "parked"; role["Virtual-2"] = "notch";
+out.push(mistDepthFor(main), mistDepthFor(other));
 console.log(JSON.stringify(out));
 """ % function(self.full, "mistDepthFor")
         out = subprocess.run(["node", "-"], input=js, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [45, 57, 45])
+        self.assertEqual(json.loads(out.stdout), [45, 57, 45, 0, 0])
 
     def test_the_bar_windows_keep_their_name(self):
         self.assertEqual(self.full.count("    id: panels\n"), 1)
@@ -2649,22 +2655,60 @@ notchBarVariants.instances = [notch, parked];
 moduleSlots = [Slot(parked, 1164, 32, { full: 84 }), Slot(notch, 1164, 32, { full: 84 })];
 strip("where the hidden ones open", 1100);
 strip("past it", 1070);
-moduleSlots[0].notchPeekShown = 84;
-strip("open: half of it", 1130);
-strip("open: past half of it", 1110);
+// Open and laid out: 84 more to the left, the zone half of them past it.
+function lay(ax, w) { moduleSlots.forEach(function(s) { s.ax = ax; s.width = w; s.notchShownX = ax + w }) }
+lay(1080, 116);
+strip("open: half of it", 1040);
+strip("open: past half of it", 1030);
+// Their area took its new width, the list has not laid the slot out yet:
+// the zone stays where the slot is.
+lay(1164, 32);
+strip("at rest", 1100);
+moduleSlots.forEach(function(s) { s.notchPeekShown = 84 });
+strip("open, not laid out yet", 1100);
 moduleSlots = [Slot(parked, 980, 32, { full: 84 }), Slot(notch, 980, 32, { full: 84 })];
 strip("by the housing: under it", 940);
 strip("by the housing: beside it", 960);
+moduleSlots = [Slot(parked, 940, 32, { full: 84 }), Slot(notch, 940, 32, { full: 84 })];
+strip("across the housing's edge: under it", 950);
+strip("across the housing's edge: beside it", 960);
 moduleSlots = [Slot(parked, 700, 32, { full: 84, edge: "start" }), Slot(notch, 700, 32, { full: 84, edge: "start" })];
 strip("left of the housing: under it", 800);
 strip("left of the housing: beside it", 760);
+moduleSlots = [Slot(parked, 760, 32, { full: 84, edge: "start" }), Slot(notch, 760, 32, { full: 84, edge: "start" })];
+strip("across the housing's left edge: under it", 780);
+strip("across the housing's left edge: beside it", 765);
+moduleSlots = [Slot(parked, 880, 32, { full: 84 }), Slot(notch, 880, 32, { full: 84 })];
+strip("all under the housing", 900);
 """)
         on = ["free", ["Virtual-1 omanotch-strip true", "NOTCH omanotch-strip true"]]
         off = ["free", ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false"]]
         self.assertEqual([r[k] for k in ("where the hidden ones open", "past it")], [on, off])
         self.assertEqual([r[k] for k in ("open: half of it", "open: past half of it")], [on, off])
-        self.assertEqual([r[k] for k in ("by the housing: under it", "by the housing: beside it")], [["free", []], on])
+        self.assertEqual([r[k] for k in ("at rest", "open, not laid out yet")], [on, ["free", []]])
+        self.assertEqual([r[k] for k in ("by the housing: under it", "by the housing: beside it")], [off, on])
+        self.assertEqual([r[k] for k in ("across the housing's edge: under it", "across the housing's edge: beside it")],
+                         [off, on])
         self.assertEqual([r[k] for k in ("left of the housing: under it", "left of the housing: beside it")], [off, on])
+        self.assertEqual([r[k] for k in ("across the housing's left edge: under it",
+                                         "across the housing's left edge: beside it")], [off, on])
+        self.assertEqual(r["all under the housing"], off)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_strip_reads_the_parked_bar_as_laid_out_now(self):
+        # The parked bar draws no frame: its lists lay their slots out when
+        # the strip asks (only the parked bar's, before its spans are read).
+        r = self.run_js("""
+var parked = Win("Virtual-1", undefined, true), notch = Win("NOTCH", undefined, true), polished = [];
+notchBarVariants.instances = [notch, parked];
+moduleSlots = [Slot(parked, 1164, 32, { full: 84 }), Slot(notch, 1164, 32, { full: 84 })];
+moduleSlots.forEach(function(s) {
+  s.parent = { ensurePolished: function() { polished.push(s.win.screen.name); s.ax = 1080; s.width = 116; s.notchShownX = 1196 } } });
+strip("open, laid out at the hover", 1050);
+out.push(["polished", polished]);
+""")
+        self.assertEqual(r["open, laid out at the hover"], ["free", ["Virtual-1 omanotch-strip true", "NOTCH omanotch-strip true"]])
+        self.assertEqual(r["polished"], ["Virtual-1"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_strip_lets_go_when_it_says_nothing_more(self):
@@ -2673,6 +2717,7 @@ strip("left of the housing: beside it", 760);
         self.assertIn('''  Connections {
     target: root
     function onNotchParkedChanged() { root.notchStripLetGo() }
+    function onNotchParkedScreenChanged() { root.notchStripLetGo() }
     function onBarHiddenChanged() { if (root.barHidden) root.notchStripLetGo() }
     function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchStripLetGo() }
     function onPositionChanged() { if (root.position !== "top") root.notchStripLetGo() }
@@ -2685,43 +2730,52 @@ moduleSlots = [Slot(parked, 1164, 32, { full: 84 }), Slot(notch, 1164, 32, { ful
 strip("on the bell", 1180);
 calls = []; notchStripLetGo(); out.push(["let go", root.notchPeeking, calls]);
 calls = []; notchStripLetGo(); out.push(["again", calls]);
+strip("on the bell again", 1180);
+root.position = "bottom";
+strip("off the top edge", 1180);
+strip("still there", 1180);
 """)
         self.assertEqual(r["let go"], [False, ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false"]])
         self.assertEqual(r["again"], [])
+        self.assertEqual(r["on the bell again"], ["free", ["Virtual-1 omanotch-strip true", "NOTCH omanotch-strip true"]])
+        self.assertEqual(r["off the top edge"], ["off", ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false"]])
+        self.assertEqual(r["still there"], ["off", []])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_their_hover_zone_only_where_they_open(self):
-        # Omarchy's hover zone of theirs: off (its hover let go) where Skip the
-        # notch opens them elsewhere or hides them, or where it would reach
-        # into the housing; Omarchy's own elsewhere.
+        # Omarchy's hover zone of theirs: off (its hover let go) on every bar
+        # in the notch strip, where the bar's hover and the strip's take its
+        # place, also with Skip the notch off; Omarchy's own elsewhere. It
+        # follows the bar into the strip and out.
         self.assertNotIn("hiddenBlockZone", function(self.full45, "notchPeekApply"))
+        self.assertIn("    onNotchInStripChanged: notchPeekApply()\n", self.full)
         js = """
-var root = { notchLeft: 771.5, notchRight: 956.5 }, out = [];
+var out = [];
 function at(item) { return function(to, x, y) { return { x: item.x + x, y: y } } }
-function run(name, shift) {
-  var zone = { objectName: "hiddenBlockZone", visible: !shift, x: -84, width: 116 }, hovered = [];
-  zone.mapToItem = at(zone);
+// The zone starts the other way: what shows is what notchPeekApply set.
+function run(name, inStrip, shift) {
+  var zone = { objectName: "hiddenBlockZone", visible: inStrip }, hovered = [];
   var area = { x: 0, parent: { x: 0 } };
   area.parent.mapToItem = at(area.parent);
-  var slot = { notchPeekBlock: { parent: area }, notchShift: shift, notchPeekOffset: 0, notchPeekMove: {},
+  var slot = { notchPeekBlock: { parent: area }, notchShift: shift || null, notchInStrip: inStrip, notchPeekOffset: 0, notchPeekMove: {},
                activeItem: { children: [{}, zone], setIndicatorAreaHovered: function(h) { hovered.push(h) } } };
   slot.slot = slot;
   with (slot) { (function() {%s})() }
   out.push([name, zone.visible, hovered]);
 }
-run("not in the strip", null);
-run("right of the housing", { n: 1164, x: 0 });
-run("would reach into the housing", { n: 980, x: 0 });
-run("opened elsewhere", { n: 1164, x: 0, peekAt: 640 });
-run("hidden", { n: 1164, x: 0, peekHidden: true });
+run("not in the strip", false);
+run("in the strip, Skip the notch off", true);
+run("in the strip, Skip the notch on", true, { n: 1164, x: 0 });
+run("opened elsewhere", true, { n: 1164, x: 0, peekAt: 640 });
+run("hidden", true, { n: 1164, x: 0, peekHidden: true });
 console.log(JSON.stringify(out));
 """ % function(self.full, "notchPeekApply")
         out = subprocess.run(["node", "-"], input=js, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual({r[0]: r[1:] for r in json.loads(out.stdout)}, {
-            "not in the strip": [True, []], "right of the housing": [True, []],
-            "would reach into the housing": [False, [False]], "opened elsewhere": [False, [False]],
-            "hidden": [False, [False]]})
+            "not in the strip": [True, []], "in the strip, Skip the notch off": [False, [False]],
+            "in the strip, Skip the notch on": [False, [False]],
+            "opened elsewhere": [False, [False]], "hidden": [False, [False]]})
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_strip_holds_between_their_places(self):
