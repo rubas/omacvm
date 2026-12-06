@@ -13,6 +13,10 @@ in more words.
   it was. A page that keeps the GPU busy for the whole refresh draws a few frames a second fewer. It
   needs Update VM and a restart of the browser. How the time splits:
   [docs/experiments/key-latency.md](docs/experiments/key-latency.md).
+- **Omarchy 4.6** (#876, #877): Omanotch installs again, and its bar, the wallpaper beside the notch
+  and the Mac display panel fit Omarchy 4.6's shell. On 4.6 the main output's scale is the one
+  Omarchy saves itself, so Omarchy's scale keys stick and apps get the matching `GDK_SCALE`. The Mac
+  pointer builds on 4.6's aquamarine. It needs Update VM.
 
 ## 3.6.1
 
