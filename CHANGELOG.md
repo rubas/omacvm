@@ -5,6 +5,10 @@ in more words.
 
 ## Unreleased
 
+- **Omarchy 4.6** (#876, #877): Omanotch installs again, and its bar, the wallpaper beside the notch
+  and the Mac display panel fit Omarchy 4.6's shell. On 4.6 the main output's scale is the one
+  Omarchy saves itself, so Omarchy's scale keys stick and apps get the matching `GDK_SCALE`. The Mac
+  pointer builds on 4.6's aquamarine. It needs Update VM.
 - **Keyboard access: OmacVM is in the list by itself.** Allow… asked macOS with a request that no
   list of Privacy & Security shows (macOS 27.2: OmacVM was in no list, and had to be added with +).
   OmacVM now asks with Accessibility's own request, so macOS lists OmacVM under Accessibility
