@@ -701,6 +701,17 @@ def hide_notch(panel: str) -> str:
         return panel
 
 
+def source_digest(source: pathlib.Path) -> str:
+    """Omarchy's whole panel folder as one hash: omacvm-displays builds again
+    when it changes (its panel_digest is the same)."""
+    h = hashlib.sha256()
+    for item in sorted(source.rglob("*")):
+        if item.is_file():
+            h.update(str(item.relative_to(source)).encode() + b"\0")
+            h.update(item.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__.strip(), file=sys.stderr)
@@ -741,8 +752,7 @@ def main() -> int:
     shutil.copy2(HERE / "placement.sh", out / "placement.sh")
     shutil.copy2(HERE / "LICENSE", out / "LICENSE")
     (out / "placement.sh").chmod(0o755)
-    digest = hashlib.sha256((source / "Panel.qml").read_bytes()).hexdigest()
-    (out / ".source-sha256").write_text(digest + "\n")
+    (out / ".source-sha256").write_text(source_digest(source) + "\n")
     return 0
 
 

@@ -193,7 +193,7 @@ HOST_ENV = Path(os.environ.get("OMACVM_HOST_ENV", "/run/omacvm/host.env"))
 SCALE_WAIT = 4.0
 WIDGET = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "omarchy/plugins/omacvm.monitor"
 WIDGET_BUILD = Path("/usr/local/share/omacvm/app/guest/monitor-widget/build.py")
-OMARCHY_PANEL = Path("/usr/share/omarchy/shell/plugins/panels/monitor/Panel.qml")
+OMARCHY_PANEL = Path("/usr/share/omarchy/shell/plugins/panels/monitor")
 SESSION_LOCK = Path("/usr/local/share/omacvm/guest/session-lock.sh")
 
 
@@ -981,6 +981,17 @@ def session_state() -> str:
     return out if out in ("down", "busy", "locked", "open") else "open"
 
 
+def panel_digest(folder: Path) -> str:
+    """The stamp build.py writes: Omarchy's whole panel folder (Model.js too)."""
+    import hashlib
+    h = hashlib.sha256()
+    for item in sorted(folder.rglob("*")):
+        if item.is_file():
+            h.update(str(item.relative_to(folder)).encode() + b"\0")
+            h.update(item.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
 def refresh_widget() -> None:
     """Rebuild omacvm.monitor when an Omarchy update changed its display panel.
     The installer may be rewriting the widget right now: a file gone midway
@@ -991,12 +1002,10 @@ def refresh_widget() -> None:
     starting gets 20 more looks, a second apart. Runs beside the agent (main):
     nothing of the display sync waits for it."""
     stamp = WIDGET / ".source-sha256"
-    import hashlib
     try:
         if not stamp.exists() or not WIDGET_BUILD.exists() or not OMARCHY_PANEL.exists():
             return
-        digest = hashlib.sha256(OMARCHY_PANEL.read_bytes()).hexdigest()
-        if stamp.read_text().strip() == digest:
+        if stamp.read_text().strip() == panel_digest(OMARCHY_PANEL):
             return
     except OSError as error:
         log(f"display widget not checked: {error}")

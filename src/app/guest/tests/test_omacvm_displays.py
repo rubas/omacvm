@@ -10,6 +10,7 @@ import os
 import pathlib
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -2257,8 +2258,9 @@ class RefreshWidget(unittest.TestCase):
             (widget / ".source-sha256").mkdir()          # read_text fails like a file gone midway
             build = tmp / "build.py"
             build.write_text("")
-            panel = tmp / "Panel.qml"
-            panel.write_text("x")
+            panel = tmp / "monitor"
+            panel.mkdir()
+            (panel / "Panel.qml").write_text("x")
             with mock.patch.object(od, "WIDGET", widget), mock.patch.object(od, "WIDGET_BUILD", build), \
                     mock.patch.object(od, "OMARCHY_PANEL", panel), \
                     mock.patch.object(od.subprocess, "run") as run, mock.patch.object(od, "log"):
@@ -2273,9 +2275,31 @@ class RefreshWidget(unittest.TestCase):
         (widget / ".source-sha256").write_text("old\n")
         build = tmp / "build.py"
         build.write_text("")
-        panel = tmp / "Panel.qml"
-        panel.write_text("x")
+        panel = tmp / "monitor"
+        panel.mkdir()
+        (panel / "Panel.qml").write_text("x")
         return widget, build, panel
+
+    def test_the_stamp_is_build_pys_and_counts_the_whole_panel_folder(self):
+        # Omarchy 4.6's panel has a Model.js beside Panel.qml, which build.py
+        # copies into the widget: an update of Model.js alone rebuilds it too.
+        build = HERE.parent / "monitor-widget/build.py"
+        omarchy = HERE.parents[2] / "tests/omarchy-shell/omarchy-1b37ae97/shell/plugins/panels/monitor"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            panel, widget = tmp / "monitor", tmp / "omacvm.monitor"
+            shutil.copytree(omarchy, panel)
+            subprocess.run([sys.executable, str(build), str(widget), str(panel)], check=True,
+                           capture_output=True)
+            with mock.patch.object(od, "WIDGET", widget), mock.patch.object(od, "WIDGET_BUILD", build), \
+                    mock.patch.object(od, "OMARCHY_PANEL", panel), \
+                    mock.patch.object(od, "session_state", return_value="open"), \
+                    mock.patch.object(od.subprocess, "run") as run, mock.patch.object(od, "log"):
+                od.refresh_widget()
+                run.assert_not_called()                     # built from this panel: nothing to do
+                (panel / "Model.js").write_text((panel / "Model.js").read_text() + "\n")
+                od.refresh_widget()
+                self.assertEqual(run.call_args_list[0].args[0], [sys.executable, str(build), str(widget)])
 
     def refresh(self, states):
         """refresh_widget with the session in these states, one per look: the commands run."""
