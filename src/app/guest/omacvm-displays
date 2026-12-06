@@ -472,21 +472,11 @@ def scale_fits(width: int, height: int, scale: float) -> bool:
     return k > 0 and (width * 120) % k == 0 and (height * 120) % k == 0
 
 
-def focused_monitor() -> dict | None:
-    data = hypr_json("j/monitors")
-    for m in data if isinstance(data, list) else []:
-        if isinstance(m, dict) and m.get("focused"):
-            return m
-    return None
-
-
 def target_monitor(output: str | None) -> dict | None:
     """Hyprland's output OUTPUT, else the focused one."""
-    if not output:
-        return focused_monitor()
     data = hypr_json("j/monitors")
     for m in data if isinstance(data, list) else []:
-        if isinstance(m, dict) and m.get("name") == output:
+        if isinstance(m, dict) and (m.get("name") == output if output else m.get("focused")):
             return m
     return None
 

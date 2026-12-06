@@ -2680,7 +2680,7 @@ class Scale(unittest.TestCase):
         saved = folder / "Virtual-2"
         saved.write_text("2\n")
         # Even a full-panel output must refuse before asking the Mac to resize.
-        with mock.patch.object(od, "focused_monitor", return_value={
+        with mock.patch.object(od, "target_monitor", return_value={
                 "name": "Virtual-2", "width": 1920, "height": 2160}), \
              mock.patch.object(od, "fullpanel_output", return_value="Virtual-2"), \
              mock.patch.object(od, "poke") as poke, \

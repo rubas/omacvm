@@ -335,7 +335,7 @@ class ModeAndScale(SyncCase):
         with mock.patch.object(od, "CONFIG", self.tmp / "config/omacvm/displays.conf"), \
              mock.patch.object(od, "MONITORS_LUA", self.config), \
              mock.patch.object(od, "fullpanel_output", return_value=None), \
-             mock.patch.object(od, "focused_monitor", return_value=self.shown("Virtual-2")), \
+             mock.patch.object(od, "target_monitor", return_value=self.shown("Virtual-2")), \
              mock.patch.object(od.subprocess, "call", side_effect=lambda argv: self.run_sync().returncode) as call:
             self.assertEqual(od.set_scale("1.25"), 0)
             call.assert_called_once_with([od.SYNC, "--once"])
