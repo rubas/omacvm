@@ -2741,14 +2741,19 @@ class Scale(unittest.TestCase):
         self.assertEqual(self.lua.read_text(), LUA_45)
 
     def test_scale_for_another_output_named_is_omarchys(self):
-        # Not a VM output, or the user's own rule for Virtual-1: Omarchy's command for that output.
+        # Not a VM output, or the user's own rule for Virtual-1: Omarchy's command for
+        # that output (Omarchy 4.5's takes no --monitor).
         rc, pokes, calls = self.set_scale([(3840, 2160)], fullpanel=False, output="DP-1", others=("DP-1",))
-        self.assertEqual(calls, [["omarchy-hyprland-monitor-scaling", "--monitor", "DP-1", "1.6"]])
-        own = 'hl.monitor({ output = "Virtual-1", mode = "3024x1964@120", position = "0x0", scale = 1 })\n'
-        self.lua.write_text(LUA_46 + own)
-        rc, pokes, calls = self.set_scale([(3024, 1968)], fullpanel=False, focused="Virtual-2",
-                                          output="Virtual-1", others=("Virtual-1",))
-        self.assertEqual(calls, [["omarchy-hyprland-monitor-scaling", "--monitor", "Virtual-1", "1.6"]])
+        self.assertEqual(calls, [["omarchy-hyprland-monitor-scaling", "1.6"]])
+        self.per_monitor.stop()
+        with mock.patch.object(od, "omarchy_saves_per_monitor", return_value=True):
+            rc, pokes, calls = self.set_scale([(3840, 2160)], fullpanel=False, output="DP-1", others=("DP-1",))
+            self.assertEqual(calls, [["omarchy-hyprland-monitor-scaling", "--monitor", "DP-1", "1.6"]])
+            own = 'hl.monitor({ output = "Virtual-1", mode = "3024x1964@120", position = "0x0", scale = 1 })\n'
+            self.lua.write_text(LUA_46 + own)
+            rc, pokes, calls = self.set_scale([(3024, 1968)], fullpanel=False, focused="Virtual-2",
+                                              output="Virtual-1", others=("Virtual-1",))
+            self.assertEqual(calls, [["omarchy-hyprland-monitor-scaling", "--monitor", "Virtual-1", "1.6"]])
 
     def test_main_scale_on_omarchy_46(self):
         # Omarchy 4.6 saves each monitor's scale itself and sets GDK_SCALE from it, at

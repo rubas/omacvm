@@ -399,7 +399,8 @@ def fold_scale_rule() -> None:
 def omarchy_scaling(value: str, output: str | None) -> int:
     """Omarchy's own scale command: for OUTPUT (Omarchy 4.6's --monitor), else
     for the focused output."""
-    return subprocess.call(["omarchy-hyprland-monitor-scaling", *(["--monitor", output] if output else []), value])
+    monitor = ["--monitor", output] if output and omarchy_saves_per_monitor() else []
+    return subprocess.call(["omarchy-hyprland-monitor-scaling", *monitor, value])
 
 
 def set_main_scale(scale: float, focused: dict, output: str | None = None) -> int:
