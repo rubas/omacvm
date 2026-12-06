@@ -745,6 +745,22 @@ def peek_46(text):
         }
       }
 ''')
+    text = replace_once(text, '''      area.enabled = !gone
+    }
+''', '''      area.enabled = !gone
+      // Omarchy 4.6: their own hover zone reaches past them on the side they
+      // grow toward. Where Skip the notch opens them elsewhere or hides them,
+      // or that reach would cross the housing, it would open them where they
+      // do not show: off, and its hover let go.
+      var kids = activeItem ? activeItem.children || [] : [], zone = null
+      for (var i = 0; i < kids.length; i++) if (kids[i].objectName === "hiddenBlockZone") zone = kids[i]
+      if (!zone) return
+      var z0 = s ? s.n + s.x + zone.mapToItem(slot, 0, 0).x : 0
+      var off = !!s && (s.peekAt !== undefined || gone || (z0 < root.notchRight && z0 + zone.width > root.notchLeft))
+      zone.visible = !off
+      if (off && typeof activeItem.setIndicatorAreaHovered === "function") activeItem.setIndicatorAreaHovered(false)
+    }
+''')
     return peek_slot(text, '''    // Omarchy 4.6: whether they show their hidden ones now.
     readonly property bool notchPeekOpen: !!notchPeekBlock && !!activeItem && activeItem.revealInactiveIndicators === true
     onNotchPeekOpenChanged: Qt.callLater(root.notchIndicatorTick)

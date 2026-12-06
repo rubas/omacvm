@@ -2670,6 +2670,40 @@ calls = []; notchStripLetGo(); out.push(["again", calls]);
         self.assertEqual(r["again"], [])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_their_hover_zone_only_where_they_open(self):
+        # Omarchy's hover zone of theirs: off (its hover let go) where Skip the
+        # notch opens them elsewhere or hides them, or where it would reach
+        # into the housing; Omarchy's own elsewhere.
+        self.assertNotIn("hiddenBlockZone", function(self.full45, "notchPeekApply"))
+        js = """
+var root = { notchLeft: 771.5, notchRight: 956.5 }, out = [];
+function at(item) { return function(to, x, y) { return { x: item.x + x, y: y } } }
+function run(name, shift) {
+  var zone = { objectName: "hiddenBlockZone", visible: !shift, x: -84, width: 116 }, hovered = [];
+  zone.mapToItem = at(zone);
+  var area = { x: 0, parent: { x: 0 } };
+  area.parent.mapToItem = at(area.parent);
+  var slot = { notchPeekBlock: { parent: area }, notchShift: shift, notchPeekOffset: 0, notchPeekMove: {},
+               activeItem: { children: [{}, zone], setIndicatorAreaHovered: function(h) { hovered.push(h) } } };
+  slot.slot = slot;
+  with (slot) { (function() {%s})() }
+  out.push([name, zone.visible, hovered]);
+}
+run("not in the strip", null);
+run("right of the housing", { n: 1164, x: 0 });
+run("would reach into the housing", { n: 980, x: 0 });
+run("opened elsewhere", { n: 1164, x: 0, peekAt: 640 });
+run("hidden", { n: 1164, x: 0, peekHidden: true });
+console.log(JSON.stringify(out));
+""" % function(self.full, "notchPeekApply")
+        out = subprocess.run(["node", "-"], input=js, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual({r[0]: r[1:] for r in json.loads(out.stdout)}, {
+            "not in the strip": [True, []], "right of the housing": [True, []],
+            "would reach into the housing": [False, [False]], "opened elsewhere": [False, [False]],
+            "hidden": [False, [False]]})
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_strip_holds_between_their_places(self):
         # Skip the notch opens their hidden ones left of the housing (640):
         # the strip opens them there or on the bell, and the stretch between
