@@ -2544,10 +2544,14 @@ class Omarchy46(unittest.TestCase):
 
     def test_the_mist_goes_with_the_parked_bar(self):
         # None under the parked bar, nor on NOTCH, whose wallpaper is on the
-        # overlay layer over the mist's.
+        # overlay layer over the mist's; bound against modelData on the
+        # delegate so mapping does not trigger a visible binding loop.
+        start = self.full.index("      BarMistPanel {\n")
+        delegate = self.full[start:self.full.index("      }\n", start) + 8]
+        self.assertIn('        visible: root.requestedTransparent && !root.barHidden && '
+                      '["parked", "notch"].indexOf(root.notchRoleFor(modelData)) < 0\n', delegate)
         mist = self.full[self.full.index("  component BarMistPanel: PanelWindow {"):self.full.index("  component BarPanel: PanelWindow {")]
-        self.assertIn('    visible: root.requestedTransparent && !root.barHidden && '
-                      '["parked", "notch"].indexOf(root.notchRoleFor(screen)) < 0\n', mist)
+        self.assertNotIn("notchRoleFor(screen)", mist)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_mist_under_fullpanels_bar_is_from_its_strip(self):

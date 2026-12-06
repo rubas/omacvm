@@ -198,7 +198,7 @@ PIECES_46 = COMMON + LATER + [
     '    implicitHeight: surfaceVertical ? 0 : (barWindow.notchRole === "" ? surfaceThickness : barWindow.parkedSize)\n',
     "    readonly property bool resizeDue: presented && barWindow.notchRole === \"\" && ",  # 3. the strip's size
     "  readonly property var notchBarVariants: panels\n",                    # 2. the bar windows
-    "    visible: root.requestedTransparent && !root.barHidden && [\"parked\", \"notch\"].indexOf(root.notchRoleFor(screen)) < 0\n",  # 3. the mist
+    "        visible: root.requestedTransparent && !root.barHidden && [\"parked\", \"notch\"].indexOf(root.notchRoleFor(modelData)) < 0\n",  # 3. the mist
     "  function notchPeekOn(win, who, on) {\n",                              # 10. the indicators' own hover
     "          onPeekingChanged: root.notchPeekOn(barWindow, notchBarPeek, peeking)\n",  # 10.
     "root.notchPeekOn(null, \"omanotch-strip\", open) }\n",                  # 10. Omanotch's strip
@@ -2379,12 +2379,22 @@ EXCLUSION
         # Omarchy's mist behind a clear bar goes with the bar parked in the
         # notch strip: no band of it without a bar on that display.
         # NOTCH's wallpaper is on the overlay layer, over the mist's: none
-        # there either. FullPanel's bar is its strip: the mist's depth from it.
-        text = replace_once(text, '''    visible: root.requestedTransparent && !root.barHidden
-    color: "transparent"
-''', '''    // omarchy-notch-bar: not under a bar parked in the notch strip, nor on NOTCH.
-    visible: root.requestedTransparent && !root.barHidden && ["parked", "notch"].indexOf(root.notchRoleFor(screen)) < 0
-    color: "transparent"
+        # there either. Bind on the Variants delegate against modelData rather
+        # than PanelWindow.screen, which changes as the window maps and causes
+        # a visible binding loop in Quickshell. FullPanel's bar is its strip:
+        # the mist's depth from it.
+        text = replace_once(text, '''      BarMistPanel {
+        required property var modelData
+
+        screen: modelData
+      }
+''', '''      BarMistPanel {
+        required property var modelData
+
+        screen: modelData
+        // omarchy-notch-bar: not under a bar parked in the notch strip, nor on NOTCH.
+        visible: root.requestedTransparent && !root.barHidden && ["parked", "notch"].indexOf(root.notchRoleFor(modelData)) < 0
+      }
 ''')
         text = replace_once(text, '''    return Math.round(thicknessFor(screen) * 1.5)
 ''', '''    // omarchy-notch-bar: none under the parked bar or on NOTCH (the mist
