@@ -2181,14 +2181,6 @@ def main():
     cutout = "!remapGuard.remapping && (cutoutWaitOver || !cutoutPending)"
     stock_visible = [("!remapGuard.remapping", auto), (cutout, auto), (cutout, zone),
                      ("cutoutWaitOver || !cutoutPending", zone_46)]
-    # Omarchy 4.6 has no remap of its own (it never fired on Quickshell).
-    remap = ('''    // Omarchy's ScreenMoveRemap is meant to remap it, but it waits for
-    // xChanged/yChanged, which Quickshell's screens do not have (they only
-    // have geometryChanged), so it never fires. This does the same on
-    // geometryChanged, when the output's position really changed.
-''', '''    // Quickshell's screens have no xChanged/yChanged, only geometryChanged:
-    // this remaps it there, when the output's position really changed.
-''')
     window = '''    // omarchy-notch-bar: notchRemap, see below.
     visible: VISIBLE && !notchRemap.remapping
     // omarchy-notch-bar: role of this copy ("notch", "parked" or "").
@@ -2231,10 +2223,8 @@ def main():
 EXCLUSION
     // omarchy-notch-bar: Hyprland leaves a mapped layer surface at its old
     // place when its output moves (the bar is then on no screen at all).
-    // Omarchy's ScreenMoveRemap is meant to remap it, but it waits for
-    // xChanged/yChanged, which Quickshell's screens do not have (they only
-    // have geometryChanged), so it never fires. This does the same on
-    // geometryChanged, when the output's position really changed.
+    // Quickshell's screens have no xChanged/yChanged, only geometryChanged:
+    // this remaps it there, when the output's position really changed.
     Item {
       id: notchRemap
       visible: false
@@ -2277,8 +2267,6 @@ EXCLUSION
       Timer { interval: 100; running: notchRemap.remapping; onTriggered: notchRemap.remapping = false }
     }
 '''.replace("STOCK_SIZE", stock_size)
-    if form46:
-        window = window.replace(*remap)
     text = replace_variant(text, [(f"    visible: {v}\n{ex[0]}",
                                    window.replace("VISIBLE", v if "remapGuard" in v else f"({v})").replace("EXCLUSION", ex[1]))
                                   for v, ex in stock_visible], "the bar's visible line")
