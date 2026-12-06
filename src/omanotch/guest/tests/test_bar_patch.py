@@ -2471,7 +2471,7 @@ PEEK_46 = (PEEK.replace('var moduleSlots = [], calls = [];',
                     '           activeItem: ind ? { setIndicatorItemHovered: function(on, who) {\n'
                     '             calls.push(win.screen.name + " " + who + " " + on) } } : {} };')
            .replace('root.setBarHovered = function(h) { calls.push("bar " + h) };',
-                    'root.notchPeekOn = notchPeekOn; root.notchRoleFor = notchRoleFor;'))
+                    'root.notchPeekOn = notchPeekOn; root.notchRoleFor = notchRoleFor; root.notchStripLetGo = notchStripLetGo;'))
 
 
 class Omarchy46(unittest.TestCase):
@@ -2580,7 +2580,7 @@ class Omarchy46(unittest.TestCase):
         self.assertNotIn("moduleSlots", function(self.full, "notchPeeksAt"))
 
     def run_js(self, body):
-        funcs = PeekWhereTheIndicatorsAre.FUNCS + ["notchIndicatorOpenNow", "notchPeekOn", "notchRoleFor"]
+        funcs = PeekWhereTheIndicatorsAre.FUNCS + ["notchIndicatorOpenNow", "notchPeekOn", "notchRoleFor", "notchStripLetGo"]
         funcs = "\n".join("function %s(%s) {%s}" % (n, re.search(r"function %s\(([^)]*)\)" % n, self.full).group(1),
                                                    function(self.full, n)) for n in funcs)
         js = (PEEK_46.replace("FUNCS", funcs).replace("HOVER", function(self.full, "notchHover"))
@@ -2617,6 +2617,29 @@ strip("gone", -1);
         self.assertEqual(r["left the strip"], ["off", ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false",
                                                        "Virtual-2 omanotch-strip false"]])
         self.assertEqual(r["gone"], ["off", []])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_strip_lets_go_when_it_says_nothing_more(self):
+        # Parked or back, hidden, under a full screen window, off the top edge:
+        # notchcast's hover does not come, the strip's hover goes anyway.
+        self.assertIn('''  Connections {
+    target: root
+    function onNotchParkedChanged() { root.notchStripLetGo() }
+    function onBarHiddenChanged() { if (root.barHidden) root.notchStripLetGo() }
+    function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchStripLetGo() }
+    function onPositionChanged() { if (root.position !== "top") root.notchStripLetGo() }
+  }
+''', self.full)
+        r = self.run_js("""
+var parked = Win("Virtual-1", undefined, true), notch = Win("NOTCH", undefined, true);
+notchBarVariants.instances = [notch, parked];
+moduleSlots = [Slot(parked, 1164, 32, { full: 84 }), Slot(notch, 1164, 32, { full: 84 })];
+strip("on the bell", 1180);
+calls = []; notchStripLetGo(); out.push(["let go", root.notchPeeking, calls]);
+calls = []; notchStripLetGo(); out.push(["again", calls]);
+""")
+        self.assertEqual(r["let go"], [False, ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false"]])
+        self.assertEqual(r["again"], [])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_strip_holds_between_their_places(self):

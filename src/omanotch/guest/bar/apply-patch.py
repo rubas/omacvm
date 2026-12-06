@@ -676,7 +676,27 @@ def peek_46(text):
 ''')
     # Omanotch's strip: the parked copy's places decide, as on 4.5.
     text = replace_once(text, '''      if (root.notchPeeking) { root.notchPeeking = false; root.setBarHovered(false) }
-''', '''      if (root.notchPeeking) { root.notchPeeking = false; root.notchPeekOn(null, "omanotch-strip", false) }
+''', '''      root.notchStripLetGo()
+''')
+    # Its hover goes with the strip also where the strip says nothing more.
+    text = replace_once(text, '''    function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchTraySet(false, "", "") }
+  }
+''', '''    function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchTraySet(false, "", "") }
+  }
+  // Omarchy 4.6: the strip's hover of the indicators goes when the bar is
+  // parked or back, hidden, under a full screen window or off the top edge.
+  Connections {
+    target: root
+    function onNotchParkedChanged() { root.notchStripLetGo() }
+    function onBarHiddenChanged() { if (root.barHidden) root.notchStripLetGo() }
+    function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchStripLetGo() }
+    function onPositionChanged() { if (root.position !== "top") root.notchStripLetGo() }
+  }
+  function notchStripLetGo() {
+    if (!root.notchPeeking) return
+    root.notchPeeking = false
+    root.notchPeekOn(null, "omanotch-strip", false)
+  }
 ''')
     text = replace_once(text, '''    if (!stock) return "unsupported"
 ''', '''    // Omarchy 4.6: the strip hovers the indicators of the bars in it itself.
