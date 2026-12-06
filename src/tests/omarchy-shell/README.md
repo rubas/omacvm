@@ -21,6 +21,7 @@ switch and tooltip of OmacVM.app's Extra brightness row):
   move remap; hidden indicators reveal in place), the wallpaper joins a late
   output to its reveal itself, and a display panel that sets each display by
   name (`panels/monitor/Model.js` here too); PasswordlessLogin among the
-  indicators.
+  indicators; the tray's drawer runs its own animation, and a left click on
+  its chevron opens the tray's list.
 
 Same paths as in Omarchy (`shell/plugins/...`). Omarchy's MIT licence: `LICENSE`.
