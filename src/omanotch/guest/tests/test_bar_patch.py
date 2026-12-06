@@ -2540,8 +2540,28 @@ class Omarchy46(unittest.TestCase):
                       "        visible: !barWindow.notchClear\n", strip)
 
     def test_the_mist_goes_with_the_parked_bar(self):
+        # None under the parked bar, nor on NOTCH, whose wallpaper is on the
+        # overlay layer over the mist's.
         mist = self.full[self.full.index("  component BarMistPanel: PanelWindow {"):self.full.index("  component BarPanel: PanelWindow {")]
-        self.assertIn('    visible: root.requestedTransparent && !root.barHidden && root.notchRoleFor(screen) !== "parked"\n', mist)
+        self.assertIn('    visible: root.requestedTransparent && !root.barHidden && '
+                      '["parked", "notch"].indexOf(root.notchRoleFor(screen)) < 0\n', mist)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_mist_under_fullpanels_bar_is_from_its_strip(self):
+        js = """
+var main = { name: "Virtual-1" }, other = { name: "Virtual-2" }, role = {};
+function thicknessFor(screen) { return 30 }
+function notchRoleFor(screen) { return role[screen.name] || "" }
+var panels = { instances: [{ screen: other, parkedSize: 30 }, { screen: main, parkedSize: 38 }] };
+function mistDepthFor(screen) {%s}
+var out = [mistDepthFor(main)];
+role["Virtual-1"] = "fullpanel";
+out.push(mistDepthFor(main), mistDepthFor(other));
+console.log(JSON.stringify(out));
+""" % function(self.full, "mistDepthFor")
+        out = subprocess.run(["node", "-"], input=js, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [45, 57, 45])
 
     def test_the_bar_windows_keep_their_name(self):
         self.assertEqual(self.full.count("    id: panels\n"), 1)

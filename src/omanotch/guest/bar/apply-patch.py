@@ -198,7 +198,7 @@ PIECES_46 = COMMON + LATER + [
     '    implicitHeight: surfaceVertical ? 0 : (barWindow.notchRole === "" ? surfaceThickness : barWindow.parkedSize)\n',
     "    readonly property bool resizeDue: presented && barWindow.notchRole === \"\" && ",  # 3. the strip's size
     "  readonly property var notchBarVariants: panels\n",                    # 2. the bar windows
-    "    visible: root.requestedTransparent && !root.barHidden && root.notchRoleFor(screen) !== \"parked\"\n",  # 3. the mist
+    "    visible: root.requestedTransparent && !root.barHidden && [\"parked\", \"notch\"].indexOf(root.notchRoleFor(screen)) < 0\n",  # 3. the mist
     "  function notchPeekOn(win, who, on) {\n",                              # 10. the indicators' own hover
     "          onPeekingChanged: root.notchPeekOn(barWindow, notchBarPeek, peeking)\n",  # 10.
     "root.notchPeekOn(null, \"omanotch-strip\", open) }\n",                  # 10. Omanotch's strip
@@ -2355,11 +2355,18 @@ EXCLUSION
     readonly property bool resizeDue: presented && barWindow.notchRole === "" && (''')
         # Omarchy's mist behind a clear bar goes with the bar parked in the
         # notch strip: no band of it without a bar on that display.
+        # NOTCH's wallpaper is on the overlay layer, over the mist's: none
+        # there either. FullPanel's bar is its strip: the mist's depth from it.
         text = replace_once(text, '''    visible: root.requestedTransparent && !root.barHidden
     color: "transparent"
-''', '''    // omarchy-notch-bar: not under a bar parked in the notch strip.
-    visible: root.requestedTransparent && !root.barHidden && root.notchRoleFor(screen) !== "parked"
+''', '''    // omarchy-notch-bar: not under a bar parked in the notch strip, nor on NOTCH.
+    visible: root.requestedTransparent && !root.barHidden && ["parked", "notch"].indexOf(root.notchRoleFor(screen)) < 0
     color: "transparent"
+''')
+        text = replace_once(text, '''    return Math.round(thicknessFor(screen) * 1.5)
+''', '''    // omarchy-notch-bar: under a notch role's bar, its strip (parkedSize).
+    var bar = notchRoleFor(screen) === "" ? null : panels.instances.find(w => w.screen === screen)
+    return Math.round((bar ? bar.parkedSize : thicknessFor(screen)) * 1.5)
 ''')
 
     # The bar's content: in its window (4.0), or in the strip along the edge
