@@ -1250,8 +1250,8 @@ window per guest screen:
   wrapper also works from a terminal on the focused output. A secondary
   output with a named rule in `monitors.lua` is refused without changes:
   edit that rule, or remove it to use automatic sizing and independent zoom.
-  The main output still uses Omarchy's
-  `omarchy_monitor_scale`. Other outputs keep their EDID density until a
+  Up to Omarchy 4.5 the main output uses
+  Omarchy's `omarchy_monitor_scale`. Other outputs keep their EDID density until a
   scale is chosen for them. A choice survives reloads, window resizing and
   reconnecting the output, without pinning its resolution or refresh rate.
   Remove that output's scale file and run `omacvm-display-sync --once` to
