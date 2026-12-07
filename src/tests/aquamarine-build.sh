@@ -187,15 +187,23 @@ out=$(FAKE_BUILD=$'libaquamarine.so.14\n_ZN10Aquamarine8CBackend6createEv\n_ZN10
 has "a symbol of the installed library missing: not installed" "lacks symbols of the installed library" "$out"
 guest
 printf '%s\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
+mkdir -p "$T/root/usr/bin"
+printf '%s\n' '_ZN10Aquamarine8CBackend6createEv' > "$T/root/usr/bin/Hyprland"
 out=$(FAKE_BUILD=$OURS run); expect "an unimported weak function (inlined template) may go: exit 0" 0 $?
 guest
 printf '%s\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
-mkdir -p "$T/root/usr/bin"
-printf '%s\n' '_ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv' > "$T/root/usr/bin/Hyprland"
 out=$(FAKE_BUILD=$OURS run)
-has "a weak function imported by Hyprland missing: not installed" "lacks symbols of the installed library" "$out"
+has "a weak function missing when Hyprland cannot be inspected: not installed" "lacks symbols of the installed library" "$out"
+guest
+printf '%s\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv@@AQ_1\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
+mkdir -p "$T/root/usr/bin"
+printf '%s\n' '_ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv@AQ_1' > "$T/root/usr/bin/Hyprland"
+out=$(FAKE_BUILD=$OURS run)
+has "a versioned weak function imported by Hyprland missing: not installed" "lacks symbols of the installed library" "$out"
 guest
 printf '%s\nV _ZTVN10Aquamarine7IBufferE\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
+mkdir -p "$T/root/usr/bin"
+printf '%s\n' '_ZN10Aquamarine8CBackend6createEv' > "$T/root/usr/bin/Hyprland"
 out=$(FAKE_BUILD=$OURS run)
 has "a weak object (vtable/typeinfo) missing: not installed" "lacks symbols of the installed library" "$out"
 guest
