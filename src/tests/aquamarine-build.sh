@@ -200,6 +200,11 @@ mkdir -p "$T/root/usr/bin"
 printf '%s\n' '_ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv@AQ_1' > "$T/root/usr/bin/Hyprland"
 out=$(FAKE_BUILD=$OURS run)
 has "a versioned weak function imported by Hyprland missing: not installed" "lacks symbols of the installed library" "$out"
+out=$(FAKE_BUILD="$OURS"$'\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv@AQ_1' run)
+has "a default-versioned weak export (@@) downgraded to non-default (@): not installed" "lacks symbols of the installed library" "$out"
+printf '%s\n' '_ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv' > "$T/root/usr/bin/Hyprland"
+out=$(FAKE_BUILD=$OURS run)
+has "a default-versioned weak function imported unversioned by Hyprland missing: not installed" "lacks symbols of the installed library" "$out"
 guest
 printf '%s\nV _ZTVN10Aquamarine7IBufferE\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
 mkdir -p "$T/root/usr/bin"
