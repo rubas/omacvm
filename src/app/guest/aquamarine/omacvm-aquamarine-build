@@ -96,7 +96,23 @@ failed() {   # VERSION WHY: said, and kept for --status
 # "" for a file that is no library (a failed build leaves an empty one).
 soname() { objdump -p "$1" 2>/dev/null | awk '$1 == "SONAME" { print $2 }' || true; }
 
-symbols() { nm -D --defined-only "$1" 2>/dev/null | awk '{ print $NF }' | sort -u || true; }
+symbols() { nm -D --defined-only "$1" 2>/dev/null | awk '{ print $NF }' | LC_ALL=C sort -u || true; }
+
+# Every non-weak-function symbol of the installed library (strong defs plus V
+# vtables/typeinfo and u unique globals), plus any W symbol Hyprland imports.
+# Unimported W symbols are compiler-emitted inline or template copies that GCC
+# can inline away when our hotspot patch changes DRM.cpp.
+required_symbols() {
+  local sys=$1 bin=$P/usr/bin/Hyprland
+  {
+    nm -D --defined-only "$sys" 2>/dev/null | awk 'NF >= 3 && $(NF-1) != "W" { print $NF }'
+    if [[ -f $bin ]]; then
+      LC_ALL=C comm -12 \
+        <(nm -D --undefined-only "$bin" 2>/dev/null | awk '{ print $NF }' | LC_ALL=C sort -u) \
+        <(symbols "$sys")
+    fi
+  } | LC_ALL=C sort -u || true
+}
 
 # As the build's own user id, in its own WORK folder: the pinned recipe of
 # VERSION (every file checked by its sha256), the patch on top, makepkg. The
@@ -192,7 +208,7 @@ build() {   # 0 = built, current or not needed; 1 = failed
     failed "$version" "${why:-exit $rc}"
   elif [[ -z $ours || $ours != "$(soname "$sys")" ]]; then
     failed "$version" "the build is ${ours:-no library}, Hyprland loads $(soname "$sys")"; rc=1
-  elif [[ -n $(comm -23 <(symbols "$sys") <(symbols "$stage/lib")) ]]; then
+  elif [[ -n $(LC_ALL=C comm -23 <(required_symbols "$sys") <(symbols "$stage/lib")) ]]; then
     failed "$version" "the build lacks symbols of the installed library: not the recipe it was built from"; rc=1
   elif [[ $(symbols "$stage/lib") != *planePropsHotspot* ]]; then
     failed "$version" "the build does not send cursor hotspots"; rc=1
