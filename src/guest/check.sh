@@ -1267,7 +1267,7 @@ app)
     elif [[ $fstate != active ]]; then bad "USB security key" "its relay does not run (journalctl -u omacvm-fido)"
     elif ! grep -qsx 'HID_NAME=Mac FIDO key' /sys/class/hidraw/hidraw*/device/uevent; then
       warn "USB security key" "the relay waits for the Mac's side (it comes with the VM's window in OmacVM.app)"
-    else ok "USB security key" "a FIDO key plugged into the Mac works in Omarchy's browsers"; fi
+    else ok "USB security key" "the relay runs and the VM has its \"Mac FIDO key\"; a key on the Mac is taken when an app asks"; fi
   elif [[ ${fido%% *} == ok || ${fido%% *} == needed ]]; then
     bad "USB security key" "off, but its relay is still installed: omacvm apply"
   else skip "USB security key" "off (experimental: omacvm enable security-key)"; fi
