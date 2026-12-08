@@ -40,6 +40,11 @@ expect "changed helper: replaced, restarted" "ok 1" "$("$I" --status | cut -d' '
 rm "$R/etc/udev/rules.d/70-omacvm-fido.rules"
 expect "missing rule: status needed" "needed" "$("$I" --status | cut -d' ' -f1)"
 "$I" on > /dev/null 2>&1
+mkdir -p "$R/dev/virtio-ports" && : > "$R/dev/virtio-ports/org.omacvm.fido"
+printf '#!/bin/sh\necho "systemctl $*" >> "%s/calls"\ncase $1 in start|restart) exit 1;; esac\n' "$t" > "$t/bin/systemctl"
+expect "the port there, the relay does not start: on fails" "1" "$("$I" on > /dev/null 2>&1; echo $?)"
+rm -r "$R/dev"
+expect "no port, the same: on goes on" "0" "$("$I" on > /dev/null 2>&1; echo $?)"
 : > "$t/calls"
 "$I" off > /dev/null 2>&1
 expect "off: status off" "off" "$("$I" --status | cut -d' ' -f1)"

@@ -53,9 +53,12 @@ if ! cmp -s 70-omacvm-fido.rules "$RULE"; then
 fi
 systemctl enable omacvm-fido.service >/dev/null 2>&1 || true
 # Started now when this start already has the port (switched on while
-# stopped); without it the unit's condition keeps it down.
-if (( changed )); then
-  systemctl restart omacvm-fido.service >/dev/null 2>&1 || true
+# stopped), and then it must run; without it the unit's condition keeps it
+# down until the port's rule starts it.
+start=start; (( changed )) && start=restart
+if [[ -e $ROOT/dev/virtio-ports/org.omacvm.fido ]]; then
+  systemctl "$start" omacvm-fido.service >/dev/null 2>&1 \
+    || { echo "security key: the relay did not start: journalctl -u omacvm-fido" >&2; exit 1; }
 else
-  systemctl start omacvm-fido.service >/dev/null 2>&1 || true
+  systemctl "$start" omacvm-fido.service >/dev/null 2>&1 || true
 fi
