@@ -252,6 +252,7 @@ struct SettingsSections: View {
             Card {
                 MacFolderRow(state: state)
                 DragDropRow(state: state)
+                SecurityKeyRow(state: state)
                 USBRow(state: state)
                 FastNetworkRow(state: state)
             }

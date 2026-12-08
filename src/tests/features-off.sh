@@ -336,11 +336,11 @@ EOF
     # Touch ID: off unless named on, but every start has its port (3.0.4):
     # turning it on later needs no restart. The record says both.
     expect "app: Touch ID off unless named on; the port all the same" \
-      "touchid=false record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID off, Touch ID port on, Mac input methods off" \
+      "touchid=false record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID off, Touch ID port on, Mac input methods off, USB security key off" \
       "$("$T/links" "$T/vm" x | sed 's/.* touchid=/touchid=/')"
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on touch-id=on"
     expect "app: touch-id=on: named in the record, the port as always" \
-      "touchid=true record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID on, Touch ID port on, Mac input methods off" \
+      "touchid=true record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID on, Touch ID port on, Mac input methods off, USB security key off" \
       "$("$T/links" "$T/vm" x | sed 's/.* touchid=/touchid=/')"
     # mac-ime: its port only when named on (off by default; no port, no socket otherwise).
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on mac-ime=on"
@@ -348,6 +348,12 @@ EOF
       "$("$T/links" "$T/vm" x | grep -o 'Mac input methods [a-z]*')"
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on mac-ime=off"
     expect "app: mac-ime=off: no port" "Mac input methods off" "$("$T/links" "$T/vm" x | grep -o 'Mac input methods [a-z]*')"
+    # security-key: its port only when named on (off by default; no port, no connection otherwise).
+    app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on security-key=on"
+    expect "app: security-key=on: its port this start" "USB security key on" \
+      "$("$T/links" "$T/vm" x | grep -o 'USB security key [a-z]*')"
+    app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on security-key=off"
+    expect "app: security-key=off: no port" "USB security key off" "$("$T/links" "$T/vm" x | grep -o 'USB security key [a-z]*')"
     # drag-drop: its port, share and QEMU's drop socket only when named on (off by default).
     mkdir -p "$T/dnd"
     printf '%s\n' 'import Foundation' 'print(MacLinks.load(folder: URL(fileURLWithPath: CommandLine.arguments[1])).dragDrop)' > "$T/dnd/main.swift"
@@ -529,6 +535,12 @@ grep -q 'env\["OMACVM_SLIRP_HOST_PORTS"\] = links.hostPorts' "$R/app/app/Sources
   grep -q 'env\[MacIME.socketVariable\] = c.imeSocket.path' "$R/app/app/Sources/OmacVM/Runner.swift" &&
   echo "ok   Runner.swift: the mac-ime port and socket only with it on" ||
   { echo "FAIL Runner.swift: the mac-ime port or socket is not behind links.macIME"; fail=1; }
+# security-key: the port and the Mac's side of it only with the record's security-key=on.
+[[ $(grep -c 'if links.securityKey {' "$R/app/app/Sources/OmacVM/Runner.swift") -eq 2 ]] &&
+  grep -q 'a += SecurityKey.arguments(socket: q(c.fidoSocket.path))' "$R/app/app/Sources/OmacVM/Runner.swift" &&
+  grep -q 'if links.securityKey { startSecurityKey() }' "$R/app/app/Sources/OmacVM/Runner.swift" &&
+  echo "ok   Runner.swift: the security key's port and bridge only with it on" ||
+  { echo "FAIL Runner.swift: the security key's port or bridge is not behind links.securityKey"; fail=1; }
 
 # off_lines under set -e: taking out the file's last lines is no failure
 # (grep then finds nothing; the control centre's "bridge off" stopped there).
