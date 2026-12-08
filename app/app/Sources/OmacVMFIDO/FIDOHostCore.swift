@@ -18,7 +18,9 @@ import Foundation
 /// channel closing: first unlocking what the VM locked and cancelling and
 /// resynchronising what it left open (FIDOPendingRequests), then closing.
 /// A key that was unplugged is only closed. The Mac tells the VM with BYE
-/// whenever it ends a session the VM did not end itself.
+/// whenever it ends a session the VM did not end itself, once: REPORTs and
+/// PINGs sent before the VM read it are dropped, as a second BYE could end
+/// the VM's next HELLO.
 ///
 /// A HELLO within a second of the last one, while a session runs or after
 /// one ended any other way than the VM's own BYE, gets BYE and opens
@@ -123,7 +125,7 @@ public final class FIDOHostCore {
         case .hello(let nonce):
             try hello(nonce, at: now)
         case .report(let report):
-            guard let s = session else { try output.append(.bye); return }
+            guard let s = session else { return }
             do {
                 try s.pending.sent(report)
                 try s.device.write(report)
@@ -133,7 +135,7 @@ public final class FIDOHostCore {
             }
             s.lease = now.advanced(by: Self.lease)
         case .ping:
-            guard let s = session else { try output.append(.bye); return }
+            guard let s = session else { return }
             try output.append(.pong)
             s.lease = now.advanced(by: Self.lease)
         case .bye:

@@ -594,8 +594,8 @@ do {
     for frame in [FIDOFrame.ping, .report(report()), .bye] {
         let h = Host()
         try h.send(frame, 0)
-        expect(h.mac.calls == 0 && h.drain() == (frame == .bye ? [] : [.bye]),
-               "\(frame == .ping ? "PING" : frame == .bye ? "BYE" : "REPORT") before HELLO: no key looked for\(frame == .bye ? "" : ", BYE")")
+        expect(h.mac.calls == 0 && h.drain() == [],
+               "\(frame == .ping ? "PING" : frame == .bye ? "BYE" : "REPORT") before HELLO: dropped, no key looked for")
     }
     for frame in [FIDOFrame.ready(nonce16), .pong] {
         let h = Host()
@@ -657,7 +657,8 @@ do {
     expect(k.writes == [report()] && k.writesAfterUnplug == 0 && k.closes == 1 && h.drain() == [.ready(nonce16), .bye],
            "a key unplugged with a request open: closed, nothing written to it, BYE")
     try h.send(.report(report()), 0.3)
-    expect(h.drain() == [.bye] && k.writesAfterUnplug == 0, "a REPORT after that: BYE")
+    try h.send(.ping, 0.3)
+    expect(h.drain() == [] && k.writesAfterUnplug == 0, "a REPORT and a PING after that: dropped, no second BYE")
     h.mac.plug(6)
     try h.send(.hello(nonce16), 0.4)
     expect(h.drain() == [.bye], "the same second: BYE")
@@ -693,7 +694,10 @@ do {
     try h.send(.hello(nonce16), 0)
     try h.core.hostWillSleep()
     try h.core.hostWillSleep()
-    expect(h.mac.opened[0].closes == 1 && h.drain() == [.ready(nonce16), .bye], "the Mac going to sleep: the key goes back, BYE, once")
+    try h.send(.ping, 0.1)
+    try h.send(.report(report()), 0.1)
+    expect(h.mac.opened[0].closes == 1 && h.mac.opened[0].writes.isEmpty && h.drain() == [.ready(nonce16), .bye],
+           "the Mac going to sleep: the key goes back, BYE, once; the VM's late PING and REPORT get no second BYE")
 }
 for length in [0, 1, 63, 65] {
     let h = Host()
@@ -1130,16 +1134,10 @@ do {
                             writes[ObjectIdentifier(k)] = [p]
                             lease = now.advanced(by: .seconds(10))
                         }
-                    } else {
-                        _ = send(.bye)
                     }
                     try core.receive(FIDOFrame.report(p).bytes, at: now)
                 case .ping:
-                    if key != nil {
-                        if send(.pong) { lease = now.advanced(by: .seconds(10)) }
-                    } else {
-                        _ = send(.bye)
-                    }
+                    if key != nil, send(.pong) { lease = now.advanced(by: .seconds(10)) }
                     try core.receive(FIDOFrame.ping.bytes, at: now)
                 case .bye:
                     if key != nil {
