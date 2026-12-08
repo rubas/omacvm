@@ -1312,14 +1312,23 @@ final class Runner {
     /// key's reports; QEMU's socket outlives the VM's relay, so one
     /// connection serves every session. A key the VM holds goes back to
     /// macOS when the bridge ends (QEMU gone, stop(), a broken frame).
+    /// Each HELLO reads the VM's record again: switched off while the VM runs
+    /// (or no record), the VM gets no key.
     private func startSecurityKey() {
         let path = config.fidoSocket.path
+        let record = config.folder.appendingPathComponent("features")
         Thread.detachNewThread { [weak self] in
+            let open: FIDOHostCore.Open = { received, removed in
+                guard SecurityKey.isOn(features: try? String(contentsOf: record, encoding: .utf8)) else {
+                    throw FIDOError("switched off for this VM")
+                }
+                return try HostFIDODevices.openFirst(received: received, removed: removed)
+            }
             while true {
                 let running = DispatchQueue.main.sync { self?.isRunning ?? false }
                 guard running else { return }
                 if let fd = try? NativeBridgeSocket.connectSecure(path: path, label: "security key port"),
-                   let bridge = try? NativeFIDOBridge(descriptor: fd, log: { line in
+                   let bridge = try? NativeFIDOBridge(descriptor: fd, open: open, log: { line in
                        Task { @MainActor in self?.appendLog("OmacVM: USB security key: \(line)") }
                    }) {
                     DispatchQueue.main.sync { self?.securityKey = bridge }
