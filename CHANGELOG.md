@@ -5,6 +5,11 @@ in more words.
 
 ## Unreleased
 
+- **USB security key** (experimental, off by default): passkeys and two-factor sign-ins in the VM
+  with a YubiKey, SoloKey or Titan plugged into the Mac. The key stays with macOS until an app in the
+  VM uses it and goes back right after. **Sharing & Devices > USB security key**, or
+  `omacvm enable security-key`, then restart the VM once
+  ([docs/security-key.md](docs/security-key.md)). It needs the app update and Update VM.
 - **Keys show sooner in Chromium, Chrome and Brave while a page moves.** Chromium-based browsers in the
   VM now keep one finished frame waiting instead of two, so on a page that animates a key reaches the
   screen about 10 ms sooner at 120 Hz (46 ms instead of 56 to the frame in a test VM). OmacVM puts
