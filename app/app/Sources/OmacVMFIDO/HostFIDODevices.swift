@@ -53,15 +53,16 @@ private final class MacFIDODevice: FIDOReportDevice {
     private let removed: () -> Void
 
     init(device: IOHIDDevice, received: @escaping ([UInt8]) -> Void, removed: @escaping () -> Void) throws {
+        // Opened before the buffer exists: a refusal throws before the object
+        // is whole, so deinit (which frees the buffer) never runs for it.
+        guard IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice)) == kIOReturnSuccess else {
+            throw FIDOError("macOS did not hand over the security key")
+        }
+        self.device = device
         self.received = received
         self.removed = removed
         buffer = .allocate(capacity: 64)
         buffer.initialize(repeating: 0, count: 64)
-        guard IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice)) == kIOReturnSuccess else {
-            buffer.deallocate()
-            throw FIDOError("macOS did not hand over the security key")
-        }
-        self.device = device
         let context = Unmanaged.passUnretained(self).toOpaque()
         IOHIDDeviceRegisterInputReportCallback(device, buffer, 64, { context, result, _, type, id, report, count in
             guard let context else { return }
