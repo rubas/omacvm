@@ -208,7 +208,6 @@ class Mac:
         self.generator = generator
         self.reader = bridge.FrameReader()
         self.granted = set()
-        self.hello = None
         self.session = False
         self.answers = []
         self.last_hello = None
@@ -254,7 +253,7 @@ class Mac:
             # A second READY to the last HELLO (a grant too).
             self.granted.add(self.last_hello)
             return bridge.message(bridge.READY, self.last_hello)
-        if choice == 2 or (choice == 1 and self.session):
+        if choice == 2:
             return bridge.message(bridge.REPORT, self.generator.randbytes(64))
         if choice == 3:
             return bridge.message(bridge.PONG)
