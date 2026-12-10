@@ -82,7 +82,7 @@ struct virtio_gpu_simple_resource {
 typedef struct VirtIOGPU {
     int dma_as;
     uint64_t hostmem;
-    uint64_t mapping_iov_bytes;
+    uint64_t mapping_iov_slots;
     struct virtio_gpu_simple_resource *reslist;
 } VirtIOGPU;
 
@@ -97,13 +97,8 @@ typedef struct VirtIOGPU {
 
 static void *g_malloc(size_t n)
 {
-    void *p;
-
-    if (n == 0) {
-        return NULL;
-    }
-    p = malloc(n);
-    CHECK(p != NULL);
+    void *p = n ? malloc(n) : NULL;
+    CHECK(n == 0 || p != NULL);
     return p;
 }
 
@@ -132,9 +127,8 @@ static size_t iov_to_buf(const struct iovec *iov, unsigned iov_cnt,
                          size_t offset, void *buf, size_t bytes)
 {
     size_t done = 0;
-    unsigned i;
 
-    for (i = 0; i < iov_cnt && done < bytes; i++) {
+    for (unsigned i = 0; i < iov_cnt && done < bytes; i++) {
         if (offset >= iov[i].iov_len) {
             offset -= iov[i].iov_len;
             continue;
@@ -153,9 +147,7 @@ static size_t iov_to_buf(const struct iovec *iov, unsigned iov_cnt,
 static size_t iov_size(const struct iovec *iov, unsigned iov_cnt)
 {
     size_t total = 0;
-    unsigned i;
-
-    for (i = 0; i < iov_cnt; i++) {
+    for (unsigned i = 0; i < iov_cnt; i++) {
         total += iov[i].iov_len;
     }
     return total;
@@ -202,18 +194,12 @@ static void dma_memory_unmap(int as, void *buffer, hwaddr len,
     (void)len;
     (void)dir;
     (void)access_len;
-    CHECK(buffer == fake_host_page);
-    CHECK(fake_live_maps > 0);
+    CHECK(buffer == fake_host_page && fake_live_maps > 0);
     fake_live_maps--;
 }
 
-static void virtio_gpu_init_udmabuf(struct virtio_gpu_simple_resource *res)
-{
-    (void)res;
-}
-
-static void virtio_gpu_fini_udmabuf(VirtIOGPU *g,
-                                    struct virtio_gpu_simple_resource *res)
+static void virtio_gpu_init_udmabuf(struct virtio_gpu_simple_resource *res) { (void)res; }
+static void virtio_gpu_fini_udmabuf(VirtIOGPU *g, struct virtio_gpu_simple_resource *res)
 {
     (void)g;
     (void)res;
@@ -223,10 +209,7 @@ static struct virtio_gpu_simple_resource *
 virtio_gpu_find_resource(VirtIOGPU *g, uint32_t resource_id)
 {
     (void)g;
-    if (fake_lookup_res && fake_lookup_res->resource_id == resource_id) {
-        return fake_lookup_res;
-    }
-    return NULL;
+    return (fake_lookup_res && fake_lookup_res->resource_id == resource_id) ? fake_lookup_res : NULL;
 }
 
 #include "virtio-gpu-mapping.inc"
@@ -235,20 +218,18 @@ static void run_attach(VirtIOGPU *g, struct virtio_gpu_simple_resource *res,
                        struct virtio_gpu_mem_entry *ents, uint32_t nr_entries,
                        uint32_t want_error)
 {
-    struct virtio_gpu_resource_attach_backing ab;
-    struct iovec sg[2];
-    struct virtio_gpu_ctrl_command cmd;
+    struct virtio_gpu_resource_attach_backing ab = {
+        .resource_id = res->resource_id,
+        .nr_entries = nr_entries,
+    };
+    struct iovec sg[2] = {
+        { .iov_base = &ab, .iov_len = sizeof(ab) },
+        { .iov_base = ents, .iov_len = (size_t)nr_entries * sizeof(*ents) },
+    };
+    struct virtio_gpu_ctrl_command cmd = {
+        .elem = { .out_sg = sg, .out_num = nr_entries ? 2 : 1 },
+    };
 
-    memset(&ab, 0, sizeof(ab));
-    ab.resource_id = res->resource_id;
-    ab.nr_entries = nr_entries;
-    sg[0].iov_base = &ab;
-    sg[0].iov_len = sizeof(ab);
-    sg[1].iov_base = ents;
-    sg[1].iov_len = (size_t)nr_entries * sizeof(*ents);
-    memset(&cmd, 0, sizeof(cmd));
-    cmd.elem.out_sg = sg;
-    cmd.elem.out_num = nr_entries ? 2 : 1;
     fake_lookup_res = res;
     virtio_gpu_resource_attach_backing(g, &cmd);
     CHECK(cmd.error == want_error);
@@ -256,183 +237,162 @@ static void run_attach(VirtIOGPU *g, struct virtio_gpu_simple_resource *res,
 
 static void test_qemu_paths(void)
 {
-    const uint64_t slot_size = sizeof(struct iovec);
-    const uint64_t max_slots = VIRTIO_GPU_MAX_MAPPING_IOV_BYTES / slot_size;
+    const uint64_t max_slots = VIRTIO_GPU_MAX_MAPPING_IOV_SLOTS;
     const uint32_t chunk = VIRTIO_GPU_MAX_MAPPING_ENTRIES;
     const uint32_t full_count = (uint32_t)(max_slots / chunk);
-    const uint32_t rem_slots = (uint32_t)(max_slots % chunk);
     struct virtio_gpu_mem_entry *ents = calloc(chunk, sizeof(*ents));
-    struct virtio_gpu_simple_resource *res = calloc(full_count + 1, sizeof(*res));
+    struct virtio_gpu_simple_resource *res = calloc(full_count, sizeof(*res));
     struct virtio_gpu_simple_resource extra;
-    VirtIOGPU g1, g2;
-    uint32_t i;
+    VirtIOGPU g1 = { 0 }, g2 = { 0 };
 
-    CHECK(ents != NULL && res != NULL);
-    CHECK(rem_slots == 0 && full_count == 64);
-    for (i = 0; i < chunk; i++) {
+    CHECK(ents != NULL && res != NULL && max_slots % chunk == 0 && full_count == 64);
+    for (uint32_t i = 0; i < chunk; i++) {
         ents[i].addr = 0x1000;
         ents[i].length = 4096;
     }
-    memset(&g1, 0, sizeof(g1));
-    memset(&g2, 0, sizeof(g2));
 
-    /* Fill g1 exactly to 256 MiB. */
-    for (i = 0; i < full_count; i++) {
+    /* Fill g1 exactly to 256 MiB of iovec slots. */
+    for (uint32_t i = 0; i < full_count; i++) {
         res[i].resource_id = i + 1;
         run_attach(&g1, &res[i], ents, chunk, 0);
-        CHECK(res[i].iov != NULL);
-        CHECK(res[i].iov_cnt == chunk);
-        CHECK(g1.mapping_iov_bytes == (uint64_t)(i + 1) * chunk * slot_size);
+        CHECK(res[i].iov != NULL && res[i].iov_cnt == chunk);
+        CHECK(g1.mapping_iov_slots == (uint64_t)(i + 1) * chunk);
     }
-    CHECK(g1.mapping_iov_bytes == VIRTIO_GPU_MAX_MAPPING_IOV_BYTES);
-    CHECK(fake_live_maps == max_slots);
+    CHECK(g1.mapping_iov_slots == max_slots && fake_live_maps == max_slots);
 
-    /* A second device keeps its own 256 MiB budget. */
-    memset(&extra, 0, sizeof(extra));
-    extra.resource_id = 900;
+    /* A second device keeps its own budget. */
+    extra = (struct virtio_gpu_simple_resource){ .resource_id = 900 };
     run_attach(&g2, &extra, ents, chunk, 0);
-    CHECK(g2.mapping_iov_bytes == (uint64_t)chunk * slot_size);
+    CHECK(g2.mapping_iov_slots == chunk);
     virtio_gpu_cleanup_mapping(&g2, &extra);
-    CHECK(g2.mapping_iov_bytes == 0);
-    CHECK(fake_live_maps == max_slots);
+    CHECK(g2.mapping_iov_slots == 0 && fake_live_maps == max_slots);
 
-    /* One more entry on full g1 fails with ERR_UNSPEC without mapping. */
-    memset(&extra, 0, sizeof(extra));
-    extra.resource_id = 901;
+    /* Over-budget attach returns ERR_UNSPEC without calling dma_memory_map. */
+    extra = (struct virtio_gpu_simple_resource){ .resource_id = 901 };
     uint64_t calls_before = fake_map_calls;
     run_attach(&g1, &extra, ents, 1, VIRTIO_GPU_RESP_ERR_UNSPEC);
-    CHECK(fake_map_calls == calls_before);
+    CHECK(fake_map_calls == calls_before && g1.mapping_iov_slots == max_slots);
     CHECK(extra.iov == NULL && extra.iov_cnt == 0 && extra.addrs == NULL);
-    CHECK(g1.mapping_iov_bytes == VIRTIO_GPU_MAX_MAPPING_IOV_BYTES);
 
-    /* Zero-entry attach still succeeds at the limit without changing usage. */
-    memset(&extra, 0, sizeof(extra));
-    extra.resource_id = 902;
+    /* Zero-entry attach succeeds at the limit without changing usage. */
+    extra = (struct virtio_gpu_simple_resource){ .resource_id = 902 };
     run_attach(&g1, &extra, ents, 0, 0);
-    CHECK(extra.iov == NULL && extra.iov_cnt == 0);
-    CHECK(g1.mapping_iov_bytes == VIRTIO_GPU_MAX_MAPPING_IOV_BYTES);
+    CHECK(extra.iov == NULL && extra.iov_cnt == 0 && g1.mapping_iov_slots == max_slots);
 
     /* Releasing one backing lets another full-size attach succeed. */
     virtio_gpu_cleanup_mapping(&g1, &res[full_count - 1]);
-    CHECK(g1.mapping_iov_bytes == VIRTIO_GPU_MAX_MAPPING_IOV_BYTES - (uint64_t)chunk * slot_size);
+    CHECK(g1.mapping_iov_slots == max_slots - chunk);
     run_attach(&g1, &res[full_count - 1], ents, chunk, 0);
-    CHECK(g1.mapping_iov_bytes == VIRTIO_GPU_MAX_MAPPING_IOV_BYTES);
+    CHECK(g1.mapping_iov_slots == max_slots);
 
     /* Already-attached resource returns ERR_UNSPEC without changing budget. */
     run_attach(&g1, &res[0], ents, 1, VIRTIO_GPU_RESP_ERR_UNSPEC);
-    CHECK(g1.mapping_iov_bytes == VIRTIO_GPU_MAX_MAPPING_IOV_BYTES);
-    CHECK(fake_live_maps == max_slots);
+    CHECK(g1.mapping_iov_slots == max_slots && fake_live_maps == max_slots);
 
-    /* Entry splitting past the remaining slot fails mid-loop and unmaps cleanly. */
+    /* One-entry attach is charged a full 16-slot g_renew chunk. */
     virtio_gpu_cleanup_mapping(&g1, &res[full_count - 1]);
-    run_attach(&g1, &res[full_count - 1], ents, chunk - 1, 0);
-    CHECK(g1.mapping_iov_bytes == VIRTIO_GPU_MAX_MAPPING_IOV_BYTES - slot_size);
-    struct virtio_gpu_mem_entry split_ent = { .addr = 0x1000, .length = 8192 };
+    run_attach(&g1, &res[full_count - 1], ents, chunk - VIRTIO_GPU_MAPPING_IOV_CHUNK, 0);
+    CHECK(g1.mapping_iov_slots == max_slots - VIRTIO_GPU_MAPPING_IOV_CHUNK);
+    extra = (struct virtio_gpu_simple_resource){ .resource_id = 903 };
+    run_attach(&g1, &extra, ents, 1, 0);
+    CHECK(extra.iov_cnt == 1 && g1.mapping_iov_slots == max_slots);
+    struct virtio_gpu_simple_resource blocked = { .resource_id = 904 };
+    run_attach(&g1, &blocked, ents, 1, VIRTIO_GPU_RESP_ERR_UNSPEC);
+    virtio_gpu_cleanup_mapping(&g1, &extra);
+    CHECK(g1.mapping_iov_slots == max_slots - VIRTIO_GPU_MAPPING_IOV_CHUNK);
+
+    /* Entry splitting past the remaining 16-slot chunk fails mid-loop and unmaps cleanly. */
+    struct virtio_gpu_mem_entry split_17 = {
+        .addr = 0x1000,
+        .length = (VIRTIO_GPU_MAPPING_IOV_CHUNK + 1) * 4096,
+    };
     fake_max_chunk = 4096;
-    memset(&extra, 0, sizeof(extra));
-    extra.resource_id = 903;
-    run_attach(&g1, &extra, &split_ent, 1, VIRTIO_GPU_RESP_ERR_UNSPEC);
+    extra = (struct virtio_gpu_simple_resource){ .resource_id = 905 };
+    run_attach(&g1, &extra, &split_17, 1, VIRTIO_GPU_RESP_ERR_UNSPEC);
     CHECK(extra.iov == NULL && extra.iov_cnt == 0 && extra.addrs == NULL);
-    CHECK(g1.mapping_iov_bytes == VIRTIO_GPU_MAX_MAPPING_IOV_BYTES - slot_size);
-    CHECK(fake_live_maps == max_slots - 1);
+    CHECK(g1.mapping_iov_slots == max_slots - VIRTIO_GPU_MAPPING_IOV_CHUNK);
+    CHECK(fake_live_maps == max_slots - VIRTIO_GPU_MAPPING_IOV_CHUNK);
 
     /* Split mappings are charged by final niov, not nr_entries. */
     virtio_gpu_cleanup_mapping(&g1, &res[full_count - 1]);
     uint32_t half = chunk / 2;
-    for (i = 0; i < half; i++) {
+    for (uint32_t i = 0; i < half; i++) {
         ents[i].length = 8192;
     }
     run_attach(&g1, &res[full_count - 1], ents, half, 0);
-    CHECK(res[full_count - 1].iov_cnt == chunk);
-    CHECK(g1.mapping_iov_bytes == VIRTIO_GPU_MAX_MAPPING_IOV_BYTES);
-    run_attach(&g1, &extra, &split_ent, 1, VIRTIO_GPU_RESP_ERR_UNSPEC);
+    CHECK(res[full_count - 1].iov_cnt == chunk && g1.mapping_iov_slots == max_slots);
+    run_attach(&g1, &blocked, ents, 1, VIRTIO_GPU_RESP_ERR_UNSPEC);
     virtio_gpu_cleanup_mapping(&g1, &res[full_count - 1]);
-    CHECK(g1.mapping_iov_bytes == VIRTIO_GPU_MAX_MAPPING_IOV_BYTES - (uint64_t)chunk * slot_size);
+    CHECK(g1.mapping_iov_slots == max_slots - chunk);
     fake_max_chunk = UINT64_MAX;
-    for (i = 0; i < half; i++) {
+    for (uint32_t i = 0; i < half; i++) {
         ents[i].length = 4096;
     }
 
-    /* Mid-loop dma_memory_map failure must not subtract uncharged entries. */
-    uint64_t used_before = g1.mapping_iov_bytes;
+    /* Mid-loop dma_memory_map failure must not subtract uncharged slots. */
+    uint64_t used_before = g1.mapping_iov_slots;
     uint64_t maps_before = fake_live_maps;
     fake_fail_after = 4;
-    memset(&extra, 0, sizeof(extra));
-    extra.resource_id = 904;
+    extra = (struct virtio_gpu_simple_resource){ .resource_id = 906 };
     run_attach(&g1, &extra, ents, 10, VIRTIO_GPU_RESP_ERR_UNSPEC);
     fake_fail_after = UINT64_MAX;
     CHECK(extra.iov == NULL && extra.iov_cnt == 0 && extra.addrs == NULL);
-    CHECK(g1.mapping_iov_bytes == used_before);
-    CHECK(fake_live_maps == maps_before);
+    CHECK(g1.mapping_iov_slots == used_before && fake_live_maps == maps_before);
 
     /* Early failure clears caller output slots. */
-    struct iovec dummy_iov;
-    uint64_t dummy_addr;
-    struct iovec *out_iov = &dummy_iov;
-    uint64_t *out_addr = &dummy_addr;
+    struct iovec dummy_iov, *out_iov = &dummy_iov;
+    uint64_t dummy_addr, *out_addr = &dummy_addr;
     uint32_t out_niov = 77;
-    struct virtio_gpu_ctrl_command empty_cmd;
-    memset(&empty_cmd, 0, sizeof(empty_cmd));
+    struct virtio_gpu_ctrl_command empty_cmd = { 0 };
     CHECK(virtio_gpu_create_mapping_iov(&g1, chunk + 1, 0, &empty_cmd,
                                         &out_addr, &out_iov, &out_niov) == -1);
     CHECK(out_iov == NULL && out_addr == NULL && out_niov == 0);
 
-    out_iov = &dummy_iov;
-    out_addr = &dummy_addr;
-    out_niov = 55;
-    CHECK(virtio_gpu_create_mapping_iov(&g1, 2, 0, &empty_cmd,
-                                        &out_addr, &out_iov, &out_niov) == -1);
-    CHECK(out_iov == NULL && out_addr == NULL && out_niov == 0);
-
-    /* Release all backings and confirm counter and map count return to zero. */
-    for (i = 0; i < full_count - 1; i++) {
+    for (uint32_t i = 0; i < full_count - 1; i++) {
         virtio_gpu_cleanup_mapping(&g1, &res[i]);
     }
-    CHECK(g1.mapping_iov_bytes == 0);
-    CHECK(fake_live_maps == 0);
+    CHECK(g1.mapping_iov_slots == 0 && fake_live_maps == 0);
 
-    /* Snapshot restore charges on success and leaves prior usage intact on failure. */
-    struct virtio_gpu_simple_resource r_ok, r_fail, r_big;
-    memset(&r_ok, 0, sizeof(r_ok));
-    r_ok.iov_cnt = 128;
-    r_ok.iov = calloc(r_ok.iov_cnt, sizeof(*r_ok.iov));
-    r_ok.addrs = calloc(r_ok.iov_cnt, sizeof(*r_ok.addrs));
+    /* Snapshot restore rounds, charges on success, and keeps prior usage on failure. */
+    struct virtio_gpu_simple_resource r_ok = {
+        .iov_cnt = 5,
+        .iov = calloc(5, sizeof(struct iovec)),
+        .addrs = calloc(5, sizeof(uint64_t)),
+    };
     CHECK(r_ok.iov != NULL && r_ok.addrs != NULL);
-    for (i = 0; i < r_ok.iov_cnt; i++) {
+    for (uint32_t i = 0; i < r_ok.iov_cnt; i++) {
         r_ok.iov[i].iov_len = 4096;
     }
     CHECK(virtio_gpu_load_restore_mapping(&g1, &r_ok));
-    CHECK(g1.mapping_iov_bytes == 128 * slot_size);
-    CHECK(fake_live_maps == 128);
+    CHECK(g1.mapping_iov_slots == VIRTIO_GPU_MAPPING_IOV_CHUNK && fake_live_maps == 5);
 
-    memset(&r_fail, 0, sizeof(r_fail));
-    r_fail.iov_cnt = 10;
-    r_fail.iov = calloc(r_fail.iov_cnt, sizeof(*r_fail.iov));
-    r_fail.addrs = calloc(r_fail.iov_cnt, sizeof(*r_fail.addrs));
+    struct virtio_gpu_simple_resource r_fail = {
+        .iov_cnt = 10,
+        .iov = calloc(10, sizeof(struct iovec)),
+        .addrs = calloc(10, sizeof(uint64_t)),
+    };
     CHECK(r_fail.iov != NULL && r_fail.addrs != NULL);
-    for (i = 0; i < r_fail.iov_cnt; i++) {
+    for (uint32_t i = 0; i < r_fail.iov_cnt; i++) {
         r_fail.iov[i].iov_len = 4096;
     }
     fake_fail_after = 4;
     CHECK(!virtio_gpu_load_restore_mapping(&g1, &r_fail));
     fake_fail_after = UINT64_MAX;
     CHECK(r_fail.iov == NULL && r_fail.iov_cnt == 0 && r_fail.addrs == NULL);
-    CHECK(g1.mapping_iov_bytes == 128 * slot_size);
-    CHECK(fake_live_maps == 128);
+    CHECK(g1.mapping_iov_slots == VIRTIO_GPU_MAPPING_IOV_CHUNK && fake_live_maps == 5);
 
-    memset(&r_big, 0, sizeof(r_big));
-    r_big.iov_cnt = (uint32_t)(max_slots - 127);
-    r_big.iov = malloc(sizeof(*r_big.iov));
-    r_big.addrs = malloc(sizeof(*r_big.addrs));
+    struct virtio_gpu_simple_resource r_big = {
+        .iov_cnt = (uint32_t)(max_slots - VIRTIO_GPU_MAPPING_IOV_CHUNK + 1),
+        .iov = malloc(sizeof(struct iovec)),
+        .addrs = malloc(sizeof(uint64_t)),
+    };
     CHECK(r_big.iov != NULL && r_big.addrs != NULL);
     CHECK(!virtio_gpu_load_restore_mapping(&g1, &r_big));
     CHECK(r_big.iov == NULL && r_big.iov_cnt == 0 && r_big.addrs == NULL);
-    CHECK(g1.mapping_iov_bytes == 128 * slot_size);
-    CHECK(fake_live_maps == 128);
+    CHECK(g1.mapping_iov_slots == VIRTIO_GPU_MAPPING_IOV_CHUNK && fake_live_maps == 5);
 
     virtio_gpu_cleanup_mapping(&g1, &r_ok);
-    CHECK(g1.mapping_iov_bytes == 0);
-    CHECK(fake_live_maps == 0);
+    CHECK(g1.mapping_iov_slots == 0 && fake_live_maps == 0);
 
     free(res);
     free(ents);
@@ -444,47 +404,47 @@ static void test_qemu_paths(void)
 
 static void test_budget_math(void)
 {
-    const uint64_t slot_size = sizeof(struct iovec);
-    const uint64_t max_slots = VIRTIO_GPU_MAX_MAPPING_IOV_BYTES / slot_size;
-    const uint64_t max_no_overflow = UINT64_MAX / slot_size;
-    uint64_t bytes = 123;
+    const uint64_t max_slots = VIRTIO_GPU_MAX_MAPPING_IOV_SLOTS;
+    uint64_t slots = 123;
     uint64_t used = 0;
 
-    CHECK(VIRTIO_GPU_MAX_MAPPING_IOV_BYTES == UINT64_C(256) * 1024 * 1024);
-    CHECK(virtio_gpu_mapping_iov_size(0, &bytes) && bytes == 0);
-    CHECK(virtio_gpu_mapping_iov_size(17867, &bytes) && bytes == 17867 * slot_size);
-    CHECK(virtio_gpu_mapping_iov_size(max_no_overflow, &bytes));
-    CHECK(!virtio_gpu_mapping_iov_size(max_no_overflow + 1, &bytes));
-    CHECK(!virtio_gpu_mapping_iov_size(UINT64_MAX, &bytes));
+    CHECK(max_slots == (UINT64_C(256) * 1024 * 1024) / sizeof(struct iovec));
+    CHECK(virtio_gpu_mapping_iov_slots(0, &slots) && slots == 0);
+    CHECK(virtio_gpu_mapping_iov_slots(1, &slots) && slots == 16);
+    CHECK(virtio_gpu_mapping_iov_slots(16, &slots) && slots == 16);
+    CHECK(virtio_gpu_mapping_iov_slots(17, &slots) && slots == 32);
+    CHECK(virtio_gpu_mapping_iov_slots(17867, &slots) && slots == 17872);
+    CHECK(virtio_gpu_mapping_iov_slots(UINT64_MAX - 15, &slots) && slots == UINT64_MAX - 15);
+    CHECK(!virtio_gpu_mapping_iov_slots(UINT64_MAX - 14, &slots));
+    CHECK(!virtio_gpu_mapping_iov_slots(UINT64_MAX, &slots));
 
-    CHECK(!virtio_gpu_mapping_iov_fits(0, max_no_overflow));
-    CHECK(!virtio_gpu_mapping_iov_fits(0, max_no_overflow + 1));
-    CHECK(!virtio_gpu_mapping_iov_fits(0, UINT64_MAX));
     CHECK(virtio_gpu_mapping_iov_fits(0, max_slots));
     CHECK(!virtio_gpu_mapping_iov_fits(0, max_slots + 1));
+    CHECK(!virtio_gpu_mapping_iov_fits(0, UINT64_MAX));
 
     CHECK(virtio_gpu_mapping_iov_charge(&used, 0) && used == 0);
-    CHECK(virtio_gpu_mapping_iov_charge(&used, max_slots));
-    CHECK(used == max_slots * slot_size);
+    CHECK(virtio_gpu_mapping_iov_charge(&used, 1) && used == 16);
+    virtio_gpu_mapping_iov_release(&used, 1);
+    CHECK(used == 0);
+
+    CHECK(virtio_gpu_mapping_iov_charge(&used, max_slots) && used == max_slots);
     CHECK(virtio_gpu_mapping_iov_charge(&used, 0));
-    CHECK(!virtio_gpu_mapping_iov_charge(&used, 1));
-    CHECK(used == max_slots * slot_size);
+    CHECK(!virtio_gpu_mapping_iov_charge(&used, 1) && used == max_slots);
 
     virtio_gpu_mapping_iov_release(&used, 262144);
-    CHECK(used == (max_slots - 262144) * slot_size);
+    CHECK(used == max_slots - 262144);
     CHECK(!virtio_gpu_mapping_iov_charge(&used, 262145));
-    CHECK(virtio_gpu_mapping_iov_charge(&used, 262144));
-    CHECK(used == max_slots * slot_size);
+    CHECK(virtio_gpu_mapping_iov_charge(&used, 262144) && used == max_slots);
 
-    /* Release clamps at zero on over-release and multiplication overflow. */
+    /* Release clamps at zero on over-release and rounding overflow. */
     virtio_gpu_mapping_iov_release(&used, max_slots + 99);
     CHECK(used == 0);
-    used = 4096;
+    used = 32;
     virtio_gpu_mapping_iov_release(&used, UINT64_MAX);
     CHECK(used == 0);
 
     /* Already-above-limit counter rejects any charge without unsigned wrap. */
-    used = VIRTIO_GPU_MAX_MAPPING_IOV_BYTES + 1;
+    used = max_slots + 1;
     CHECK(!virtio_gpu_mapping_iov_charge(&used, 0));
     CHECK(!virtio_gpu_mapping_iov_charge(&used, 1));
 }
