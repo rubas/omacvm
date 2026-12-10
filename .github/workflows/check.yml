@@ -762,6 +762,9 @@ jobs:
       - name: The VM's GPU work without QEMU's big lock (patches pinned and ordered, switch, log lines, check, what runs unlocked)
         run: src/tests/gpu-unlocked.sh
 
+      - name: Per-device virtio-gpu mapping iovec metadata budget (256 MiB; patch pinned and helper tested)
+        run: src/tests/virtio-gpu-mapping-budget.sh
+
       - name: Vulkan windows without a copy (patch pinned and ordered, switch, log lines, check)
         run: src/tests/vk-windows.sh
 
