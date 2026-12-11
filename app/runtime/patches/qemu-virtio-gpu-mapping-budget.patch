@@ -29,10 +29,10 @@ src/tests/virtio-gpu-mapping-budget.sh and against the patched QEMU tree in
 app/runtime/build-qemu-gpu-runtime.sh).
 
 diff --git a/hw/display/virtio-gpu.c b/hw/display/virtio-gpu.c
-index 935a187..6138489 100644
+index 935a187..c9a5fb1 100644
 --- a/hw/display/virtio-gpu.c
 +++ b/hw/display/virtio-gpu.c
-@@ -875,6 +875,77 @@ static void virtio_gpu_set_scanout_blob(VirtIOGPU *g,
+@@ -875,6 +875,59 @@ static void virtio_gpu_set_scanout_blob(VirtIOGPU *g,
  }
  
  #define VIRTIO_GPU_MAX_MAPPING_ENTRIES (1024 * 1024 * 1024 / 4096)
@@ -49,48 +49,30 @@ index 935a187..6138489 100644
 +#define VIRTIO_GPU_MAX_MAPPING_IOV_SLOTS \
 +    ((UINT64_C(256) * MiB) / sizeof(struct iovec))
 +
-+static bool virtio_gpu_mapping_iov_slots(uint64_t count, uint64_t *slots)
++static uint64_t virtio_gpu_mapping_iov_slots(uint32_t count)
 +{
-+    uint64_t rem = count % VIRTIO_GPU_MAPPING_IOV_CHUNK;
-+
-+    if (rem != 0) {
-+        uint64_t pad = VIRTIO_GPU_MAPPING_IOV_CHUNK - rem;
-+        if (count > UINT64_MAX - pad) {
-+            return false;
-+        }
-+        count += pad;
-+    }
-+    *slots = count;
-+    return true;
++    return ((uint64_t)count + VIRTIO_GPU_MAPPING_IOV_CHUNK - 1) /
++           VIRTIO_GPU_MAPPING_IOV_CHUNK * VIRTIO_GPU_MAPPING_IOV_CHUNK;
 +}
 +
-+static bool virtio_gpu_mapping_iov_charge(uint64_t *used, uint64_t count)
++static bool virtio_gpu_mapping_iov_fits(uint64_t used, uint32_t count)
 +{
-+    uint64_t slots;
-+
-+    if (!virtio_gpu_mapping_iov_slots(count, &slots) ||
-+        *used > VIRTIO_GPU_MAX_MAPPING_IOV_SLOTS ||
-+        slots > VIRTIO_GPU_MAX_MAPPING_IOV_SLOTS - *used) {
-+        return false;
-+    }
-+    *used += slots;
-+    return true;
++    return used <= VIRTIO_GPU_MAX_MAPPING_IOV_SLOTS &&
++           virtio_gpu_mapping_iov_slots(count) <=
++           VIRTIO_GPU_MAX_MAPPING_IOV_SLOTS - used;
 +}
 +
-+static bool virtio_gpu_mapping_iov_fits(uint64_t used, uint64_t count)
++/* Callers check virtio_gpu_mapping_iov_fits() for the same count first. */
++static void virtio_gpu_mapping_iov_charge(uint64_t *used, uint32_t count)
 +{
-+    return virtio_gpu_mapping_iov_charge(&used, count);
++    *used += virtio_gpu_mapping_iov_slots(count);
 +}
 +
-+static void virtio_gpu_mapping_iov_release(uint64_t *used, uint64_t count)
++static void virtio_gpu_mapping_iov_release(uint64_t *used, uint32_t count)
 +{
-+    uint64_t slots;
++    uint64_t slots = virtio_gpu_mapping_iov_slots(count);
 +
-+    if (!virtio_gpu_mapping_iov_slots(count, &slots) || slots >= *used) {
-+        *used = 0;
-+        return;
-+    }
-+    *used -= slots;
++    *used = slots < *used ? *used - slots : 0;
 +}
 +/* omacvm-mapping-budget: end */
 +
@@ -110,7 +92,7 @@ index 935a187..6138489 100644
  
  int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
                                    uint32_t nr_entries, uint32_t offset,
-@@ -884,7 +955,13 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
+@@ -884,7 +937,13 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
  {
      struct virtio_gpu_mem_entry *ents;
      size_t esize, s;
@@ -125,7 +107,7 @@ index 935a187..6138489 100644
  
      /*
       * OmacVM: one entry per guest memory chunk. Linux hands over a buffer's
-@@ -902,6 +979,13 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
+@@ -902,6 +961,13 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
          return -1;
      }
  
@@ -139,7 +121,7 @@ index 935a187..6138489 100644
      esize = sizeof(*ents) * nr_entries;
      ents = g_malloc(esize);
      s = iov_to_buf(cmd->elem.out_sg, cmd->elem.out_num,
-@@ -914,10 +998,6 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
+@@ -914,10 +980,6 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
          return -1;
      }
  
@@ -150,12 +132,11 @@ index 935a187..6138489 100644
      for (e = 0, v = 0; e < nr_entries; e++) {
          uint64_t a = le64_to_cpu(ents[e].addr);
          uint32_t l = le32_to_cpu(ents[e].length);
-@@ -925,27 +1005,27 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
+@@ -925,27 +987,26 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
          void *map;
  
          do {
-+            if (!virtio_gpu_mapping_iov_fits(g->mapping_iov_slots,
-+                                             (uint64_t)v + 1)) {
++            if (!virtio_gpu_mapping_iov_fits(g->mapping_iov_slots, v + 1)) {
 +                qemu_log_mask(LOG_GUEST_ERROR,
 +                              "%s: mapping iov budget exceeded (%" PRIu64 " slots used, %" PRIu32 " mapped)\n",
 +                              __func__, g->mapping_iov_slots, v);
@@ -190,16 +171,11 @@ index 935a187..6138489 100644
                  }
              }
              (*iov)[v].iov_base = map;
-@@ -959,24 +1039,33 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
+@@ -959,24 +1020,28 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
              v += 1;
          } while (l > 0);
      }
-+    if (!virtio_gpu_mapping_iov_charge(&g->mapping_iov_slots, v)) {
-+        qemu_log_mask(LOG_GUEST_ERROR,
-+                      "%s: mapping iov budget exceeded (%" PRIu64 " slots used, %" PRIu32 " mapped)\n",
-+                      __func__, g->mapping_iov_slots, v);
-+        goto fail;
-+    }
++    virtio_gpu_mapping_iov_charge(&g->mapping_iov_slots, v);
      *niov = v;
  
      g_free(ents);
@@ -233,7 +209,7 @@ index 935a187..6138489 100644
  }
  
  void virtio_gpu_cleanup_mapping(VirtIOGPU *g,
-@@ -1359,7 +1448,11 @@ static int virtio_gpu_save(QEMUFile *f, void *opaque, size_t size,
+@@ -1359,7 +1424,11 @@ static int virtio_gpu_save(QEMUFile *f, void *opaque, size_t size,
  static bool virtio_gpu_load_restore_mapping(VirtIOGPU *g,
                                              struct virtio_gpu_simple_resource *res)
  {
@@ -246,7 +222,7 @@ index 935a187..6138489 100644
  
      for (i = 0; i < res->iov_cnt; i++) {
          hwaddr len = res->iov[i].iov_len;
-@@ -1374,15 +1467,25 @@ static bool virtio_gpu_load_restore_mapping(VirtIOGPU *g,
+@@ -1374,15 +1443,22 @@ static bool virtio_gpu_load_restore_mapping(VirtIOGPU *g,
                                   len, DMA_DIRECTION_TO_DEVICE, 0);
              }
              /* ...and the mappings for previous loop iterations */
@@ -257,10 +233,7 @@ index 935a187..6138489 100644
          }
      }
  
-+    if (!virtio_gpu_mapping_iov_charge(&g->mapping_iov_slots, res->iov_cnt)) {
-+        goto fail;
-+    }
-+
++    virtio_gpu_mapping_iov_charge(&g->mapping_iov_slots, res->iov_cnt);
      QTAILQ_INSERT_HEAD(&g->reslist, res, next);
      g->hostmem += res->hostmem;
      return true;
@@ -275,7 +248,7 @@ index 935a187..6138489 100644
  }
  
  static int virtio_gpu_load(QEMUFile *f, void *opaque, size_t size,
-@@ -1395,6 +1498,7 @@ static int virtio_gpu_load(QEMUFile *f, void *opaque, size_t size,
+@@ -1395,6 +1471,7 @@ static int virtio_gpu_load(QEMUFile *f, void *opaque, size_t size,
      int i, ret;
  
      g->hostmem = 0;
@@ -283,7 +256,7 @@ index 935a187..6138489 100644
  
      resource_id = qemu_get_be32(f);
      while (resource_id != 0) {
-@@ -1410,6 +1514,11 @@ static int virtio_gpu_load(QEMUFile *f, void *opaque, size_t size,
+@@ -1410,6 +1487,11 @@ static int virtio_gpu_load(QEMUFile *f, void *opaque, size_t size,
          res->format = qemu_get_be32(f);
          res->iov_cnt = qemu_get_be32(f);
  
@@ -295,7 +268,7 @@ index 935a187..6138489 100644
          /* allocate */
          pformat = virtio_gpu_get_pixman_format(res->format);
          if (!pformat) {
-@@ -1519,6 +1628,11 @@ static int virtio_gpu_blob_load(QEMUFile *f, void *opaque, size_t size,
+@@ -1519,6 +1601,11 @@ static int virtio_gpu_blob_load(QEMUFile *f, void *opaque, size_t size,
          res->blob_size = qemu_get_be32(f);
          res->iov_cnt = qemu_get_be32(f);
  

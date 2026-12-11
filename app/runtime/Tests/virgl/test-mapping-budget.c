@@ -405,48 +405,48 @@ static void test_qemu_paths(void)
 static void test_budget_math(void)
 {
     const uint64_t max_slots = VIRTIO_GPU_MAX_MAPPING_IOV_SLOTS;
-    uint64_t slots = 123;
     uint64_t used = 0;
 
     CHECK(max_slots == (UINT64_C(256) * 1024 * 1024) / sizeof(struct iovec));
-    CHECK(virtio_gpu_mapping_iov_slots(0, &slots) && slots == 0);
-    CHECK(virtio_gpu_mapping_iov_slots(1, &slots) && slots == 16);
-    CHECK(virtio_gpu_mapping_iov_slots(16, &slots) && slots == 16);
-    CHECK(virtio_gpu_mapping_iov_slots(17, &slots) && slots == 32);
-    CHECK(virtio_gpu_mapping_iov_slots(17867, &slots) && slots == 17872);
-    CHECK(virtio_gpu_mapping_iov_slots(UINT64_MAX - 15, &slots) && slots == UINT64_MAX - 15);
-    CHECK(!virtio_gpu_mapping_iov_slots(UINT64_MAX - 14, &slots));
-    CHECK(!virtio_gpu_mapping_iov_slots(UINT64_MAX, &slots));
+    CHECK(virtio_gpu_mapping_iov_slots(0) == 0);
+    CHECK(virtio_gpu_mapping_iov_slots(1) == 16);
+    CHECK(virtio_gpu_mapping_iov_slots(16) == 16);
+    CHECK(virtio_gpu_mapping_iov_slots(17) == 32);
+    CHECK(virtio_gpu_mapping_iov_slots(17867) == 17872);
+    CHECK(virtio_gpu_mapping_iov_slots(UINT32_MAX) == (uint64_t)UINT32_MAX + 1);
 
     CHECK(virtio_gpu_mapping_iov_fits(0, max_slots));
     CHECK(!virtio_gpu_mapping_iov_fits(0, max_slots + 1));
-    CHECK(!virtio_gpu_mapping_iov_fits(0, UINT64_MAX));
+    CHECK(!virtio_gpu_mapping_iov_fits(0, UINT32_MAX));
 
-    CHECK(virtio_gpu_mapping_iov_charge(&used, 0) && used == 0);
-    CHECK(virtio_gpu_mapping_iov_charge(&used, 1) && used == 16);
+    virtio_gpu_mapping_iov_charge(&used, 0);
+    CHECK(used == 0);
+    virtio_gpu_mapping_iov_charge(&used, 1);
+    CHECK(used == 16);
     virtio_gpu_mapping_iov_release(&used, 1);
     CHECK(used == 0);
 
-    CHECK(virtio_gpu_mapping_iov_charge(&used, max_slots) && used == max_slots);
-    CHECK(virtio_gpu_mapping_iov_charge(&used, 0));
-    CHECK(!virtio_gpu_mapping_iov_charge(&used, 1) && used == max_slots);
+    virtio_gpu_mapping_iov_charge(&used, max_slots);
+    CHECK(used == max_slots);
+    CHECK(virtio_gpu_mapping_iov_fits(used, 0));
+    CHECK(!virtio_gpu_mapping_iov_fits(used, 1));
 
     virtio_gpu_mapping_iov_release(&used, 262144);
     CHECK(used == max_slots - 262144);
-    CHECK(!virtio_gpu_mapping_iov_charge(&used, 262145));
-    CHECK(virtio_gpu_mapping_iov_charge(&used, 262144) && used == max_slots);
+    CHECK(!virtio_gpu_mapping_iov_fits(used, 262145));
+    CHECK(virtio_gpu_mapping_iov_fits(used, 262144));
 
-    /* Release clamps at zero on over-release and rounding overflow. */
+    /* Release clamps at zero on over-release. */
     virtio_gpu_mapping_iov_release(&used, max_slots + 99);
     CHECK(used == 0);
     used = 32;
-    virtio_gpu_mapping_iov_release(&used, UINT64_MAX);
+    virtio_gpu_mapping_iov_release(&used, UINT32_MAX);
     CHECK(used == 0);
 
-    /* Already-above-limit counter rejects any charge without unsigned wrap. */
+    /* Already-above-limit counter rejects any count without unsigned wrap. */
     used = max_slots + 1;
-    CHECK(!virtio_gpu_mapping_iov_charge(&used, 0));
-    CHECK(!virtio_gpu_mapping_iov_charge(&used, 1));
+    CHECK(!virtio_gpu_mapping_iov_fits(used, 0));
+    CHECK(!virtio_gpu_mapping_iov_fits(used, 1));
 }
 
 int main(void)
