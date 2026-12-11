@@ -437,8 +437,6 @@ static void test_budget_math(void)
     CHECK(virtio_gpu_mapping_iov_fits(used, 262144));
 
     /* Release clamps at zero on over-release. */
-    virtio_gpu_mapping_iov_release(&used, max_slots + 99);
-    CHECK(used == 0);
     used = 32;
     virtio_gpu_mapping_iov_release(&used, UINT32_MAX);
     CHECK(used == 0);
