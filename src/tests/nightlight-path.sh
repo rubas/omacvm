@@ -1,5 +1,5 @@
 #!/bin/bash
-# The Mac's Night Shift from Omarchy's menu and keys (#748), without a VM.
+# The Mac's Night Shift from Omarchy's menu, keys (#748) and bar, without a VM.
 # Omarchy's envs.lua puts its own bin first on the session's PATH, so the
 # Bridge's omarchy-toggle-nightlight in /usr/local/bin never ran there.
 #  1. one folder, the same in every file that names it (omacvm_vm.lua puts it
@@ -13,6 +13,7 @@
 #  5. guest/install.sh restarts the shell once: the Bridge on, omacvm_vm.lua
 #     written or the Bridge's link made by this run, and the running shell does
 #     not find the toggle there.
+#  6. a display event before or after the next slider move (with Qt).
 #   LUA=lua5.5 src/tests/nightlight-path.sh      (LUA: Lua 5.5, default lua)
 #   OMACVM_SRC=DIR src/tests/nightlight-path.sh  against another checkout's src/
 set -uo pipefail
@@ -205,6 +206,52 @@ else
   fi
   expect "install: the link is looked at before the Bridge's step, the gate after it, before the end's restart-shell.sh" yes \
     "$(awk '/^nl_link_had=no; \[\[ -e \$OMARCHY_OVERRIDES\/omarchy-toggle-nightlight \]\] && nl_link_had=yes$/ {h=NR} /"\$R\/bridge\/guest\/install.sh"/ {a=NR} /&& ! shell_runs_overrides; then$/ {b=NR} /user_script "\$R\/guest\/restart-shell.sh" \|\| true/ {c=NR} END {print (h && a > h && b > a && c > b) ? "yes" : "no"}' "$INS")"
+fi
+
+# ---------- 6. the bar's Night Shift slider ----------
+QML=$(command -v qml6 || command -v qml || true)
+if [[ -n $QML ]]; then
+  # Run the panel's event handler and timer without Quickshell or a Mac.
+  {
+    echo 'import QtQuick'
+    echo 'Item { id: root'
+    panel=$SRC/bridge/plugins/omacvm.nightshift/NightShift.qml
+    sed -n '/^  property bool available:/,/^  property real pendingStrength:/p
+      /^  function scheduleText(/,/^  }/p
+      /^  function handleLine(/,/^  }/p
+      /^  function setStrength(/,/^  }/p
+      /^  readonly property real shownStrength:/p' "$panel"
+    echo '  Timer {'
+    sed -n '/^    id: strengthSend$/,/^  }/p' "$panel"
+    cat <<'EOF'
+  function display(percent) {
+    handleLine("event: display")
+    handleLine("data: " + JSON.stringify({night_shift: {strength: percent / 100}}))
+  }
+  function bridge(args) {
+    console.log("sent " + args[2])
+    if (args[2] === "55") {
+      display(55)
+      setStrength(60)
+    } else if (args[2] === "60") {
+      setStrength(65)
+      display(60)
+    } else {
+      display(70)
+      console.log("shown " + Math.round(shownStrength * 100))
+      Qt.quit()
+    }
+  }
+  Component.onCompleted: { display(50); setStrength(55) }
+  Timer { interval: 5000; running: true; onTriggered: Qt.quit() }
+}
+EOF
+  } > "$T/strength.qml"
+  result=$(QT_MESSAGE_PATTERN='%{message}' QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 "$QML" "$T/strength.qml" 2>&1)
+  expect "a late display event keeps the next move, then the Mac sets the strength" \
+    $'sent 55\nsent 60\nsent 65\nshown 70' "$result"
+else
+  echo "skip Night Shift slider (no qml6 or qml here)"
 fi
 
 (( fail == 0 )) && echo "nightlight-path: all passed"
