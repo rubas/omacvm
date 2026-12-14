@@ -642,6 +642,8 @@ streams.onExternalOSD = { if !$0 { dropped.signal() } }
 for _ in 1...2 {
   var fds: [Int32] = [-1, -1]
   precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+  var one: Int32 = 1
+  precondition(setsockopt(fds[0], SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0)
   var timeout = timeval(tv_sec: 5, tv_usec: 0)
   precondition(setsockopt(fds[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0)
   streams.add(fds[0], peer: "test", externalOSD: true, first: Data("retry: 3000\n\n".utf8))
