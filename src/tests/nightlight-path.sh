@@ -13,7 +13,7 @@
 #  5. guest/install.sh restarts the shell once: the Bridge on, omacvm_vm.lua
 #     written or the Bridge's link made by this run, and the running shell does
 #     not find the toggle there.
-#  6. a display event before or after the next slider move (with Qt).
+#  6. a display event before or after the next slider move (Node.js).
 #   LUA=lua5.5 src/tests/nightlight-path.sh      (LUA: Lua 5.5, default lua)
 #   OMACVM_SRC=DIR src/tests/nightlight-path.sh  against another checkout's src/
 set -uo pipefail
@@ -209,50 +209,43 @@ else
 fi
 
 # ---------- 6. the bar's Night Shift slider ----------
-QML=$(command -v qml6 || command -v qml || true)
-if [[ -n $QML ]]; then
-  # Run the panel's event handler and timer without Quickshell or a Mac.
-  {
-    echo 'import QtQuick'
-    echo 'Item { id: root'
-    panel=$SRC/bridge/plugins/omacvm.nightshift/NightShift.qml
-    sed -n '/^  property bool available:/,/^  property real pendingStrength:/p
-      /^  function scheduleText(/,/^  }/p
-      /^  function handleLine(/,/^  }/p
-      /^  function setStrength(/,/^  }/p
-      /^  readonly property real shownStrength:/p' "$panel"
-    echo '  Timer {'
-    sed -n '/^    id: strengthSend$/,/^  }/p' "$panel"
-    cat <<'EOF'
+# Use the panel's handlers with a timer we can fire on either side of an event.
+node - "$SRC/bridge/plugins/omacvm.nightshift/NightShift.qml" <<'JS' || fail=1
+const assert = require("node:assert/strict")
+const vm = require("node:vm")
+const qml = require("node:fs").readFileSync(process.argv[2], "utf8")
+const functions = qml.match(/^  function (?:scheduleText|handleLine|setStrength)\(.*?^  }/gms)
+const send = qml.match(/id: strengthSend[\s\S]*?onTriggered: (.*)/)[1]
+for (const late of [false, true]) {
+  const sent = []
+  const panel = vm.createContext({
+    strengthSend: { running: false, restart() { this.running = true } },
+    bridge(args) { sent.push(args[2]) }
+  })
+  panel.root = panel
+  vm.runInContext(functions.join("\n"), panel)
+  function fire() {
+    panel.strengthSend.running = false
+    vm.runInContext(send, panel)
+  }
   function display(percent) {
-    handleLine("event: display")
-    handleLine("data: " + JSON.stringify({night_shift: {strength: percent / 100}}))
+    panel.handleLine("event: display")
+    panel.handleLine("data: " + JSON.stringify({night_shift: {strength: percent / 100}}))
   }
-  function bridge(args) {
-    console.log("sent " + args[2])
-    if (args[2] === "55") {
-      display(55)
-      setStrength(60)
-    } else if (args[2] === "60") {
-      setStrength(65)
-      display(60)
-    } else {
-      display(70)
-      console.log("shown " + Math.round(shownStrength * 100))
-      Qt.quit()
-    }
-  }
-  Component.onCompleted: { display(50); setStrength(55) }
-  Timer { interval: 5000; running: true; onTriggered: Qt.quit() }
+  display(50)
+  panel.setStrength(55)
+  fire()
+  if (!late) display(55)
+  panel.setStrength(60)
+  if (late) display(55)
+  fire()
+  assert.deepEqual(sent, ["55", "60"])
+  display(70)
+  assert.equal(panel.pendingStrength, -1)
+  assert.equal(panel.strength, 0.7)
 }
-EOF
-  } > "$T/strength.qml"
-  result=$(QT_MESSAGE_PATTERN='%{message}' QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 "$QML" "$T/strength.qml" 2>&1)
-  expect "a late display event keeps the next move, then the Mac sets the strength" \
-    $'sent 55\nsent 60\nsent 65\nshown 70' "$result"
-else
-  echo "skip Night Shift slider (no qml6 or qml here)"
-fi
+console.log("ok   a display event before or after the next move keeps both sends")
+JS
 
 (( fail == 0 )) && echo "nightlight-path: all passed"
 exit $fail
