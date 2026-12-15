@@ -176,7 +176,7 @@ final class Hub {
 
   private func broadcast(_ event: String, _ obj: Any) { streams.write("event: \(event)\ndata: \(jsonString(obj))\n\n") }
 
-  func addClient(_ fd: Int32, peer: String, externalOSD: Bool = false) {
+  func addClient(_ fd: Int32, peer: String, externalOSD: Bool) {
     q.async { [self] in
       if streams.count >= maxClients { respond(fd, 503, ["error": "too many event clients"]); return }
       var first = "retry: 3000\n\n"
@@ -191,7 +191,7 @@ final class Hub {
 let reasons = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 408: "Request Timeout", 405: "Method Not Allowed",
                409: "Conflict", 410: "Gone", 413: "Payload Too Large", 500: "Internal Server Error", 501: "Not Implemented", 503: "Service Unavailable"]
 
-func httpHead(_ code: Int, _ type: String, length: Int?, extra: String = "") -> Data {
+func httpHead(_ code: Int, _ type: String, length: Int?, extra: String) -> Data {
   var h = "HTTP/1.1 \(code) \(reasons[code] ?? "Error")\r\nContent-Type: \(type)\r\nCache-Control: no-store\r\n"
   if let length { h += "Content-Length: \(length)\r\nConnection: close\r\n" } else { h += "Connection: keep-alive\r\n" }
   return Data((h + extra + "\r\n").utf8)
