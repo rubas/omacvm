@@ -189,7 +189,7 @@ final class Hub {
 
 // ---- HTTP ----
 let reasons = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 408: "Request Timeout", 405: "Method Not Allowed",
-               409: "Conflict", 410: "Gone", 413: "Payload Too Large", 500: "Internal Server Error", 501: "Not Implemented", 503: "Service Unavailable"]
+               409: "Conflict", 413: "Payload Too Large", 500: "Internal Server Error", 501: "Not Implemented", 503: "Service Unavailable"]
 
 func httpHead(_ code: Int, _ type: String, length: Int?, extra: String) -> Data {
   var h = "HTTP/1.1 \(code) \(reasons[code] ?? "Error")\r\nContent-Type: \(type)\r\nCache-Control: no-store\r\n"
@@ -531,8 +531,8 @@ final class Server {
   private func checkLocked(rebind: Bool) {
     let owner = interfaceOwningAddress()
     if let source {
-      guard !source.isCancelled, rebind || owner != boundInterface else { return }
-      log("listener: re-binding (\(listenAddr) on \(boundInterface ?? "-") -> \(owner ?? "gone"))")
+      guard let previous = boundInterface, rebind || owner != previous else { return }
+      log("listener: re-binding (\(listenAddr) on \(previous) -> \(owner ?? "gone"))")
       // The old socket still owns the port until the cancel handler runs.
       source.cancel()
       boundInterface = nil
