@@ -391,12 +391,21 @@ public struct NotchSkipLive: Sendable {
     private var toldAt: Date?
     public static let again: TimeInterval = 30
 
-    public init(atStart: Bool) { self.atStart = atStart }
+    public init(atStart: Bool) {
+        self.atStart = atStart
+        told = atStart
+    }
 
     public func due(_ now: Bool, at date: Date) -> Bool {
-        if now != (told ?? atStart) { return true }
+        if now != told { return true }
         if now != atStart, let t = toldAt, date.timeIntervalSince(t) >= Self.again { return true }
         return false
+    }
+
+    // A lost reply can hide a successful write, even if the switch flips back.
+    public mutating func noAnswer() {
+        told = nil
+        toldAt = nil
     }
 
     public mutating func sent(_ value: Bool, at date: Date) {
