@@ -212,13 +212,12 @@ app_name_bad() { [[ $1 == *..* ]]; }
 [[ $VM =~ $NAME_RE ]] || usage "--vm-name: at most 64 characters for OmacVM.app"
 app_name_bad "$VM" && usage "--vm-name: no '..' for OmacVM.app"
 VM_DIR=$(app_vms_root)
-VMS_LIST=$(vms_list)
 # A name is taken if any VM has it (also a retired VM: omacvm --vm NAME has to
 # find one VM, case-insensitively like VMPick.freeName), or if its folder
 # already exists in VM_DIR (e.g. a half-built VM from a stopped build without
 # disk.img, which app_list skips).
 vm_in_list() {
-  awk -F'\t' -v n="$1" 'tolower($1) == tolower(n) { f = 1 } END { exit !f }' <<<"$VMS_LIST"
+  vms_list "$1" | awk -F'\t' -v n="$1" 'tolower($1) == tolower(n) { f = 1 } END { exit !f }'
 }
 vm_taken() {
   [[ -e $VM_DIR/$1 || -L $VM_DIR/$1 ]] && return 0

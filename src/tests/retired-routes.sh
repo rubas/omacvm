@@ -90,6 +90,13 @@ expect "build --vm-type parallels: says why and how" yes "$(has "retired Paralle
 om build --plan --json --vm-type fusion; expect "build --vm-type fusion: exit 2" 2 "$RC"
 om build --plan --json --vm-type utm; expect "build --vm-type utm: exit 2" 2 "$RC"
 
+pin parallels Omarchy
+pin fusion "Omarchy 2"
+om build --plan --json --vm-type app
+expect "build skips pinned names" "Omarchy 3" "$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["vm"]["name"])' "$OUT")"
+om build --plan --json --vm-type app --vm-name "Old F"
+expect "build refuses an explicit pinned name" 2 "$RC"
+
 # Commands on a retired VM: exit 3, the one text (JSON with --json).
 TEXT="'Old P' is a Parallels VM. OmacVM 3.4.0 retired Parallels, UTM and VMware Fusion: OmacVM no longer changes or updates this VM"
 for args in "apply --vm|Old P" "enable|gestures|--vm|Old P|--yes" "disable|gestures|--vm|Old P|--yes" "features|--vm|Old P" \
