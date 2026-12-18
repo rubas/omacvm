@@ -278,9 +278,10 @@ final class Control {
       // OmacVM.app asks this for its VM, then checks its own signed feed and
       // updates itself (it shuts the VM down cleanly first). The Bridge gates
       // as for an update job: a verified release, newer than the Mac's.
-      let m = verifiedManifest()
-      if let e = appUpdateGate(viaApp: viaApp, vmType: vm.type, macAppCopy: macIsAppCopy(cli), release: m?.version, mac: version) {
-        return refuse(e)
+      let release: String
+      switch appUpdateGate(viaApp: viaApp, vmType: vm.type, macAppCopy: macIsAppCopy(cli), release: verifiedManifest()?.version, mac: version) {
+      case .failure(let e): return refuse(e)
+      case .success(let value): release = value
       }
       let at = (lastResult()["checked_at"] as? String).flatMap { isoFormat.date(from: $0) }
       if let e = updateGate(checksEnabled: updateChecks(), checkedAt: at) { return refuse(e) }
@@ -288,7 +289,7 @@ final class Control {
       // Counts toward the jobs per hour; nothing runs here, so it is free again at once.
       if let e = q.sync(execute: { limiter.admit(vmKey(vm)) }) { return refuse(e) }
       q.sync { limiter.finished(vmKey(vm)) }
-      return answer(200, ["go": true, "release": m?.version ?? "", "mac": version], "app-update for \(vm.name)")
+      return answer(200, ["go": true, "release": release, "mac": version], "app-update for \(vm.name)")
     case .updatesCheck:
       let wait = q.sync { () -> Double in
         let w = 60 - Date().timeIntervalSince(lastCheck)
@@ -362,8 +363,7 @@ final class Control {
         return refuse(PolicyError(500, "spawn", "the job did not start"))
       }
       answer(202, jobAnswer(j), "\(r.action.rawValue) \(r.features.joined(separator: " ")) job \(j.id)")
-    default:
-      refuse(PolicyError(404, "not-found", "not found"))
+    case .hello: return  // Answered before VM lookup.
     }
   }
 
