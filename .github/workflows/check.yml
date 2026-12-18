@@ -944,6 +944,7 @@ jobs:
 
       - name: Guest agents tests on Linux (inotify, pidfd, idle waits)
         run: |
+          sudo apt-get update -q
           sudo apt-get install -y -qq socat >/dev/null   # Omarchy's base packages have it (the Bridge's event readers)
           python3 src/app/guest/tests/test_omacvm_displays.py -v
           python3 src/app/guest/tests/test_idle_waits.py -v
@@ -1062,7 +1063,6 @@ jobs:
 
       - name: Drag and drop, VM side (omacvm-drop's lines and places, its VM step; the drop helper builds with -Werror)
         run: |
-          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libwayland-dev libwayland-bin pkg-config
           src/drop/tests/run.sh
           src/drop/tests/build-helper.sh
@@ -1075,7 +1075,6 @@ jobs:
 
       - name: Mac input methods' Fcitx5 module builds (Ubuntu's Fcitx5), its protocol test with the sanitizers
         run: |
-          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends g++ pkg-config libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev
           src/ime/tests/build-addon.sh
           src/ime/tests/run.sh
@@ -1117,14 +1116,12 @@ jobs:
 
       - name: Screenshots and screen sharing of HDR apps (a cm_helpers.glsl with OmacVM's two changes per Hyprland release, 0.56.2, 0.57.0 and 0.57.2; its guard, hooks, check line naming the installed Hyprland; every shader variant compiles)
         run: |
-          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends glslang-tools
           OMACVM_HC_STRICT=1 src/tests/hypr-capture.sh
 
 
       - name: Chromium's video decoder builds, and waits for a GPU that is not usable (no render node here)
         run: |
-          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends pkg-config gcc libva-dev libgbm-dev libegl-dev \
             libgles-dev libdrm-dev libavcodec-dev libavutil-dev libsystemd-dev
           OMACVM_VDECD_SYSTEMD=1 src/tests/vdecd-down.sh
