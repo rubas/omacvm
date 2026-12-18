@@ -967,8 +967,11 @@ final class Runner {
                 let on = S.read(folder: folder)
                 guard live.due(on, at: Date()), running() else { continue }
                 let cmd = S.guestCommand(on)
-                if GuestAgent.start(socketPath: agentPath, cmd.path, cmd.args) == .started {
-                    if on != live.told ?? atStart { log("OmacVM: \(name): \(on ? "on" : "off") (switched while the VM runs)") }
+                switch GuestAgent.start(socketPath: agentPath, cmd.path, cmd.args) {
+                case .noAnswer: live.noAnswer()
+                case .refused: break
+                case .started:
+                    if on != live.told { log("OmacVM: \(name): \(on ? "on" : "off") (switched while the VM runs)") }
                     live.sent(on, at: Date())
                 }
             }
