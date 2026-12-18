@@ -24,7 +24,6 @@ source "$R/src/lib/ui.sh"
 source "$R/src/lib/resources.sh"
 VM=""; TYPE=""; RES=""; CPUS=""; MEM_GB=""; JSON=0; YES=0
 usage() { echo "omacvm resources: $*" >&2; exit 2; }
-needs_person() { printf '\033[1;31mneeds you:\033[0m %s\n' "$*" >&2; exit 3; }
 while (( $# )); do
   case $1 in
     --vm|--vm-type|--resources|--cpus|--memory-gb) [[ $# -ge 2 ]] || usage "$1 needs a value" ;;
@@ -145,7 +144,6 @@ res_set "$VM" "$TYPE" "$NEW_CPUS" "$NEW_MB" || die "could not change the CPUs an
 OLD_CPUS=$NEW_CPUS; OLD_MB=$NEW_MB
 if (( JSON )); then show_json true; exit 0; fi
 msg="'$VM' now has $(cpus_text "$NEW_CPUS") and $(mem_text "$NEW_MB") memory"
-[[ -n ${RES_NOTE:-} ]] && msg+="; $RES_NOTE"
 if [[ $STATE == running ]]; then echo "$msg. It runs now: this applies on the next start."
 else echo "$msg. This applies on the next start."; fi
 say_warning

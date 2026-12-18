@@ -54,7 +54,7 @@ func validJobID(_ s: String) -> Bool {
 }
 
 /// A JSON object with only `allowed` keys, or nil for no body.
-func strictObject(_ body: Data, allowed: Set<String>) throws -> [String: Any]? {
+func strictObject(_ body: Data, allowed: Set<String>) throws(PolicyError) -> [String: Any]? {
   if body.isEmpty { return nil }
   guard body.count <= controlBodyMax else { throw PolicyError(413, "too-large", "body over \(controlBodyMax) bytes") }
   guard let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
@@ -81,7 +81,7 @@ func strictInt(_ v: Any?, in range: ClosedRange<Int>) -> Int? {
 
 /// Method + path + body -> one of the allowed requests, or why not.
 func controlRoute(method: String, path: String, body: Data, known: Set<String>) -> Result<ControlRoute, PolicyError> {
-  do {
+  do throws(PolicyError) {
     guard path.hasPrefix("/omacvm/") else { throw PolicyError(404, "not-found", "not found") }
     let sub = String(path.dropFirst("/omacvm/".count))
     switch (method, sub) {
@@ -89,11 +89,11 @@ func controlRoute(method: String, path: String, body: Data, known: Set<String>) 
       guard body.isEmpty else { throw PolicyError(400, "body", "no body for GET") }
       return .success(sub == "hello" ? .hello : sub == "status" ? .status : sub == "updates" ? .updates : .gpuMemory)
     case ("POST", "updates/check"):
-      if let o = try strictObject(body, allowed: []), !o.isEmpty { throw PolicyError(400, "unknown-key", "no keys") }
+      _ = try strictObject(body, allowed: [])
       return .success(.updatesCheck)
     case ("POST", "app-update"):
       // The VM never names a version: the Mac's own verified release counts.
-      if let o = try strictObject(body, allowed: []), !o.isEmpty { throw PolicyError(400, "unknown-key", "no keys") }
+      _ = try strictObject(body, allowed: [])
       return .success(.appUpdate)
     case ("POST", "settings/update-checks"):
       guard let o = try strictObject(body, allowed: ["enabled"]), let b = strictBool(o["enabled"]) else {
@@ -172,10 +172,8 @@ func controlRoute(method: String, path: String, body: Data, known: Set<String>) 
     default:
       throw PolicyError(404, "not-found", "not found")
     }
-  } catch let e as PolicyError {
-    return .failure(e)
   } catch {
-    return .failure(PolicyError(400, "bad-request", "bad request"))
+    return .failure(error)
   }
 }
 
@@ -184,7 +182,6 @@ func controlRoute(method: String, path: String, body: Data, known: Set<String>) 
 // Mouse is 3 or 4 fingers on the VM's trackpad. A Mac-wide setting, as in
 // OmacVM.app (MouseSwipeSetting.swift); the control centre shows it only
 // while the Mac has a Magic Mouse.
-let mouseSwipeChoices = [3, 4]
 
 /// A JSON 3 or 4: no bool, no 3.0, no "3".
 func strictFingers(_ v: Any?) -> Int? { strictInt(v, in: 3...4) }
@@ -637,13 +634,13 @@ func jobArgv(cli: String, _ r: JobRequest, vm: String, type: String, commit: Str
     return [cli, "update"] + which + ["--transaction", "--yes"] + (commit.map { ["--commit", $0] } ?? [])
   case .graphics:
     // The value is one of graphicsChoices (controlRoute); OmacVM.app VMs only.
-    return [cli, "graphics", r.features.first ?? "auto"] + which + ["--yes"]
+    return [cli, "graphics"] + r.features + which + ["--yes"]
   case .notch:
     // The value is one of notchChoices (controlRoute); OmacVM.app VMs only.
     switch r.features.first {
     case "skip-on": return [cli, "notch", "--skip", "on"] + which + ["--yes"]
     case "skip-off": return [cli, "notch", "--skip", "off"] + which + ["--yes"]
-    default: return [cli, "notch", r.features.first ?? "native"] + which + ["--yes"]
+    default: return [cli, "notch"] + r.features + which + ["--yes"]
     }
   }
 }
@@ -771,20 +768,20 @@ func cliIsAppCopy(_ cli: String, hasGit: Bool) -> Bool {
 /// POST /omacvm/app-update: the Bridge only says yes; OmacVM.app (which relays
 /// the request) checks its own signed feed and updates itself. Only for the
 /// app's own VMs, only when the Mac's omacvm is the app's copy, only forward.
-func appUpdateGate(viaApp: Bool, vmType: String, macAppCopy: Bool, release: String?, mac: String) -> PolicyError? {
+func appUpdateGate(viaApp: Bool, vmType: String, macAppCopy: Bool, release: String?, mac: String) -> Result<String, PolicyError> {
   guard viaApp, vmType == "app" else {
-    return PolicyError(409, "not-app", "the Mac updates OmacVM.app only for its own VMs: update it on the Mac")
+    return .failure(PolicyError(409, "not-app", "the Mac updates OmacVM.app only for its own VMs: update it on the Mac"))
   }
   guard macAppCopy else {
-    return PolicyError(409, "not-app-copy", "this Mac has an OmacVM checkout: u updates the Mac and this VM as usual")
+    return .failure(PolicyError(409, "not-app-copy", "this Mac has an OmacVM checkout: u updates the Mac and this VM as usual"))
   }
   guard let release else {
-    return PolicyError(409, "no-update", "no verified update on the Mac: check for updates first")
+    return .failure(PolicyError(409, "no-update", "no verified update on the Mac: check for updates first"))
   }
   guard versionLess(mac, release) == true else {
-    return PolicyError(409, "not-newer", "OmacVM.app has \(mac), the release \(release): nothing newer")
+    return .failure(PolicyError(409, "not-newer", "OmacVM.app has \(mac), the release \(release): nothing newer"))
   }
-  return nil
+  return .success(release)
 }
 
 /// The manifest's fields that are used, checked after its signature.

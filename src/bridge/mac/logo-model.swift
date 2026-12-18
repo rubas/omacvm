@@ -51,12 +51,12 @@ enum LogoMode: Equatable {
   /// numbers in range, and no other key.
   static func parse(_ body: Data) -> Result<LogoMode, PolicyError> {
     let o: [String: Any]
-    do {
+    do throws(PolicyError) {
       guard let x = try strictObject(body, allowed: ["mode", "percent", "rate"]) else {
         return .failure(PolicyError(400, "mode", "send {\"mode\": \"auto\"|\"off\"|\"on\"|\"breathe\"}"))
       }
       o = x
-    } catch let e as PolicyError { return .failure(e) } catch { return .failure(PolicyError(400, "bad-json", "\(error)")) }
+    } catch { return .failure(error) }
     switch o["mode"] as? String ?? "" {
     case "auto" where o.count == 1: return .success(.auto)
     case "off" where o.count == 1: return .success(.off)

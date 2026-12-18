@@ -13,7 +13,7 @@ func route(_ m: String, _ p: String, _ body: String = "") -> Result<ControlRoute
   controlRoute(method: m, path: p, body: Data(body.utf8), known: known)
 }
 func ok(_ r: Result<ControlRoute, PolicyError>) -> ControlRoute? { if case .success(let v) = r { return v }; return nil }
-func err(_ r: Result<ControlRoute, PolicyError>) -> PolicyError? { if case .failure(let e) = r { return e }; return nil }
+func err<T>(_ r: Result<T, PolicyError>) -> PolicyError? { if case .failure(let e) = r { return e }; return nil }
 
 @main struct ControlTests {
   static func main() {
@@ -373,14 +373,14 @@ func err(_ r: Result<ControlRoute, PolicyError>) -> PolicyError? { if case .fail
     expect(ok(route("POST", "/omacvm/app-update", "{}")) == .appUpdate, "app-update, {}")
     expect(err(route("POST", "/omacvm/app-update", #"{"version": "9.9.9"}"#))?.code == "unknown-key", "app-update names no version")
     expect(err(route("GET", "/omacvm/app-update"))?.status == 405, "app-update: POST only")
-    expect(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: true, release: "3.0.2", mac: "3.0.1") == nil, "app-update: newer")
-    expect(appUpdateGate(viaApp: false, vmType: "app", macAppCopy: true, release: "3.0.2", mac: "3.0.1")?.code == "not-app", "not through the app")
-    expect(appUpdateGate(viaApp: true, vmType: "other", macAppCopy: true, release: "3.0.2", mac: "3.0.1")?.code == "not-app", "not an app VM")
-    expect(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: false, release: "3.0.2", mac: "3.0.1")?.code == "not-app-copy", "a checkout")
-    expect(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: true, release: nil, mac: "3.0.1")?.code == "no-update", "no manifest")
-    expect(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: true, release: "3.0.1", mac: "3.0.1")?.code == "not-newer", "same")
-    expect(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: true, release: "3.0.0", mac: "3.0.1")?.code == "not-newer", "never down")
-    expect(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: true, release: "x", mac: "3.0.1")?.code == "not-newer", "bad version")
+    expect(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: true, release: "3.0.2", mac: "3.0.1") == .success("3.0.2"), "app-update: newer")
+    expect(err(appUpdateGate(viaApp: false, vmType: "app", macAppCopy: true, release: "3.0.2", mac: "3.0.1"))?.code == "not-app", "not through the app")
+    expect(err(appUpdateGate(viaApp: true, vmType: "other", macAppCopy: true, release: "3.0.2", mac: "3.0.1"))?.code == "not-app", "not an app VM")
+    expect(err(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: false, release: "3.0.2", mac: "3.0.1"))?.code == "not-app-copy", "a checkout")
+    expect(err(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: true, release: nil, mac: "3.0.1"))?.code == "no-update", "no manifest")
+    expect(err(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: true, release: "3.0.1", mac: "3.0.1"))?.code == "not-newer", "same")
+    expect(err(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: true, release: "3.0.0", mac: "3.0.1"))?.code == "not-newer", "never down")
+    expect(err(appUpdateGate(viaApp: true, vmType: "app", macAppCopy: true, release: "x", mac: "3.0.1"))?.code == "not-newer", "bad version")
     expect(cliIsAppCopy("/Users/a/Applications/OmacVM.app/Contents/Resources/omacvm/omacvm", hasGit: false), "app copy")
     expect(!cliIsAppCopy("/Users/a/Applications/OmacVM.app/Contents/Resources/omacvm/omacvm", hasGit: true), "app copy with .git")
     expect(!cliIsAppCopy("/Users/a/omacvm/omacvm", hasGit: true), "checkout")
