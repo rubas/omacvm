@@ -139,7 +139,7 @@ func controlRoute(method: String, path: String, body: Data, known: Set<String>) 
       }
       guard o["notch"] == nil else { throw PolicyError(400, "bad-body", "notch only with the notch action") }
       if action == .graphics {
-        guard o["features"] == nil, o["notch"] == nil, let g = o["graphics"] as? String, graphicsChoices.contains(g) else {
+        guard o["features"] == nil, let g = o["graphics"] as? String, graphicsChoices.contains(g) else {
           throw PolicyError(400, "bad-body", "send {\"action\": \"graphics\", \"graphics\": \"opengl\"|\"vulkan\"|\"auto\"}")
         }
         return .success(.startJob(JobRequest(action: .graphics, features: [g])))
