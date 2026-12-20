@@ -623,24 +623,24 @@ func logSafe(_ s: String) -> String {
 /// The exact command for a job: a fixed argv, no shell. `commit` only for
 /// update, from the manifest the Mac verified itself. reinstall repairs the
 /// named features only. The VM by name and app (a name may be in two apps).
-func jobArgv(cli: String, _ r: JobRequest, vm: String, type: String, commit: String?) -> [String] {
+func jobArgv(cli: String, _ r: JobRequest, vm: String, type: String, commit: () -> Result<String, PolicyError>) -> Result<[String], PolicyError> {
   let which = ["--vm", vm, "--vm-type", type]
   switch r.action {
   case .enable, .disable:
-    return [cli, r.action.rawValue] + r.features + which + ["--yes", "--transaction"]
+    return .success([cli, r.action.rawValue] + r.features + which + ["--yes", "--transaction"])
   case .reinstall:
-    return [cli, "apply"] + which + ["--transaction", "--yes"] + r.features.flatMap { ["--reinstall", $0] }
+    return .success([cli, "apply"] + which + ["--transaction", "--yes"] + r.features.flatMap { ["--reinstall", $0] })
   case .update:
-    return [cli, "update"] + which + ["--transaction", "--yes"] + (commit.map { ["--commit", $0] } ?? [])
+    return commit().map { [cli, "update"] + which + ["--transaction", "--yes", "--commit", $0] }
   case .graphics:
     // The value is one of graphicsChoices (controlRoute); OmacVM.app VMs only.
-    return [cli, "graphics"] + r.features + which + ["--yes"]
+    return .success([cli, "graphics"] + r.features + which + ["--yes"])
   case .notch:
     // The value is one of notchChoices (controlRoute); OmacVM.app VMs only.
     switch r.features.first {
-    case "skip-on": return [cli, "notch", "--skip", "on"] + which + ["--yes"]
-    case "skip-off": return [cli, "notch", "--skip", "off"] + which + ["--yes"]
-    default: return [cli, "notch"] + r.features + which + ["--yes"]
+    case "skip-on": return .success([cli, "notch", "--skip", "on"] + which + ["--yes"])
+    case "skip-off": return .success([cli, "notch", "--skip", "off"] + which + ["--yes"])
+    default: return .success([cli, "notch"] + r.features + which + ["--yes"])
     }
   }
 }
@@ -1335,7 +1335,8 @@ struct ConnectionGate {
 
 /// How a manifest fetch ended. The manifest came but its .sig is missing on
 /// the server (404/403/410): an unsigned release, refused, not "offline".
-enum FeedFetch: Equatable { case got, offline(String), unsigned }
+enum FeedFetch: Equatable { case got(Data, Data), offline(String), unsigned(String) }
+enum FeedDownload { case data(Data), failed(String) }
 
 /// The manifest fetch's retries, as OmacVM.app's FetchRetry: GitHub's release
 /// downloads fail now and then for a moment (a 504 from latest/download). A
@@ -1398,9 +1399,14 @@ func feedProblem(status: Int?, what: String, url: URL) -> String? {
   return nil
 }
 
-func feedFetch(manifest: Data?, manifestError: String?, sig: Data?, sigError: String?) -> FeedFetch {
-  guard manifest != nil else { return .offline(manifestError ?? "no answer") }
-  if sig != nil { return .got }
-  if let e = sigError, ["HTTP 404", "HTTP 403", "HTTP 410"].contains(e) { return .unsigned }
-  return .offline(sigError ?? "no answer")
+func feedFetch(manifest: FeedDownload, sig: @autoclosure () -> FeedDownload) -> FeedFetch {
+  switch manifest {
+  case .failed(let e): return .offline(e)
+  case .data(let data):
+    switch sig() {
+    case .data(let signature): return .got(data, signature)
+    case .failed(let e):
+      return ["HTTP 404", "HTTP 403", "HTTP 410"].contains(e) ? .unsigned(e) : .offline(e)
+    }
+  }
 }

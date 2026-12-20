@@ -344,20 +344,23 @@ final class Control {
         return refuse(PolicyError(409, "not-app", "full screen including notch is OmacVM.app's setting (Omanotch fills the strip on the other routes)"))
       }
       if let e = versionGate(r, mac: version, vm: vm.omacvm) { return refuse(e) }
-      var commit: String?
-      if r.action == .update {
+      let argv: [String]
+      func verifiedCommit() -> Result<String, PolicyError> {
         guard let m = verifiedManifest() else {
-          return refuse(PolicyError(409, "no-update", "no verified update on the Mac: check for updates first"))
+          return .failure(PolicyError(409, "no-update", "no verified update on the Mac: check for updates first"))
         }
         let at = (lastResult()["checked_at"] as? String).flatMap { isoFormat.date(from: $0) }
-        if let e = updateGate(checksEnabled: updateChecks(), checkedAt: at) { return refuse(e) }
-        if let e = forwardGate(release: m.version, mac: version, vm: vm.omacvm) { return refuse(e) }
-        commit = m.commit
+        if let e = updateGate(checksEnabled: updateChecks(), checkedAt: at) { return .failure(e) }
+        if let e = forwardGate(release: m.version, mac: version, vm: vm.omacvm) { return .failure(e) }
+        return .success(m.commit)
+      }
+      switch jobArgv(cli: cli, r, vm: vm.name, type: vm.type, commit: verifiedCommit) {
+      case .failure(let e): return refuse(e)
+      case .success(let args): argv = args
       }
       // A job started before a Bridge restart (an update reinstalls the Bridge) still counts.
       if runningOnDisk(vmKey(vm)) { return refuse(PolicyError(409, "busy", "a job runs for this VM: wait for it")) }
       if let e = q.sync(execute: { limiter.admit(vmKey(vm)) }) { return refuse(e) }
-      let argv = jobArgv(cli: cli, r, vm: vm.name, type: vm.type, commit: commit)
       guard let j = startJob(argv, vm: vm, request: r, app: appRunnerFor(cli, vm)) else {
         q.sync { limiter.finished(vmKey(vm)) }
         return refuse(PolicyError(500, "spawn", "the job did not start"))
@@ -885,33 +888,33 @@ final class Control {
   /// connection (feedRetryWait: at most twice, 2 s then 6 s), each retry
   /// logged; all within feedBudget from STARTED (the check's start), so the
   /// guest's 30 s wait gets the real answer. WHAT names it in the last error.
-  private func fetch(_ url: URL, what: String, started: Date) -> (Data?, String?) {
+  private func fetch(_ url: URL, what: String, started: Date) -> FeedDownload {
     var n = 0
     while true {
-      let (data, err, status, code, after) = fetchOnce(url, timeout: feedTryTimeout(elapsed: Date().timeIntervalSince(started)))
-      guard data == nil else { return (data, err) }
+      let (download, status, code, after) = fetchOnce(url, timeout: feedTryTimeout(elapsed: Date().timeIntervalSince(started)))
+      guard case .failed(let err) = download else { return download }
       guard let wait = feedRetryWait(attempt: n, status: status, error: code, retryAfter: after,
                                      elapsed: Date().timeIntervalSince(started)) else {
-        return (nil, feedProblem(status: status, what: what, url: url) ?? err)
+        return .failed(feedProblem(status: status, what: what, url: url) ?? err)
       }
       n += 1
-      log("control: update check: \(url.absoluteString): \(err ?? "no answer"); trying again in \(Int(wait.rounded())) s (retry \(n) of \(feedRetryWaits.count))")
+      log("control: update check: \(url.absoluteString): \(err); trying again in \(Int(wait.rounded())) s (retry \(n) of \(feedRetryWaits.count))")
       Thread.sleep(forTimeInterval: wait)
     }
   }
 
-  private func fetchOnce(_ url: URL, timeout: Double) -> (Data?, String?, Int?, Int?, String?) {
-    var result: (Data?, String?, Int?, Int?, String?) = (nil, "no answer", nil, nil, nil)
+  private func fetchOnce(_ url: URL, timeout: Double) -> (FeedDownload, Int?, Int?, String?) {
+    var result: (FeedDownload, Int?, Int?, String?) = (.failed("no answer"), nil, nil, nil)
     let sem = DispatchSemaphore(value: 0)
     var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     req.setValue("OmacVM-Bridge", forHTTPHeaderField: "User-Agent")
     URLSession.shared.dataTask(with: req) { d, r, e in
-      if let e { result = (nil, e.localizedDescription, nil, (e as NSError).domain == NSURLErrorDomain ? (e as NSError).code : nil, nil) }
+      if let e { result = (.failed(e.localizedDescription), nil, (e as NSError).domain == NSURLErrorDomain ? (e as NSError).code : nil, nil) }
       else if let h = r as? HTTPURLResponse, h.statusCode != 200 {
-        result = (nil, "HTTP \(h.statusCode)", h.statusCode, nil, h.value(forHTTPHeaderField: "Retry-After"))
+        result = (.failed("HTTP \(h.statusCode)"), h.statusCode, nil, h.value(forHTTPHeaderField: "Retry-After"))
       }
-      else if let d, d.count <= 256 << 10 { result = (d, nil, 200, nil, nil) }
-      else { result = (nil, "too large", 200, nil, nil) }
+      else if let d, d.count <= 256 << 10 { result = (.data(d), 200, nil, nil) }
+      else { result = (.failed("too large"), 200, nil, nil) }
       sem.signal()
     }.resume()
     sem.wait()
@@ -935,14 +938,14 @@ final class Control {
     }
     guard let url = URL(string: feed), let sigURL = URL(string: feed + ".sig") else { out["error"] = "bad feed address"; return out }
     let started = Date()
-    let (data, e1) = fetch(url, what: "the update manifest", started: started)
-    let (sig, e2) = data == nil ? (nil, e1) : fetch(sigURL, what: "the update manifest's signature", started: started)
-    switch feedFetch(manifest: data, manifestError: e1, sig: sig, sigError: e2) {
-    case .got: break
-    case .unsigned:
+    let data: Data, sig: Data
+    switch feedFetch(manifest: fetch(url, what: "the update manifest", started: started),
+                     sig: fetch(sigURL, what: "the update manifest's signature", started: started)) {
+    case .got(let manifest, let signature): (data, sig) = (manifest, signature)
+    case .unsigned(let error):
       // The server has the manifest but no signature: refused like a bad one.
       out["error"] = "the update is not signed: not used"; out["unsigned"] = true
-      log("control: update check: the manifest has no signature (\(e2 ?? "?")): refused")
+      log("control: update check: the manifest has no signature (\(error)): refused")
       return out
     case .offline(let e):
       // Offline: the last good result stays, marked.
@@ -950,7 +953,6 @@ final class Control {
       out["tried_at"] = isoFormat.string(from: Date())
       return out
     }
-    guard let data, let sig else { return out }
     guard manifestSigned(data, sig: sig, keys: keys) else { out["error"] = "the update's signature does not match: not used"; return out }
     switch parseManifest(data) {
     case .failure(let e): out["error"] = e.message
