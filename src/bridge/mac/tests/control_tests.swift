@@ -170,22 +170,23 @@ func err<T>(_ r: Result<T, PolicyError>) -> PolicyError? { if case .failure(let 
     if case .failure(let e) = vmForPeer("127.0.0.1", [appA]) { expect(e.code == "app-vm", "an app VM's address is no identity") } else { expect(false, "app loopback") }
 
     // ---- argv ----
-    expect(jobArgv(cli: "/c/omacvm", JobRequest(action: .enable, features: ["gestures"]), vm: "My VM", type: "other", commit: nil)
+    let noUpdate: () -> Result<String, PolicyError> = { .failure(PolicyError(409, "no-update", "no update")) }
+    expect((try? jobArgv(cli: "/c/omacvm", JobRequest(action: .enable, features: ["gestures"]), vm: "My VM", type: "other", commit: noUpdate).get())
            == ["/c/omacvm", "enable", "gestures", "--vm", "My VM", "--vm-type", "other", "--yes", "--transaction"], "enable argv")
-    expect(jobArgv(cli: "/c/omacvm", JobRequest(action: .update, features: []), vm: "V", type: "app", commit: String(repeating: "a", count: 40))
+    expect((try? jobArgv(cli: "/c/omacvm", JobRequest(action: .update, features: []), vm: "V", type: "app", commit: { .success(String(repeating: "a", count: 40)) }).get())
            == ["/c/omacvm", "update", "--vm", "V", "--vm-type", "app", "--transaction", "--yes", "--commit", String(repeating: "a", count: 40)],
            "update argv")
-    expect(jobArgv(cli: "/c/omacvm", JobRequest(action: .reinstall, features: ["bridge"]), vm: "V", type: "other", commit: nil)
+    expect((try? jobArgv(cli: "/c/omacvm", JobRequest(action: .reinstall, features: ["bridge"]), vm: "V", type: "other", commit: noUpdate).get())
            == ["/c/omacvm", "apply", "--vm", "V", "--vm-type", "other", "--transaction", "--yes", "--reinstall", "bridge"], "reinstall: that feature only")
-    expect(jobArgv(cli: "/c/omacvm", JobRequest(action: .reinstall, features: ["gestures", "mac-clock"]), vm: "V", type: "other", commit: nil).suffix(4)
+    expect((try? jobArgv(cli: "/c/omacvm", JobRequest(action: .reinstall, features: ["gestures", "mac-clock"]), vm: "V", type: "other", commit: noUpdate).get())?.suffix(4)
            == ["--reinstall", "gestures", "--reinstall", "mac-clock"], "reinstall two")
-    expect(jobArgv(cli: "/c/omacvm", JobRequest(action: .graphics, features: ["vulkan"]), vm: "My VM", type: "app", commit: nil)
+    expect((try? jobArgv(cli: "/c/omacvm", JobRequest(action: .graphics, features: ["vulkan"]), vm: "My VM", type: "app", commit: noUpdate).get())
            == ["/c/omacvm", "graphics", "vulkan", "--vm", "My VM", "--vm-type", "app", "--yes"], "graphics argv")
-    expect(jobArgv(cli: "/c/omacvm", JobRequest(action: .notch, features: ["fullpanel"]), vm: "My VM", type: "app", commit: nil)
+    expect((try? jobArgv(cli: "/c/omacvm", JobRequest(action: .notch, features: ["fullpanel"]), vm: "My VM", type: "app", commit: noUpdate).get())
            == ["/c/omacvm", "notch", "fullpanel", "--vm", "My VM", "--vm-type", "app", "--yes"], "notch argv")
-    expect(jobArgv(cli: "/c/omacvm", JobRequest(action: .notch, features: ["skip-on"]), vm: "My VM", type: "app", commit: nil)
+    expect((try? jobArgv(cli: "/c/omacvm", JobRequest(action: .notch, features: ["skip-on"]), vm: "My VM", type: "app", commit: noUpdate).get())
            == ["/c/omacvm", "notch", "--skip", "on", "--vm", "My VM", "--vm-type", "app", "--yes"], "skip the notch on argv")
-    expect(jobArgv(cli: "/c/omacvm", JobRequest(action: .notch, features: ["skip-off"]), vm: "My VM", type: "app", commit: nil)
+    expect((try? jobArgv(cli: "/c/omacvm", JobRequest(action: .notch, features: ["skip-off"]), vm: "My VM", type: "app", commit: noUpdate).get())
            == ["/c/omacvm", "notch", "--skip", "off", "--vm", "My VM", "--vm-type", "app", "--yes"], "skip the notch off argv")
 
     // ---- the VM's own key: requests signed with it, never sent ----
@@ -858,12 +859,12 @@ func err<T>(_ r: Result<T, PolicyError>) -> PolicyError? { if case .failure(let 
 
     // ---- the feed fetch: a missing signature is "not signed", not offline ----
     let some = Data("x".utf8)
-    expect(feedFetch(manifest: some, manifestError: nil, sig: some, sigError: nil) == .got, "manifest + sig: got")
-    expect(feedFetch(manifest: some, manifestError: nil, sig: nil, sigError: "HTTP 404") == .unsigned, "no .sig (404): not signed")
-    expect(feedFetch(manifest: some, manifestError: nil, sig: nil, sigError: "HTTP 403") == .unsigned, "no .sig (403): not signed")
-    expect(feedFetch(manifest: some, manifestError: nil, sig: nil, sigError: "The request timed out.") == .offline("The request timed out."), ".sig timed out: offline")
-    expect(feedFetch(manifest: some, manifestError: nil, sig: nil, sigError: "HTTP 503") == .offline("HTTP 503"), ".sig 503: offline")
-    expect(feedFetch(manifest: nil, manifestError: "HTTP 404", sig: nil, sigError: "HTTP 404") == .offline("HTTP 404"), "no manifest: offline")
+    expect(feedFetch(manifest: .data(some), sig: .data(some)) == .got(some, some), "manifest + sig: got")
+    expect(feedFetch(manifest: .data(some), sig: .failed("HTTP 404")) == .unsigned("HTTP 404"), "no .sig (404): not signed")
+    expect(feedFetch(manifest: .data(some), sig: .failed("HTTP 403")) == .unsigned("HTTP 403"), "no .sig (403): not signed")
+    expect(feedFetch(manifest: .data(some), sig: .failed("The request timed out.")) == .offline("The request timed out."), ".sig timed out: offline")
+    expect(feedFetch(manifest: .data(some), sig: .failed("HTTP 503")) == .offline("HTTP 503"), ".sig 503: offline")
+    expect(feedFetch(manifest: .failed("HTTP 404"), sig: .failed("HTTP 404")) == .offline("HTTP 404"), "no manifest: offline")
 
     // ---- the manifest fetch's retries (GitHub's 504 from latest/download, 2026-11-05) ----
     expect(feedRetryWait(attempt: 0, status: 504, error: nil, retryAfter: nil) == 2, "504: again after 2 s")
@@ -925,8 +926,8 @@ func err<T>(_ r: Result<T, PolicyError>) -> PolicyError? { if case .failure(let 
     expect(feedProblem(status: 429, what: "the update manifest", url: feedU)?.contains("HTTP 429 (too many requests)") == true, "429: too many requests")
     expect(feedProblem(status: 404, what: "x", url: feedU) == nil && feedProblem(status: nil, what: "x", url: feedU) == nil,
            "404 or no answer: the bare words stay (404 = not signed)")
-    expect(feedFetch(manifest: some, manifestError: nil, sig: nil,
-                     sigError: feedProblem(status: 503, what: "the update manifest's signature", url: feedU)) != .unsigned,
+    let problem = feedProblem(status: 503, what: "the update manifest's signature", url: feedU)
+    expect(problem.map { feedFetch(manifest: .data(some), sig: .failed($0)) == .offline($0) } == true,
            ".sig 503 in plain words: offline, not unsigned")
 
     // ---- OmacVM.app's VMs through the app (an external drive) ----
