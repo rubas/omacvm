@@ -787,6 +787,11 @@ grep -q 'args.bind = (1 << 1) | (1 << 18);' "$source_dir/hw/display/virtio-gpu-v
 # sync thread (no 1 ms polling); blobs on 16 KiB host pages, so Venus memory
 # maps into the guest; frames shown when the guest flushes, as IOSurfaces.
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-cocoa-gl-async-fence.patch"
+# A Venus (ring) fence answers only its own context's commands, never the
+# global OpenGL fences (screen recordings came back empty or broken).
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-virtio-gpu-async-fence-rings.patch"
+"$native_dir/Tests/virgl/test-async-fence-rings.sh" "$source_dir/hw/display/virtio-gpu-virgl.c" || \
+  die "hw/display/virtio-gpu-virgl.c: a ring fence still answers global fences (test-async-fence-rings.sh)"
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-virtio-gpu-blob-alignment.patch"
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-cocoa-gl-present-on-flush.patch"
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-cocoa-gl-present-iosurface.patch"
@@ -1337,6 +1342,29 @@ patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-present-skipp
 # OmacVM: direct present: the guest's scanout IOSurface (virgl-scanout-iosurface.patch) as the
 # layer's contents, without the present's draw.
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-present-direct.patch"
+# OmacVM: a mouse's Back and Forward buttons press Back and Forward in the
+# guest (BTN_SIDE, BTN_EXTRA), not the middle button, and go up with the
+# others when QEMU lets go of the pointer (omacom/try-omarchy#497). Its rules'
+# test, a check that the wiring checks fail on the code before, the wiring.
+# Before no-app-nap.
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-mouse-buttons-logic.patch"
+"$native_dir/Tests/display/test-mouse-buttons.sh" || \
+  die "a mouse's other buttons fail their rules' test (test-mouse-buttons.sh)"
+"$native_dir/Tests/display/test-mouse-buttons.sh" --self-test "$source_dir/ui/cocoa.m" || \
+  die "ui/cocoa.m: a mouse-button wiring check passes without the patch (test-mouse-buttons.sh)"
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-mouse-buttons.patch"
+"$native_dir/Tests/display/test-mouse-buttons.sh" "$source_dir/ui/cocoa.m" "$source_dir/hw/input/virtio-input-hid.c" || \
+  die "ui/cocoa.m: Back and Forward are not wired as tested (test-mouse-buttons.sh)"
+# OmacVM: every held key goes up when the screen locks, the displays sleep or
+# another user's session comes up: the modifiers follow key events only
+# (modifier-state, #888), so a pointer event no longer lets go of one whose
+# key-up went to the lock screen. The check fails on the code before, then the
+# wiring. After display-settle (its lock watch), before no-app-nap.
+"$native_dir/Tests/keys/test-keys-lock.sh" --self-test "$source_dir/ui/cocoa.m" || \
+  die "ui/cocoa.m: the lock let-go check passes without the patch (test-keys-lock.sh)"
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-keys-lock-let-go.patch"
+"$native_dir/Tests/keys/test-keys-lock.sh" "$source_dir/ui/cocoa.m" || \
+  die "ui/cocoa.m: the held keys do not go up at the lock as tested (test-keys-lock.sh)"
 # OmacVM: no App Nap while the VM runs: with its window out of sight (screen
 # locked, another Space) macOS slowed the whole VM to a few percent, and on
 # macOS 27 clamped it to Utility QoS despite the activity.
