@@ -540,6 +540,9 @@ jobs:
       - name: New Venus devices wait after a lost one (the rules)
         run: app/runtime/Tests/virgl/test-venus-restart-guard.sh
 
+      - name: A Venus fence answers only its own commands (QEMU's async fence loop)
+        run: app/runtime/Tests/virgl/test-async-fence-rings.sh
+
       - name: App menu Restart the Desktop after Later (QEMU's side)
         run: app/runtime/Tests/display/test-restart-desktop.sh
 
@@ -650,6 +653,12 @@ jobs:
         run: |
           app/runtime/Tests/display/test-pointer-hover.sh
           app/runtime/Tests/display/test-pointer-hover.sh --self-test
+      - name: A mouse's Back and Forward buttons press Back and Forward, not the middle button, and go up with the others (the rules; the checks catch code without it)
+        run: |
+          app/runtime/Tests/display/test-mouse-buttons.sh
+          app/runtime/Tests/display/test-mouse-buttons.sh --self-test
+      - name: Held keys go up when the screen locks or the displays sleep (#888's follow-up; the check fails on the patch's old side)
+        run: app/runtime/Tests/keys/test-keys-lock.sh
       - name: Touch on a touch display, taps, scrolling, hold-drag and right click (#843; the rules, the checks catch code without it)
         run: |
           app/runtime/Tests/touch/test-touch.sh
@@ -935,6 +944,7 @@ jobs:
 
       - name: Guest agents tests on Linux (inotify, pidfd, idle waits)
         run: |
+          sudo apt-get update -qq   # the runner image's package lists go stale, and a replaced package then gives a 404
           sudo apt-get install -y -qq socat >/dev/null   # Omarchy's base packages have it (the Bridge's event readers)
           python3 src/app/guest/tests/test_omacvm_displays.py -v
           python3 src/app/guest/tests/test_idle_waits.py -v
