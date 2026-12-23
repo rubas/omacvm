@@ -349,6 +349,9 @@ static void draw(bool new_picture) {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
     if (new_picture) {
+        // Tells `mac` that it can give the terminal back.
+        static bool told;
+        if (!told) { told = true; puts("ready"); fflush(stdout); }
         struct feedback *fb = calloc(1, sizeof *fb);
         if (!fb) die("out of memory");
         *fb = (struct feedback){ shown.head.captured, shown.arrived, shown.decoded, clock_ns(), 0 };

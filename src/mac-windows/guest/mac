@@ -38,8 +38,12 @@ remote() {
   exec ssh -T -o ControlPath=none -o Compression=no -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$host" "$command"
 }
 
-# window APP_ID TITLE HOST ARG...: the window starts this script again for the connection.
-window() { exec omacvm-mac-window --app-id "$1" --title "$2" "$0" --connect "${@:3}"; }
+# window APP_ID TITLE HOST ARG...: the window starts this script again for the
+# connection. It holds the terminal until its first picture, and fails before that.
+window() {
+  local ready
+  read -r ready < <(exec omacvm-mac-window --app-id "$1" --title "$2" "$0" --connect "${@:3}")
+}
 
 case "${1:-}" in
   open)
