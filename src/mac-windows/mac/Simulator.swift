@@ -131,7 +131,7 @@ final class Simulator {
         if udid == nil, !["iPhone", "iPad", "Apple Watch"].contains(where: wanted.hasPrefix) { udid = all.first { $0.name == wanted }?.udid }
         if udid == nil { udid = try shell("/usr/bin/xcrun", "simctl", "create", ours, wanted).trimmingCharacters(in: .whitespacesAndNewlines) }
         guard let udid else { throw WireError("no simulator \"\(wanted)\" on this Mac") }
-        if all.first(where: { $0.udid == udid })?.state != "Booted" { try shell("/usr/bin/xcrun", "simctl", "bootstatus", udid, "-b") }
+        if all.first(where: { $0.udid == udid })?.state != "Booted" { try shell("/usr/bin/xcrun", "simctl", "boot", udid) }
         return udid
     }
 }
