@@ -216,7 +216,17 @@ final class SimulatorInput {
         }
     }
 
-    func hold(modifiers: UInt8) { queue.async { self.hold(modifiers) } }
+    func release(to modifiers: UInt8) { queue.async { self.hold(modifiers) } }
+
+    /// Presses Cmd+V and leaves the app the time to read the clipboard, as the
+    /// next character replaces it. Call it from `after`.
+    func paste() {
+        hold(UInt8(8))
+        send(keyboard(0x19, 1))
+        send(keyboard(0x19, 2))
+        hold(UInt8(0))
+        usleep(120_000)
+    }
 
     func press(_ action: String) {
         guard let source: Int32 = ["home": 0, "lock": 1][action] else { return }

@@ -711,16 +711,32 @@ static void keyboard_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, 
 static void keyboard_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) { (void)d; (void)k; (void)rate; (void)delay; } // the Mac repeats
 static const struct wl_keyboard_listener keyboard_listener = { keyboard_keymap, keyboard_enter, keyboard_leave, keyboard_key, keyboard_modifiers, keyboard_repeat };
 
+// The last mouse or keyboard can go, and another one come.
 static void seat_can(void *d, struct wl_seat *s, uint32_t can) {
     (void)d;
-    if ((can & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
+    static struct zwp_pointer_gesture_pinch_v1 *pinch;
+    bool has_pointer = can & WL_SEAT_CAPABILITY_POINTER, has_keyboard = can & WL_SEAT_CAPABILITY_KEYBOARD;
+    if (has_pointer && !pointer) {
         pointer = wl_seat_get_pointer(s);
         wl_pointer_add_listener(pointer, &pointer_listener, NULL);
-        if (gestures) zwp_pointer_gesture_pinch_v1_add_listener(zwp_pointer_gestures_v1_get_pinch_gesture(gestures, pointer), &pinch_listener, NULL);
+        if (gestures) {
+            pinch = zwp_pointer_gestures_v1_get_pinch_gesture(gestures, pointer);
+            zwp_pointer_gesture_pinch_v1_add_listener(pinch, &pinch_listener, NULL);
+        }
+    } else if (!has_pointer && pointer) {
+        pointer_leave(NULL, pointer, 0, surface);
+        if (pinch) zwp_pointer_gesture_pinch_v1_destroy(pinch);
+        pinch = NULL;
+        wl_pointer_release(pointer);
+        pointer = NULL;
     }
-    if ((can & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) {
+    if (has_keyboard && !keyboard) {
         keyboard = wl_seat_get_keyboard(s);
         wl_keyboard_add_listener(keyboard, &keyboard_listener, NULL);
+    } else if (!has_keyboard && keyboard) {
+        keyboard_leave(NULL, keyboard, 0, surface);
+        wl_keyboard_release(keyboard);
+        keyboard = NULL;
     }
 }
 static void seat_name(void *d, struct wl_seat *s, const char *name) { (void)d; (void)s; (void)name; }

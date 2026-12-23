@@ -80,14 +80,12 @@ func streamSimulator(_ wanted: String) throws {
         case .key:
             try stamp()
             input.key(usage: try fields.next(UInt32.self), modifiers: try fields.next(UInt8.self), down: try fields.next(UInt8.self) != 0)
-        case .modifiers: input.hold(modifiers: try fields.next(UInt8.self))
+        case .modifiers: input.release(to: try fields.next(UInt8.self))
         case .text:
             input.after {
                 // Paste is the only way in for a character without a key.
                 simulator.copy(data)
-                input.key(usage: 0x19, modifiers: 8, down: true)
-                input.key(usage: 0x19, modifiers: 8, down: false)
-                input.hold(modifiers: 0)
+                input.paste()
             }
         case .clipboard:
             lastCopied = String(decoding: data, as: UTF8.self)
