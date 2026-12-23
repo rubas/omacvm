@@ -9,7 +9,6 @@ struct picture {
     AVFrame *frame; // AV_PIX_FMT_DRM_PRIME from the GPU, or planes in memory
     struct frame_head head;
     uint64_t arrived, decoded; // ns, CLOCK_MONOTONIC
-    uint32_t bytes;
 };
 
 // What the reading thread hands to the window. `event` becomes readable.

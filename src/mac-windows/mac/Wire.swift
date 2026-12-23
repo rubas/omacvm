@@ -12,15 +12,14 @@ enum ToGuest: UInt8 {
     case frame = 2 // FrameHeader, then one HEVC access unit (Annex B)
     case clipboard = 3 // UTF-8
     case pong = 4 // the ping's 8 bytes, then this Mac's clock in ns
-    case title = 5 // UTF-8
-    case bye = 6 // UTF-8: why the stream ends
+    case bye = 5 // UTF-8: why the stream ends
 }
 
 enum FromGuest: UInt8 {
     case size = 1 // width, height: the pixels the picture gets; then those of the window, and 120 times its scale
     case ack = 2 // sequence number of a frame that arrived
     case touch = 3 // stamp, x, y, phase: 0 down, 1 move, 2 up; second finger x, y when fingers = 2
-    case button = 4 // stamp, x, y, button (0 left, 1 right, 2 middle), down, clicks
+    case button = 4 // stamp, x, y, button (0 left, 1 right, 2 middle), down
     case motion = 5 // stamp, x, y
     case scroll = 6 // stamp, x, y, dx, dy, phase: 0 moves, 1 the fingers left, 2 a wheel notch
     case key = 7 // stamp, HID usage, modifiers, down

@@ -29,7 +29,7 @@ protocol Source: AnyObject {
 }
 
 func stream(_ source: Source, over wire: Wire) throws {
-    let streamer = Streamer(wire: wire, fps: 60, bitsPerPixel: 0.12) { source.picture() }
+    let streamer = Streamer(wire: wire, picture: source.picture)
     func greet() {
         var hello = source.hello
         withUnsafeBytes(of: &hello) { head in Data(source.title.utf8).withUnsafeBytes { wire.send(.hello, [head, $0]) } }
@@ -60,8 +60,7 @@ func stream(_ source: Source, over wire: Wire) throws {
             if type == .touch || type == .button { clipboard.send(copied: false) }
         case .modifiers: try source.input(type, &fields)
         case .text: source.type(data)
-        case .clipboard:
-            clipboard.receive(data)
+        case .clipboard: clipboard.receive(data)
         case .action:
             let action = String(decoding: data, as: UTF8.self)
             if action == "copy" { clipboard.send(copied: true) } else { source.press(action) }

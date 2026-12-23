@@ -19,9 +19,7 @@
 @end
 
 @protocol MWSimDeviceType <NSObject>
-@property (nonatomic, readonly, nullable) NSString *identifier;
 @property (nonatomic, readonly) float mainScreenScale;
-@property (nonatomic, readonly) CGSize mainScreenSize;
 @end
 
 @protocol MWSimDevice <NSObject>
@@ -52,7 +50,6 @@
                           frameCallback:(void (^_Nonnull)(void))frame
                 surfacesChangedCallback:(void (^_Nonnull)(id _Nullable, id _Nullable))surfaces
               propertiesChangedCallback:(void (^_Nonnull)(id _Nullable))properties;
-- (void)unregisterScreenCallbacksWithUUID:(NSUUID *_Nonnull)uuid;
 @end
 
 @protocol MWSimDisplayState <NSObject>

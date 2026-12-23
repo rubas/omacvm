@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-enum to_guest { G_HELLO = 1, G_FRAME, G_CLIPBOARD, G_PONG, G_TITLE, G_BYE };
+enum to_guest { G_HELLO = 1, G_FRAME, G_CLIPBOARD, G_PONG, G_BYE };
 enum from_guest {
     M_SIZE = 1, M_ACK, M_TOUCH, M_BUTTON, M_MOTION, M_SCROLL, M_KEY, M_MODIFIERS,
     M_TEXT, M_CLIPBOARD, M_PING, M_REFRESH, M_ACTION,
@@ -30,7 +30,7 @@ struct frame_head { // the HEVC access unit follows
 // The pixels that the picture gets, the window around it, and 120 times its scale.
 struct size_msg { uint32_t width, height, window_width, window_height, scale; } __attribute__((packed));
 struct touch_msg { uint32_t stamp; float x, y; uint8_t phase, fingers; float x2, y2; } __attribute__((packed));
-struct button_msg { uint32_t stamp; float x, y; uint8_t button, down, clicks; } __attribute__((packed));
+struct button_msg { uint32_t stamp; float x, y; uint8_t button, down; } __attribute__((packed));
 struct motion_msg { uint32_t stamp; float x, y; } __attribute__((packed));
 struct scroll_msg { uint32_t stamp; float x, y, dx, dy; uint8_t phase; } __attribute__((packed));
 struct key_msg { uint32_t stamp, usage; uint8_t mods, down; } __attribute__((packed));

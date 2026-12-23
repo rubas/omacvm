@@ -43,7 +43,6 @@
 #define TEXT_TYPE "text/plain;charset=utf-8"
 #define MARGIN 10 // around a phone, in logical pixels
 #define WHEEL_STEP 0.1f // of the picture, for one notch
-#define CLICK_NS 400000000u
 #define SETTLE_NS 120000000u // a new size has to last this long before the Mac hears of it
 
 static struct wl_display *display;
@@ -94,7 +93,6 @@ static double latencies[256]; // picture taken on the Mac to shown here, ms
 static double commits[256]; // to the picture's way to the compositor
 static double decodes[256];
 static unsigned latency_count, decode_count;
-static clockid_t presentation_clock = CLOCK_MONOTONIC;
 
 static int by_value(const void *a, const void *b) {
     double x = *(const double *)a, y = *(const double *)b;
@@ -153,8 +151,6 @@ static void presented(void *data, struct wp_presentation_feedback *f, uint32_t s
 static void presented_not(void *data, struct wp_presentation_feedback *f) { free(data); wp_presentation_feedback_destroy(f); }
 static void presented_on(void *data, struct wp_presentation_feedback *f, struct wl_output *o) { (void)data; (void)f; (void)o; }
 static const struct wp_presentation_feedback_listener feedback_listener = { presented_on, presented, presented_not };
-static void clock_is(void *data, struct wp_presentation *p, uint32_t id) { (void)data; (void)p; presentation_clock = (clockid_t)id; }
-static const struct wp_presentation_listener presentation_listener = { clock_is };
 
 // ---------------------------------------------------------------- drawing
 
@@ -396,7 +392,6 @@ static float px, py; // in the picture, 0 to 1
 static bool inside, pressed, pinching, moved;
 static uint32_t stamp, last_serial, buttons;
 static struct { float dx, dy; int notches_x, notches_y; bool stop; uint32_t source; } axis;
-static struct { uint64_t at; uint32_t button; uint8_t count; float x, y; } click;
 static uint8_t mods;
 
 static void place(wl_fixed_t x, wl_fixed_t y) {
@@ -413,8 +408,8 @@ static void send_touch(uint8_t phase) {
     link_send(M_TOUCH, &m, sizeof m);
 }
 
-static void send_button(uint8_t which, bool down, uint8_t clicks) {
-    struct button_msg m = { ++stamp, px, py, which, down, clicks };
+static void send_button(uint8_t which, bool down) {
+    struct button_msg m = { ++stamp, px, py, which, down };
     link_send(M_BUTTON, &m, sizeof m);
 }
 
@@ -463,14 +458,8 @@ static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial, uint3
         return;
     }
     uint8_t which = button == BTN_LEFT ? 0 : button == BTN_RIGHT ? 1 : 2;
-    if (down) {
-        uint64_t at = clock_ns();
-        bool again = click.button == button && at - click.at < CLICK_NS && fabsf(px - click.x) + fabsf(py - click.y) < 0.01f;
-        click.count = again && click.count < 3 ? click.count + 1 : 1;
-        click.button = button; click.at = at; click.x = px; click.y = py;
-    }
     buttons = down ? buttons | 1u << which : buttons & ~(1u << which);
-    send_button(which, down, click.count);
+    send_button(which, down);
 }
 static void pointer_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t which, wl_fixed_t v) {
     (void)d; (void)p; (void)t;
@@ -828,7 +817,6 @@ static void open_window(const char *app_id, const char *title) {
     struct xkb_compose_table *table = xkb_compose_table_new_from_locale(xkb, locale, XKB_COMPOSE_COMPILE_NO_FLAGS);
     if (table) compose = xkb_compose_state_new(table, XKB_COMPOSE_STATE_NO_FLAGS);
     xdg_wm_base_add_listener(shell, &shell_listener, NULL);
-    if (presentation) wp_presentation_add_listener(presentation, &presentation_listener, NULL);
     if (seat) wl_seat_add_listener(seat, &seat_listener, NULL);
     if (seat && data_manager) {
         data_device = wl_data_device_manager_get_data_device(data_manager, seat);
@@ -887,7 +875,7 @@ static void probe(void) {
     probe_stamp = stamp + 1;
     probe_next = t + 350000000u + (uint64_t)(rand() % 60) * 1000000u;
     if (source.touch) { send_touch(0); send_touch(2); }
-    else { send_button(0, true, 1); send_button(0, false, 1); }
+    else { send_button(0, true); send_button(0, false); }
 }
 
 int main(int argc, char **argv) {

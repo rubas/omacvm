@@ -124,7 +124,7 @@ static bool open_decoder(void) {
 }
 
 static void frame_arrived(const uint8_t *body, uint32_t length) {
-    struct picture picture = { .arrived = clock_ns(), .bytes = length };
+    struct picture picture = { .arrived = clock_ns() };
     memcpy(&picture.head, body, sizeof picture.head);
     AVPacket *packet = must(av_packet_alloc());
     uint32_t size = length - (uint32_t)sizeof picture.head;
@@ -196,7 +196,6 @@ static void *reader(void *unused) {
             swap(&pending.title, text(body + sizeof(struct hello), head.length - (uint32_t)sizeof(struct hello)));
             break;
         case G_FRAME: if (head.length > sizeof(struct frame_head)) frame_arrived(body, head.length); break;
-        case G_TITLE: swap(&pending.title, text(body, head.length)); break;
         case G_CLIPBOARD: swap(&pending.clipboard, text(body, head.length)); break;
         case G_BYE: swap(&pending.bye, text(body, head.length)); break;
         case G_PONG:

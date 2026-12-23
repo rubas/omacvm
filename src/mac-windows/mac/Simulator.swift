@@ -267,10 +267,10 @@ final class SimulatorInput {
     /// Presses Cmd+V and leaves the app the time to read the clipboard, as the
     /// next character replaces it. Call it from `after`.
     func paste() {
-        hold(UInt8(8))
+        hold(8)
         send(keyboard(0x19, 1))
         send(keyboard(0x19, 2))
-        hold(UInt8(0))
+        hold(0)
         usleep(120_000)
     }
 
@@ -283,7 +283,7 @@ final class SimulatorInput {
     }
 
     /// Runs after the input so far.
-    func after(_ delay: Double = 0, _ run: @escaping () -> Void) { queue.asyncAfter(deadline: .now() + delay, execute: run) }
+    func after(_ run: @escaping () -> Void) { queue.async(execute: run) }
 
     // MARK: To the device
 

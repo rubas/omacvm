@@ -22,13 +22,15 @@ final class Streamer {
     private static let mostInFlight: UInt32 = 3
     /// A still picture is sent again this often, and each time sharper.
     private static let refinements = 3
-    private static let refineAfter = 0.09
+    private static let refineAfter: UInt64 = 90_000_000 // ns
+    private static let fps = 60
+    private static let bitsPerPixel = 0.12
+    /// A little under one frame, so a source at exactly this rate loses none.
+    private static let interval = UInt64(0.7 * Double(NSEC_PER_SEC) / Double(fps))
 
     private let wire: Wire
     private let queue = DispatchQueue(label: "mac-windows.stream", qos: .userInteractive)
     private let picture: () -> CVPixelBuffer?
-    private let interval: UInt64
-    private let bitsPerPixel: Double
 
     private var size = (width: 0, height: 0)
     /// The VM's decoder works in blocks of 16 pixels and its surfaces hide the real
@@ -47,12 +49,8 @@ final class Streamer {
     private var waiting = false
     private var stamp: UInt32 = 0
 
-    init(wire: Wire, fps: Int, bitsPerPixel: Double, picture: @escaping () -> CVPixelBuffer?) {
-        self.wire = wire
-        self.picture = picture
-        self.bitsPerPixel = bitsPerPixel
-        // A little under one frame, so a source at exactly this rate loses none.
-        interval = UInt64(Double(NSEC_PER_SEC) / Double(fps) * 0.7)
+    init(wire: Wire, picture: @escaping () -> CVPixelBuffer?) {
+        (self.wire, self.picture) = (wire, picture)
     }
 
     /// The source has a new picture.
@@ -104,7 +102,7 @@ final class Streamer {
         guard let session, let pool, let transfer else { return }
         guard dirty || refine > 0, sequence - acknowledged < Self.mostInFlight else { return }
         let time = now()
-        let pause = dirty ? interval : UInt64(Self.refineAfter * Double(NSEC_PER_SEC))
+        let pause = dirty ? Self.interval : Self.refineAfter
         if time - lastSent < pause {
             later(pause - (time - lastSent))
             return
@@ -141,7 +139,7 @@ final class Streamer {
             note("the encoder refused a frame: \(status)")
             acknowledged += 1
         }
-        if refine > 0 { later(UInt64(Self.refineAfter * Double(NSEC_PER_SEC))) }
+        if refine > 0 { later(Self.refineAfter) }
     }
 
     private func later(_ ns: UInt64) {
@@ -168,12 +166,12 @@ final class Streamer {
             refcon: nil, compressionSessionOut: &made)
         guard status == noErr, let made else { throw WireError("no HEVC encoder for \(size.width)x\(size.height): \(status)") }
 
-        let rate = max(4_000_000, Int(Double(size.width * size.height) * 60 * bitsPerPixel))
+        let rate = max(4_000_000, Int(Double(size.width * size.height * Self.fps) * Self.bitsPerPixel))
         let settings: [(CFString, CFTypeRef)] = [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue),
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse),
             (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel),
-            (kVTCompressionPropertyKey_ExpectedFrameRate, 60 as CFNumber),
+            (kVTCompressionPropertyKey_ExpectedFrameRate, Self.fps as CFNumber),
             (kVTCompressionPropertyKey_AverageBitRate, rate as CFNumber),
             (kVTCompressionPropertyKey_MaxKeyFrameInterval, 1_000_000 as CFNumber),
             (kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue),
