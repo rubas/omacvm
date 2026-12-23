@@ -409,6 +409,11 @@ static void send_touch(uint8_t phase) {
     link_send(M_TOUCH, &m, sizeof m);
 }
 
+static void send_button(uint8_t which, bool down, uint8_t clicks) {
+    struct button_msg m = { ++stamp, px, py, which, down, clicks };
+    link_send(M_BUTTON, &m, sizeof m);
+}
+
 static void set_cursor(uint32_t serial) {
     int s = (int)(scale120 + 119) / 120;
     if (!cursor_theme) {
@@ -461,8 +466,7 @@ static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial, uint3
         click.button = button; click.at = at; click.x = px; click.y = py;
     }
     buttons = down ? buttons | 1u << which : buttons & ~(1u << which);
-    struct button_msg m = { ++stamp, px, py, which, down, click.count };
-    link_send(M_BUTTON, &m, sizeof m);
+    send_button(which, down, click.count);
 }
 static void pointer_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t which, wl_fixed_t v) {
     (void)d; (void)p; (void)t;
@@ -878,8 +882,8 @@ static void probe(void) {
     probe_sent = t;
     probe_stamp = stamp + 1;
     probe_next = t + 350000000u + (uint64_t)(rand() % 60) * 1000000u;
-    send_touch(0);
-    send_touch(2);
+    if (source.touch) { send_touch(0); send_touch(2); }
+    else { send_button(0, true, 1); send_button(0, false, 1); }
 }
 
 int main(int argc, char **argv) {

@@ -37,11 +37,23 @@ func stream(_ source: Source, over wire: Wire) throws {
     greet()
     source.start(changed: streamer.changed, reshaped: greet)
 
-    var lastCopied: String?
-    func sendClipboard() {
-        guard let text = source.clipboard(), !text.isEmpty, text != lastCopied else { return }
-        lastCopied = text
-        wire.send(.clipboard, text)
+    // What the VM knows of the clipboard, only used on its queue.
+    let clipboard = DispatchQueue(label: "mac-windows.clipboard")
+    var known: String?
+    clipboard.async { known = source.clipboard() }
+    var asked = 0
+    /// Sends the clipboard when an app changed it, once per burst of input. The
+    /// app needs a moment to do so.
+    func sendClipboard(after delay: Double) {
+        clipboard.async {
+            asked += 1
+            let mine = asked
+            clipboard.asyncAfter(deadline: .now() + delay) {
+                guard mine == asked, let text = source.clipboard(), !text.isEmpty, text != known else { return }
+                known = text
+                wire.send(.clipboard, text)
+            }
+        }
     }
 
     try wire.readAll { type, data in
@@ -61,15 +73,16 @@ func stream(_ source: Source, over wire: Wire) throws {
         case .touch, .button, .motion, .scroll, .key:
             streamer.input(try fields.next(UInt32.self))
             try source.input(type, &fields)
+            // A click may have been the "Copy" of a menu.
+            if type == .touch || type == .button { sendClipboard(after: 0.4) }
         case .modifiers: try source.input(type, &fields)
         case .text: source.type(data)
         case .clipboard:
-            lastCopied = String(decoding: data, as: UTF8.self)
+            clipboard.async { known = String(decoding: data, as: UTF8.self) }
             source.copy(data)
         case .action:
             let action = String(decoding: data, as: UTF8.self)
-            // The app needs a moment after Cmd+C.
-            if action == "copy" { DispatchQueue.global().asyncAfter(deadline: .now() + 0.15, execute: sendClipboard) } else { source.press(action) }
+            if action == "copy" { sendClipboard(after: 0.15) } else { source.press(action) }
         case .ping:
             var time = now().littleEndian
             data.withUnsafeBytes { ping in withUnsafeBytes(of: &time) { wire.send(.pong, [ping, $0]) } }

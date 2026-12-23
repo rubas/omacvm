@@ -30,13 +30,15 @@ final class MacScreen: Source {
         part = CGRect(x: 0, y: 0, width: screen.width, height: screen.height)
         guard let app else { return }
         try shell("/usr/bin/open", "-a", app)
+        let name = app.hasPrefix("/") ? URL(fileURLWithPath: app).deletingPathExtension().lastPathComponent : app
         let deadline = Date().addingTimeInterval(10)
         while followed == nil, Date() < deadline {
-            followed = AppWindow.front(of: app)
+            followed = AppWindow.front(of: name)
             if followed == nil { usleep(100_000) }
         }
         guard let followed else { throw WireError("\(app) shows no window") }
         part = pixels(followed.frame)
+        screen.wanted = part
     }
 
     var hello: Hello {
@@ -75,6 +77,7 @@ final class MacScreen: Source {
         guard let next = AppWindow.front(of: last.app, like: last) else { throw WireError("\(last.app) closed its window") }
         window = next
         let new = pixels(next.frame)
+        screen.wanted = new
         return lock.withLock {
             defer { part = new }
             return new != part
@@ -134,10 +137,10 @@ final class MacScreen: Source {
     /// Whether a press here reaches the app. Screen Sharing presses the screen,
     /// not a window, so when another app is in the way, ours comes forward first.
     private func reach(_ point: CGPoint) -> Bool {
-        guard let window else { return true } // the whole desktop
+        guard let app, let window else { return true } // the whole desktop
         for attempt in 0..<10 {
             if AppWindow.owns(window.process, point) { return true }
-            if attempt == 0 { _ = try? shell("/usr/bin/open", "-a", window.app) }
+            if attempt == 0 { _ = try? shell("/usr/bin/open", "-a", app) }
             usleep(50_000)
         }
         note("another window covers \(window.app)")

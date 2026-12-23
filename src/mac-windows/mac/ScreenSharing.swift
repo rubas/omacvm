@@ -15,6 +15,9 @@ final class ScreenSharing {
     private var pixels = Data()
     private let lock = NSLock()
     private let sending = NSLock()
+    private var lastInput = Date.distantPast
+    /// The part of the screen that matters most.
+    var wanted = CGRect.infinite
 
     /// `login` is a file with the password of the user who runs this.
     static func open(login: String) throws -> ScreenSharing {
@@ -78,6 +81,14 @@ final class ScreenSharing {
 
     /// Reads the changes of the screen for as long as the program runs.
     func watch(_ changed: @escaping (CGRect) -> Void) {
+        // The server sends one changed region at a time, and lets the next one wait
+        // for up to a second. So after an input we ask for our part outright.
+        Thread.detachNewThread { [self] in
+            while true {
+                usleep(12_000)
+                if Date().timeIntervalSince(lastInput) < 0.4 { request(wanted, incremental: false) }
+            }
+        }
         Thread.detachNewThread { [self] in
             do {
                 while true {
@@ -116,15 +127,21 @@ final class ScreenSharing {
     /// Bits of `buttons`: left, middle, right, then the wheel up, down, left and right.
     func pointer(_ at: CGPoint, buttons: UInt8) {
         let (x, y) = (UInt16(min(max(at.x, 0), Double(width - 1))), UInt16(min(max(at.y, 0), Double(height - 1))))
+        lastInput = Date()
         send(Data([5, buttons]) + big16(x) + big16(y))
     }
 
-    func key(_ keysym: UInt32, down: Bool) { send(Data([4, down ? 1 : 0, 0, 0]) + big32(keysym)) }
+    func key(_ keysym: UInt32, down: Bool) {
+        lastInput = Date()
+        send(Data([4, down ? 1 : 0, 0, 0]) + big32(keysym))
+    }
 
     // MARK: The protocol
 
-    private func request(incremental: Bool) {
-        send(Data([3, incremental ? 1 : 0, 0, 0, 0, 0]) + big16(UInt16(width)) + big16(UInt16(height)))
+    private func request(_ part: CGRect = .infinite, incremental: Bool) {
+        let part = part.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        let corner = big16(UInt16(part.minX)) + big16(UInt16(part.minY))
+        send(Data([3, incremental ? 1 : 0]) + corner + big16(UInt16(part.width)) + big16(UInt16(part.height)))
     }
 
     /// Reads messages up to the end of one update, and returns what changed.
@@ -158,11 +175,19 @@ final class ScreenSharing {
             (width, height, pixels) = (w, h, data) // all of it, also after the display changed its size
         } else {
             guard x + w <= width, y + h <= height else { throw WireError("Screen Sharing sent a part outside the screen") }
+            var lines: ClosedRange<Int>? // that changed
             pixels.withUnsafeMutableBytes { to in
                 data.withUnsafeBytes { from in
-                    for line in 0..<h { memcpy(to.baseAddress! + ((y + line) * width + x) * 4, from.baseAddress! + line * w * 4, w * 4) }
+                    for line in 0..<h {
+                        let (old, new) = (to.baseAddress! + ((y + line) * width + x) * 4, from.baseAddress! + line * w * 4)
+                        if memcmp(old, new, w * 4) == 0 { continue }
+                        memcpy(old, new, w * 4)
+                        lines = (lines?.lowerBound ?? line)...line
+                    }
                 }
             }
+            guard let lines else { return .null }
+            return CGRect(x: x, y: y + lines.lowerBound, width: w, height: lines.count)
         }
         return CGRect(x: x, y: y, width: w, height: h)
     }
