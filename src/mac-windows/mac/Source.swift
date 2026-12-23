@@ -37,24 +37,7 @@ func stream(_ source: Source, over wire: Wire) throws {
     greet()
     source.start(changed: streamer.changed, reshaped: greet)
 
-    // What the VM knows of the clipboard, only used on its queue.
-    let clipboard = DispatchQueue(label: "mac-windows.clipboard")
-    var known: String?
-    clipboard.async { known = source.clipboard() }
-    var asked = 0
-    /// Sends the clipboard when an app changed it, once per burst of input. The
-    /// app needs a moment to do so.
-    func sendClipboard(after delay: Double) {
-        clipboard.async {
-            asked += 1
-            let mine = asked
-            clipboard.asyncAfter(deadline: .now() + delay) {
-                guard mine == asked, let text = source.clipboard(), !text.isEmpty, text != known else { return }
-                known = text
-                wire.send(.clipboard, text)
-            }
-        }
-    }
+    let clipboard = Clipboard(source, wire)
 
     try wire.readAll { type, data in
         var fields = Fields(data)
@@ -74,18 +57,55 @@ func stream(_ source: Source, over wire: Wire) throws {
             streamer.input(try fields.next(UInt32.self))
             try source.input(type, &fields)
             // A click may have been the "Copy" of a menu.
-            if type == .touch || type == .button { sendClipboard(after: 0.4) }
+            if type == .touch || type == .button { clipboard.send(copied: false) }
         case .modifiers: try source.input(type, &fields)
         case .text: source.type(data)
         case .clipboard:
-            clipboard.async { known = String(decoding: data, as: UTF8.self) }
-            source.copy(data)
+            clipboard.receive(data)
         case .action:
             let action = String(decoding: data, as: UTF8.self)
-            if action == "copy" { sendClipboard(after: 0.15) } else { source.press(action) }
+            if action == "copy" { clipboard.send(copied: true) } else { source.press(action) }
         case .ping:
             var time = now().littleEndian
             data.withUnsafeBytes { ping in withUnsafeBytes(of: &time) { wire.send(.pong, [ping, $0]) } }
+        }
+    }
+}
+
+/// Keeps the clipboards of the VM and of the source the same.
+private final class Clipboard: @unchecked Sendable {
+    private let source: Source
+    private let wire: Wire
+    private let queue = DispatchQueue(label: "mac-windows.clipboard")
+    private var known: String? // to the VM
+    private var asked = 0
+
+    init(_ source: Source, _ wire: Wire) {
+        (self.source, self.wire) = (source, wire)
+        queue.async { self.known = source.clipboard() }
+    }
+
+    func receive(_ text: Data) {
+        queue.async { self.known = String(decoding: text, as: UTF8.self) }
+        source.copy(text)
+    }
+
+    /// Sends what an app copied, which takes the app a moment. After a Cmd+C it
+    /// goes out at the last look in any case, as it may be the same text again.
+    func send(copied: Bool) {
+        queue.async { [self] in
+            asked += 1
+            look(for: asked, after: copied ? 0.15 : 0.4, times: copied ? 4 : 1, copied)
+        }
+    }
+
+    private func look(for mine: Int, after delay: Double, times: Int, _ copied: Bool) {
+        queue.asyncAfter(deadline: .now() + delay) { [self] in
+            guard mine == asked, let text = source.clipboard(), !text.isEmpty else { return }
+            if text == known, times > 1 { return look(for: mine, after: delay, times: times - 1, copied) }
+            if text == known, !copied { return }
+            known = text
+            wire.send(.clipboard, text)
         }
     }
 }

@@ -38,21 +38,24 @@ remote() {
   exec ssh -T -o ControlPath=none -o Compression=no -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$host" "$command"
 }
 
-# window APP_ID TITLE HOST ARG...: the window starts this script again for the
+# window OPTION... -- HOST ARG...: the window starts this script again for the
 # connection. It holds the terminal until its first picture, and fails before that.
 window() {
-  local ready
-  read -r ready < <(exec omacvm-mac-window --app-id "$1" --title "$2" "$0" --connect "${@:3}")
+  local options=() ready
+  while [[ $1 != -- ]]; do options+=("$1"); shift; done
+  read -r ready < <(exec omacvm-mac-window "${options[@]}" "$0" --connect "${@:2}")
 }
 
 case "${1:-}" in
   open)
     case "${2:-}" in
       '') usage >&2; exit 2 ;;
-      simulator) host=$(simulators); window ios-simulator "${3:-iPhone 18 Pro}" "$host" simulator "${3:-iPhone 18 Pro}" ;;
-      *) host=$(apps) file=$(login); window "mac-${2,,}" "$2" "$host" app "$file" "$2" ;;
+      simulator)
+        host=$(simulators) type=${3:-iPhone 18 Pro}
+        window --app-id ios-simulator --title "$type" --phone -- "$host" simulator "$type" ;;
+      *) host=$(apps) file=$(login); window --app-id "mac-${2,,}" --title "$2" -- "$host" app "$file" "$2" ;;
     esac ;;
-  desktop) host=$(apps) file=$(login); window mac-desktop Mac "$host" desktop "$file" ;;
+  desktop) host=$(apps) file=$(login); window --app-id mac-desktop --title Mac -- "$host" desktop "$file" ;;
   simulators) host=$(simulators); remote "$host" simulators ;;
   --connect) remote "${@:2}" ;;
   *) usage >&2; exit 2 ;;

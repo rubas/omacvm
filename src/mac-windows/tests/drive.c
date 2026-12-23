@@ -8,6 +8,7 @@
 //   scroll DX DY MS     two fingers on a trackpad, over that time
 //   wheel N             N notches down, or up when negative
 //   sleep MS
+//   done                prints "done", for a script that waits
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,6 +99,7 @@ int main(void) {
                 usleep(90000);
             }
         } else if (!strcmp(verb, "sleep")) usleep((useconds_t)(a * 1000));
+        else if (!strcmp(verb, "done")) { puts("done"); fflush(stdout); }
     }
     wl_display_roundtrip(display);
     return 0;

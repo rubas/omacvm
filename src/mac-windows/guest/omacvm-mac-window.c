@@ -1,7 +1,7 @@
 // omacvm-mac-window: one window of a Mac, or one of its simulators, as a window
 // of this desktop (feature mac-windows).
 //
-//   omacvm-mac-window [--app-id ID] [--title TITLE] COMMAND...
+//   omacvm-mac-window [--app-id ID] [--title TITLE] [--phone] COMMAND...
 //
 // COMMAND connects to the helper on the Mac on its stdin and stdout, such as
 // "ssh mac omacvm-mac-window simulator 'iPhone 18 Pro'". The window opens at
@@ -68,13 +68,14 @@ static EGLContext context;
 static EGLSurface egl_surface;
 static bool see_through;
 
-static int width = 402, height = 874; // logical
+static int width = 1000, height = 750; // logical
 static uint32_t scale120 = 120;
 static bool configured, stale = true, closing;
 static uint64_t resized_at;
 static struct size_msg told;
 
-static struct hello source = { .width = 1206, .height = 2622, .scale = 3, .corner = 0.14f, .touch = 1 };
+// Until the Mac tells, so that the window opens in the right shape.
+static struct hello source = { .width = 1000, .height = 750, .scale = 1 };
 static bool connected;
 static struct picture shown, before;
 
@@ -892,13 +893,17 @@ static void probe(void) {
 int main(int argc, char **argv) {
     const char *app_id = "mac-window", *title = "Mac";
     int i = 1;
-    for (; i + 1 < argc && argv[i][0] == '-'; i += 2) {
-        if (!strcmp(argv[i], "--app-id")) app_id = argv[i + 1];
-        else if (!strcmp(argv[i], "--title")) title = argv[i + 1];
-        else break;
+    for (; i + 1 < argc && argv[i][0] == '-'; i++) {
+        if (!strcmp(argv[i], "--app-id")) app_id = argv[++i];
+        else if (!strcmp(argv[i], "--title")) title = argv[++i];
+        else if (!strcmp(argv[i], "--phone")) {
+            source = (struct hello){ .width = 1206, .height = 2622, .scale = 3, .corner = 0.14f, .touch = 1 };
+            width = 402;
+            height = 874;
+        } else break;
     }
     if (i >= argc || argv[i][0] == '-') {
-        fputs("usage: omacvm-mac-window [--app-id ID] [--title TITLE] COMMAND...\n", stderr);
+        fputs("usage: omacvm-mac-window [--app-id ID] [--title TITLE] [--phone] COMMAND...\n", stderr);
         return 2;
     }
     const char *stats_file = getenv("MAC_WINDOW_STATS"), *probe_count = getenv("MAC_WINDOW_PROBE");
