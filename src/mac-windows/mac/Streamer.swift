@@ -10,7 +10,7 @@ struct FrameHeader {
     var stamp: UInt32 // the last input that the Mac had when it took the picture
     var captured: UInt64 // ns, this Mac's clock
     var sent: UInt64
-    var width: UInt32
+    var width: UInt32 // of the picture; the frame may be larger, at the right and the bottom
     var height: UInt32
     var key: UInt32
     var changed: UInt32 // 0: the same picture again, only sharper
@@ -31,6 +31,9 @@ final class Streamer {
     private let bitsPerPixel: Double
 
     private var size = (width: 0, height: 0)
+    /// The VM's decoder works in blocks of 16 pixels and its surfaces hide the real
+    /// size, so the picture sits at the top left of a frame of whole blocks.
+    private var padded: (width: Int, height: Int) { ((size.width + 15) & ~15, (size.height + 15) & ~15) }
     private var session: VTCompressionSession?
     private var transfer: VTPixelTransferSession?
     private var pool: CVPixelBufferPool?
@@ -160,7 +163,7 @@ final class Streamer {
             kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true,
         ] as CFDictionary
         let status = VTCompressionSessionCreate(
-            allocator: nil, width: Int32(size.width), height: Int32(size.height), codecType: kCMVideoCodecType_HEVC,
+            allocator: nil, width: Int32(padded.width), height: Int32(padded.height), codecType: kCMVideoCodecType_HEVC,
             encoderSpecification: spec, imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil,
             refcon: nil, compressionSessionOut: &made)
         guard status == noErr, let made else { throw WireError("no HEVC encoder for \(size.width)x\(size.height): \(status)") }
@@ -187,19 +190,25 @@ final class Streamer {
         var move: VTPixelTransferSession?
         VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &move)
         guard let move else { throw WireError("no pixel transfer session") }
+        let place = [
+            kCVImageBufferCleanApertureWidthKey: size.width, kCVImageBufferCleanApertureHeightKey: size.height,
+            kCVImageBufferCleanApertureHorizontalOffsetKey: Double(size.width - padded.width) / 2,
+            kCVImageBufferCleanApertureVerticalOffsetKey: Double(size.height - padded.height) / 2,
+        ] as CFDictionary
         for (key, value) in [
-            (kVTPixelTransferPropertyKey_ScalingMode, kVTScalingMode_Normal),
+            (kVTPixelTransferPropertyKey_ScalingMode, kVTScalingMode_CropSourceToCleanAperture),
+            (kVTPixelTransferPropertyKey_DestinationCleanAperture, place),
             (kVTPixelTransferPropertyKey_DownsamplingMode, kVTDownsamplingMode_Average),
             (kVTPixelTransferPropertyKey_DestinationColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2),
             // The window shows sRGB, so the picture keeps that curve.
             (kVTPixelTransferPropertyKey_DestinationTransferFunction, kCVImageBufferTransferFunction_sRGB),
             (kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2),
-        ] { VTSessionSetProperty(move, key: key, value: value) }
+        ] as [(CFString, CFTypeRef)] { VTSessionSetProperty(move, key: key, value: value) }
 
         var buffers: CVPixelBufferPool?
         CVPixelBufferPoolCreate(nil, nil, [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferWidthKey: size.width, kCVPixelBufferHeightKey: size.height,
+            kCVPixelBufferWidthKey: padded.width, kCVPixelBufferHeightKey: padded.height,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
         ] as CFDictionary, &buffers)
         guard let buffers else { throw WireError("no picture buffers") }

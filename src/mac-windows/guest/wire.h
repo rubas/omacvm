@@ -23,7 +23,8 @@ struct hello { // the title follows
 struct frame_head { // the HEVC access unit follows
     uint32_t sequence, stamp;
     uint64_t captured, sent;
-    uint32_t width, height, key, changed;
+    uint32_t width, height; // of the picture, at the top left of the decoded frame
+    uint32_t key, changed;
 } __attribute__((packed));
 
 struct touch_msg { uint32_t stamp; float x, y; uint8_t phase, fingers; float x2, y2; } __attribute__((packed));

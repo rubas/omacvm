@@ -131,13 +131,18 @@ final class Simulator {
         }.sorted { ($0.name, $0.udid) < ($1.name, $1.udid) }
     }
 
-    /// The UDID of the device, which it boots first when it is off.
+    /// The UDID of a booted device: the one with this name or UDID, else one of
+    /// ours of this type. It makes ours when it is missing, so it never touches
+    /// the simulators that Xcode or somebody else set up.
     static func boot(_ wanted: String) throws -> String {
-        let found = try list().filter { $0.udid == wanted || $0.name == wanted }
-        guard let device = found.first else { throw WireError("no simulator \"\(wanted)\" on this Mac") }
-        guard found.count == 1 else { throw WireError("\(found.count) simulators are named \"\(wanted)\": give a UDID") }
-        if device.state != "Booted" { _ = try shell("/usr/bin/xcrun", "simctl", "bootstatus", device.udid, "-b") }
-        return device.udid
+        let all = try list()
+        let ours = "OmacVM " + wanted
+        var udid = all.first { $0.udid == wanted }?.udid ?? all.first { $0.name == ours }?.udid
+        if udid == nil, !["iPhone", "iPad", "Apple Watch"].contains(where: wanted.hasPrefix) { udid = all.first { $0.name == wanted }?.udid }
+        if udid == nil { udid = try shell("/usr/bin/xcrun", "simctl", "create", ours, wanted).trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let udid else { throw WireError("no simulator \"\(wanted)\" on this Mac") }
+        if all.first(where: { $0.udid == udid })?.state != "Booted" { try shell("/usr/bin/xcrun", "simctl", "bootstatus", udid, "-b") }
+        return udid
     }
 }
 

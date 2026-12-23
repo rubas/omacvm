@@ -158,19 +158,20 @@ static EGLImageKHR images[3];
 static PFNEGLCREATEIMAGEKHRPROC create_image;
 static PFNEGLDESTROYIMAGEKHRPROC destroy_image;
 static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_to_texture;
-static GLint u_rect, u_view, u_kind, u_corner;
+static GLint u_rect, u_view, u_kind, u_corner, u_part, u_last;
 
 static const char *vertex_source =
     "attribute vec2 at; varying vec2 uv; uniform vec4 rect; uniform vec2 view;"
     "void main() { uv = at; vec2 p = (rect.xy + at * rect.zw) / view * 2.0 - 1.0; gl_Position = vec4(p.x, -p.y, 0.0, 1.0); }";
 static const char *fragment_source =
-    "precision highp float; varying vec2 uv; uniform vec4 rect; uniform int kind; uniform float corner;"
+    "precision highp float; varying vec2 uv; uniform vec4 rect; uniform int kind; uniform float corner; uniform vec2 part, last;"
     "uniform sampler2D plane0, plane1, plane2;"
     "void main() {"
     "  vec3 rgb = vec3(0.07);"
     "  if (kind > 0) {"
-    "    float y = (texture2D(plane0, uv).r - 0.0627451) * 1.1643836;"
-    "    vec2 c = kind == 1 ? texture2D(plane1, uv).rg : vec2(texture2D(plane1, uv).r, texture2D(plane2, uv).r);"
+    "    vec2 at = min(uv * part, last);"
+    "    float y = (texture2D(plane0, at).r - 0.0627451) * 1.1643836;"
+    "    vec2 c = kind == 1 ? texture2D(plane1, at).rg : vec2(texture2D(plane1, at).r, texture2D(plane2, at).r);"
     "    c -= 0.5019608;"
     "    rgb = clamp(vec3(y + 1.7927411 * c.y, y - 0.2132486 * c.x - 0.5329093 * c.y, y + 2.1124018 * c.x), 0.0, 1.0);"
     "  }"
@@ -229,6 +230,8 @@ static void start_gl(void) {
     u_view = glGetUniformLocation(program, "view");
     u_kind = glGetUniformLocation(program, "kind");
     u_corner = glGetUniformLocation(program, "corner");
+    u_part = glGetUniformLocation(program, "part"); // of the frame, that the picture takes
+    u_last = glGetUniformLocation(program, "last"); // the middle of its last chroma sample
     const char *names[3] = { "plane0", "plane1", "plane2" };
     glGenTextures(3, textures);
     for (int i = 0; i < 3; i++) {
@@ -258,14 +261,16 @@ static void picture_rect(float r[4]) {
     r[1] = floorf((h - r[3]) / 2);
 }
 
-static void import_drm(const AVDRMFrameDescriptor *d, const struct frame_head *head) {
-    for (int i = 0; i < 2 && i < d->nb_layers; i++) {
+static void import_drm(const AVFrame *f) {
+    const AVDRMFrameDescriptor *d = (const AVDRMFrameDescriptor *)f->data[0];
+    // Two layers are NV12, three are I420, as the driver likes.
+    for (int i = 0; i < 3 && i < d->nb_layers; i++) {
         const AVDRMPlaneDescriptor *p = &d->layers[i].planes[0];
         const AVDRMObjectDescriptor *o = &d->objects[p->object_index];
         EGLint a[32];
         int n = 0;
-        a[n++] = EGL_WIDTH; a[n++] = (EGLint)(i ? head->width / 2 : head->width);
-        a[n++] = EGL_HEIGHT; a[n++] = (EGLint)(i ? head->height / 2 : head->height);
+        a[n++] = EGL_WIDTH; a[n++] = i ? f->width / 2 : f->width;
+        a[n++] = EGL_HEIGHT; a[n++] = i ? f->height / 2 : f->height;
         a[n++] = EGL_LINUX_DRM_FOURCC_EXT; a[n++] = (EGLint)d->layers[i].format;
         a[n++] = EGL_DMA_BUF_PLANE0_FD_EXT; a[n++] = o->fd;
         a[n++] = EGL_DMA_BUF_PLANE0_OFFSET_EXT; a[n++] = (EGLint)p->offset;
@@ -328,7 +333,13 @@ static void draw(bool new_picture) {
     glUniform4fv(u_rect, 1, r);
     glUniform2f(u_view, (float)w, (float)h);
     glUniform1f(u_corner, source.corner * r[2]);
-    glUniform1i(u_kind, !shown.frame ? 0 : shown.frame->format == AV_PIX_FMT_DRM_PRIME ? 1 : 2);
+    bool nv12 = shown.frame && shown.frame->format == AV_PIX_FMT_DRM_PRIME && ((const AVDRMFrameDescriptor *)shown.frame->data[0])->nb_layers == 2;
+    glUniform1i(u_kind, !shown.frame ? 0 : nv12 ? 1 : 2);
+    if (shown.frame) {
+        float fw = (float)shown.frame->width, fh = (float)shown.frame->height;
+        glUniform2f(u_part, (float)shown.head.width / fw, (float)shown.head.height / fh);
+        glUniform2f(u_last, ((float)shown.head.width - 1) / fw, ((float)shown.head.height - 1) / fh);
+    }
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -837,7 +848,7 @@ static void take_events(void) {
         av_frame_free(&before.frame);
         before = shown;
         shown = e.picture;
-        if (shown.frame->format == AV_PIX_FMT_DRM_PRIME) import_drm((const AVDRMFrameDescriptor *)shown.frame->data[0], &shown.head);
+        if (shown.frame->format == AV_PIX_FMT_DRM_PRIME) import_drm(shown.frame);
         else upload(shown.frame);
         stat_frames += e.frames;
         stat_bytes += e.bytes;
