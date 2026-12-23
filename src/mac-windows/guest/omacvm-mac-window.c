@@ -1,0 +1,896 @@
+// omacvm-mac-window: one window of a Mac, or one of its simulators, as a window
+// of this desktop (feature mac-windows).
+//
+//   omacvm-mac-window [--app-id ID] [--title TITLE] COMMAND...
+//
+// COMMAND connects to the helper on the Mac on its stdin and stdout, such as
+// "ssh mac omacvm-mac-window simulator 'iPhone 18 Pro'". The window opens at
+// once and shows an empty screen until the first picture arrives.
+//
+// Set MAC_WINDOW_STATS=FILE for one line of numbers a second, and
+// MAC_WINDOW_PROBE=N to tap the middle N times and time each answer.
+#define _GNU_SOURCE
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <libavutil/hwcontext_drm.h>
+#include <linux/input-event-codes.h>
+#include <math.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/timerfd.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include <wayland-cursor.h>
+#include <wayland-egl.h>
+#include <xkbcommon/xkbcommon-compose.h>
+#include <xkbcommon/xkbcommon.h>
+#include "fractional-scale-v1-client-protocol.h"
+#include "keys.h"
+#include "link.h"
+#include "pointer-gestures-unstable-v1-client-protocol.h"
+#include "presentation-time-client-protocol.h"
+#include "viewporter-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "xdg-shell-client-protocol.h"
+
+#define TEXT_TYPE "text/plain;charset=utf-8"
+#define MARGIN 10 // around a phone, in logical pixels
+#define WHEEL_STEP 0.1f // of the picture, for one notch
+#define CLICK_NS 400000000u
+#define SETTLE_NS 120000000u // a new size has to last this long before the Mac hears of it
+
+static struct wl_display *display;
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct wl_seat *seat;
+static struct wl_data_device_manager *data_manager;
+static struct wl_data_device *data_device;
+static struct xdg_wm_base *shell;
+static struct wp_viewporter *viewporter;
+static struct wp_fractional_scale_manager_v1 *scales;
+static struct wp_presentation *presentation;
+static struct zwp_pointer_gestures_v1 *gestures;
+static struct zxdg_decoration_manager_v1 *decorations;
+
+static struct wl_surface *surface;
+static struct xdg_toplevel *toplevel;
+static struct wp_viewport *viewport;
+static struct wl_egl_window *egl_window;
+static EGLDisplay egl;
+static EGLContext context;
+static EGLSurface egl_surface;
+static bool see_through;
+
+static int width = 402, height = 874; // logical
+static uint32_t scale120 = 120;
+static bool configured, stale = true, closing;
+static uint64_t resized_at;
+static uint32_t told_width, told_height;
+
+static struct hello source = { .width = 1206, .height = 2622, .scale = 3, .corner = 0.14f, .touch = 1 };
+static bool connected;
+static struct picture shown, before;
+
+static uint64_t t_start;
+
+static void die(const char *what) {
+    fprintf(stderr, "omacvm-mac-window: %s\n", what);
+    exit(1);
+}
+
+// ---------------------------------------------------------------- numbers
+
+static FILE *stats;
+static unsigned stat_frames, stat_bytes, stat_shown;
+static double latencies[256]; // picture taken on the Mac to shown here, ms
+static double decodes[256];
+static unsigned latency_count, decode_count;
+static clockid_t presentation_clock = CLOCK_MONOTONIC;
+
+static int by_value(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+static double at_part(double *values, unsigned n, double part) {
+    if (!n) return 0;
+    qsort(values, n, sizeof *values, by_value);
+    return values[(unsigned)(part * (n - 1))];
+}
+
+static void print_stats(void) {
+    if (!stats) return;
+    int64_t offset;
+    uint64_t round_trip;
+    link_clock(&offset, &round_trip);
+    fprintf(stats, "t=%.1f frames=%u shown=%u mbit=%.2f latency_p50=%.1f latency_p95=%.1f decode_p50=%.1f decode_p95=%.1f rtt=%.2f hw=%d size=%ux%u\n",
+            (double)(clock_ns() - t_start) / 1e9, stat_frames, stat_shown, stat_bytes * 8 / 1e6,
+            at_part(latencies, latency_count, 0.5), at_part(latencies, latency_count, 0.95),
+            at_part(decodes, decode_count, 0.5), at_part(decodes, decode_count, 0.95),
+            (double)round_trip / 1e6, link_hardware(), shown.head.width, shown.head.height);
+    fflush(stats);
+    stat_frames = stat_bytes = stat_shown = latency_count = decode_count = 0;
+}
+
+struct feedback { uint64_t captured, arrived, decoded, committed, probe_sent; };
+
+static int probes_left, probes_done;
+static uint64_t probe_sent, probe_next;
+static uint8_t probe_colour[4];
+static uint32_t probe_stamp;
+
+static void presented(void *data, struct wp_presentation_feedback *f, uint32_t sec_hi, uint32_t sec_lo, uint32_t nsec,
+                      uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags) {
+    (void)refresh; (void)seq_hi; (void)seq_lo; (void)flags;
+    struct feedback *fb = data;
+    uint64_t t = (((uint64_t)sec_hi << 32) + sec_lo) * 1000000000u + nsec;
+    int64_t offset;
+    uint64_t round_trip;
+    if (fb->captured && link_clock(&offset, &round_trip) && latency_count < 256)
+        latencies[latency_count++] = ((double)t - ((double)fb->captured - (double)offset)) / 1e6;
+    stat_shown++;
+    if (fb->probe_sent && stats) {
+        double captured = link_clock(&offset, &round_trip) ? ((double)fb->captured - (double)offset - (double)fb->probe_sent) / 1e6 : 0;
+        fprintf(stats, "probe=%d total=%.1f captured=%.1f arrived=%.1f decoded=%.1f committed=%.1f\n", probes_done, (double)(t - fb->probe_sent) / 1e6,
+                captured, (double)(fb->arrived - fb->probe_sent) / 1e6, (double)(fb->decoded - fb->probe_sent) / 1e6, (double)(fb->committed - fb->probe_sent) / 1e6);
+        fflush(stats);
+    }
+    free(fb);
+    wp_presentation_feedback_destroy(f);
+}
+static void presented_not(void *data, struct wp_presentation_feedback *f) { free(data); wp_presentation_feedback_destroy(f); }
+static void presented_on(void *data, struct wp_presentation_feedback *f, struct wl_output *o) { (void)data; (void)f; (void)o; }
+static const struct wp_presentation_feedback_listener feedback_listener = { presented_on, presented, presented_not };
+static void clock_is(void *data, struct wp_presentation *p, uint32_t id) { (void)data; (void)p; presentation_clock = (clockid_t)id; }
+static const struct wp_presentation_listener presentation_listener = { clock_is };
+
+// ---------------------------------------------------------------- drawing
+
+static GLuint program, textures[3];
+static EGLImageKHR images[3];
+static PFNEGLCREATEIMAGEKHRPROC create_image;
+static PFNEGLDESTROYIMAGEKHRPROC destroy_image;
+static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_to_texture;
+static GLint u_rect, u_view, u_kind, u_corner;
+
+static const char *vertex_source =
+    "attribute vec2 at; varying vec2 uv; uniform vec4 rect; uniform vec2 view;"
+    "void main() { uv = at; vec2 p = (rect.xy + at * rect.zw) / view * 2.0 - 1.0; gl_Position = vec4(p.x, -p.y, 0.0, 1.0); }";
+static const char *fragment_source =
+    "precision highp float; varying vec2 uv; uniform vec4 rect; uniform int kind; uniform float corner;"
+    "uniform sampler2D plane0, plane1, plane2;"
+    "void main() {"
+    "  vec3 rgb = vec3(0.07);"
+    "  if (kind > 0) {"
+    "    float y = (texture2D(plane0, uv).r - 0.0627451) * 1.1643836;"
+    "    vec2 c = kind == 1 ? texture2D(plane1, uv).rg : vec2(texture2D(plane1, uv).r, texture2D(plane2, uv).r);"
+    "    c -= 0.5019608;"
+    "    rgb = clamp(vec3(y + 1.7927411 * c.y, y - 0.2132486 * c.x - 0.5329093 * c.y, y + 2.1124018 * c.x), 0.0, 1.0);"
+    "  }"
+    // Apple's corners are flatter than a circle.
+    "  vec2 q = abs(uv * rect.zw - rect.zw * 0.5) - rect.zw * 0.5 + corner;"
+    "  float d = pow(pow(max(q.x, 0.0), 2.4) + pow(max(q.y, 0.0), 2.4), 1.0 / 2.4) - corner;"
+    "  float a = corner > 0.0 ? clamp(0.5 - d, 0.0, 1.0) : 1.0;"
+    "  gl_FragColor = vec4(rgb * a, a);"
+    "}";
+
+static GLuint shader(GLenum kind, const char *code) {
+    GLuint s = glCreateShader(kind);
+    glShaderSource(s, 1, &code, NULL);
+    glCompileShader(s);
+    GLint ok;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[512];
+        glGetShaderInfoLog(s, sizeof log, NULL, log);
+        die(log);
+    }
+    return s;
+}
+
+static void start_gl(void) {
+    egl = eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, display, NULL);
+    if (!eglInitialize(egl, NULL, NULL)) die("no EGL");
+    eglBindAPI(EGL_OPENGL_ES_API);
+    EGLConfig config;
+    EGLint n = 0;
+    for (int alpha = 8; alpha >= 0 && !n; alpha -= 8) {
+        const EGLint want[] = { EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                                EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, alpha, EGL_NONE };
+        eglChooseConfig(egl, want, &config, 1, &n);
+        see_through = alpha != 0;
+    }
+    if (!n) die("no EGL config");
+    const EGLint version[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+    context = eglCreateContext(egl, config, EGL_NO_CONTEXT, version);
+    egl_window = wl_egl_window_create(surface, width, height);
+    egl_surface = eglCreatePlatformWindowSurface(egl, config, egl_window, NULL);
+    if (!eglMakeCurrent(egl, egl_surface, egl_surface, context)) die("no EGL surface");
+    // The compositor shows the newest picture at its next refresh by itself.
+    eglSwapInterval(egl, 0);
+    create_image = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+    destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+    image_to_texture = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+
+    program = glCreateProgram();
+    glAttachShader(program, shader(GL_VERTEX_SHADER, vertex_source));
+    glAttachShader(program, shader(GL_FRAGMENT_SHADER, fragment_source));
+    glBindAttribLocation(program, 0, "at");
+    glLinkProgram(program);
+    glUseProgram(program);
+    u_rect = glGetUniformLocation(program, "rect");
+    u_view = glGetUniformLocation(program, "view");
+    u_kind = glGetUniformLocation(program, "kind");
+    u_corner = glGetUniformLocation(program, "corner");
+    const char *names[3] = { "plane0", "plane1", "plane2" };
+    glGenTextures(3, textures);
+    for (int i = 0; i < 3; i++) {
+        glUniform1i(glGetUniformLocation(program, names[i]), i);
+        glActiveTexture(GL_TEXTURE0 + (GLenum)i);
+        glBindTexture(GL_TEXTURE_2D, textures[i]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    static const GLfloat square[] = { 0, 0, 1, 0, 0, 1, 1, 1 };
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, square);
+    glEnableVertexAttribArray(0);
+}
+
+static int buffer_size(int logical) { return (int)((uint32_t)logical * scale120 + 60) / 120; }
+
+// Where the picture goes, in buffer pixels: as large as fits.
+static void picture_rect(float r[4]) {
+    float w = (float)buffer_size(width), h = (float)buffer_size(height);
+    float margin = source.corner > 0 ? (float)buffer_size(MARGIN) : 0;
+    float fit = fminf((w - 2 * margin) / (float)source.width, (h - 2 * margin) / (float)source.height);
+    r[2] = roundf((float)source.width * fit);
+    r[3] = roundf((float)source.height * fit);
+    r[0] = floorf((w - r[2]) / 2);
+    r[1] = floorf((h - r[3]) / 2);
+}
+
+static void import_drm(const AVDRMFrameDescriptor *d, const struct frame_head *head) {
+    for (int i = 0; i < 2 && i < d->nb_layers; i++) {
+        const AVDRMPlaneDescriptor *p = &d->layers[i].planes[0];
+        const AVDRMObjectDescriptor *o = &d->objects[p->object_index];
+        EGLint a[32];
+        int n = 0;
+        a[n++] = EGL_WIDTH; a[n++] = (EGLint)(i ? head->width / 2 : head->width);
+        a[n++] = EGL_HEIGHT; a[n++] = (EGLint)(i ? head->height / 2 : head->height);
+        a[n++] = EGL_LINUX_DRM_FOURCC_EXT; a[n++] = (EGLint)d->layers[i].format;
+        a[n++] = EGL_DMA_BUF_PLANE0_FD_EXT; a[n++] = o->fd;
+        a[n++] = EGL_DMA_BUF_PLANE0_OFFSET_EXT; a[n++] = (EGLint)p->offset;
+        a[n++] = EGL_DMA_BUF_PLANE0_PITCH_EXT; a[n++] = (EGLint)p->pitch;
+        if (o->format_modifier != 0x00ffffffffffffffull) {
+            a[n++] = EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT; a[n++] = (EGLint)(o->format_modifier & 0xffffffff);
+            a[n++] = EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT; a[n++] = (EGLint)(o->format_modifier >> 32);
+        }
+        a[n] = EGL_NONE;
+        EGLImageKHR image = create_image(egl, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, a);
+        if (image == EGL_NO_IMAGE_KHR) die("the GPU does not take the decoder's pictures; MAC_WINDOW_SOFTWARE=1 decodes on the CPU");
+        glActiveTexture(GL_TEXTURE0 + (GLenum)i);
+        image_to_texture(GL_TEXTURE_2D, image);
+        if (images[i]) destroy_image(egl, images[i]);
+        images[i] = image;
+    }
+}
+
+static void upload(const AVFrame *f) {
+    static int have_width, have_height;
+    bool fresh = have_width != f->width || have_height != f->height;
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    for (int i = 0; i < 3; i++) {
+        int w = i ? (f->width + 1) / 2 : f->width, h = i ? (f->height + 1) / 2 : f->height;
+        glActiveTexture(GL_TEXTURE0 + (GLenum)i);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, f->linesize[i]);
+        if (fresh) glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, w, h, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, f->data[i]);
+        else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_LUMINANCE, GL_UNSIGNED_BYTE, f->data[i]);
+    }
+    glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, 0);
+    have_width = f->width;
+    have_height = f->height;
+}
+
+// The Mac may have a few frames on their way, and counts one as arrived once the
+// compositor asked for the next: a window that nobody sees gets no more.
+static void frame_done(void *data, struct wl_callback *callback, uint32_t t) {
+    (void)t;
+    uint32_t sequence = (uint32_t)(uintptr_t)data;
+    link_send(M_ACK, &sequence, sizeof sequence);
+    wl_callback_destroy(callback);
+}
+static const struct wl_callback_listener frame_listener = { frame_done };
+
+static void draw(bool new_picture) {
+    if (!configured) return;
+    int w = buffer_size(width), h = buffer_size(height);
+    static int drawn_w, drawn_h;
+    if (w != drawn_w || h != drawn_h) {
+        wl_egl_window_resize(egl_window, w, h, 0, 0);
+        if (viewport) wp_viewport_set_destination(viewport, width, height);
+        drawn_w = w;
+        drawn_h = h;
+    }
+    float r[4];
+    picture_rect(r);
+    glViewport(0, 0, w, h);
+    glClearColor(0, 0, 0, see_through && source.corner > 0 ? 0 : 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glUniform4fv(u_rect, 1, r);
+    glUniform2f(u_view, (float)w, (float)h);
+    glUniform1f(u_corner, source.corner * r[2]);
+    glUniform1i(u_kind, !shown.frame ? 0 : shown.frame->format == AV_PIX_FMT_DRM_PRIME ? 1 : 2);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    if (new_picture) {
+        struct feedback *fb = calloc(1, sizeof *fb);
+        if (!fb) die("out of memory");
+        *fb = (struct feedback){ shown.head.captured, shown.arrived, shown.decoded, clock_ns(), 0 };
+        if (probes_left || probe_sent) {
+            uint8_t colour[4];
+            glReadPixels((GLint)(r[0] + r[2] / 2), (GLint)((float)h - r[1] - r[3] / 2), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, colour);
+            int apart = 0;
+            for (int i = 0; i < 3; i++) apart += abs(colour[i] - probe_colour[i]);
+            if (probe_sent && apart > 120) {
+                fb->probe_sent = probe_sent;
+                probe_sent = 0;
+                probes_done++;
+                probes_left--;
+            }
+            if (!probe_sent) memcpy(probe_colour, colour, 4);
+        }
+        if (!shown.head.changed) fb->captured = 0;
+        if (presentation) wp_presentation_feedback_add_listener(wp_presentation_feedback(presentation, surface), &feedback_listener, fb);
+        else free(fb);
+        wl_callback_add_listener(wl_surface_frame(surface), &frame_listener, (void *)(uintptr_t)shown.head.sequence);
+    }
+    eglSwapBuffers(egl, egl_surface);
+    stale = false;
+}
+
+static void tell_size(void) {
+    float r[4];
+    picture_rect(r);
+    uint32_t size[2] = { (uint32_t)r[2], (uint32_t)r[3] };
+    if (!connected || (size[0] == told_width && size[1] == told_height) || size[0] < 64 || size[1] < 64) return;
+    told_width = size[0];
+    told_height = size[1];
+    link_send(M_SIZE, size, sizeof size);
+}
+
+// ---------------------------------------------------------------- pointer
+
+static struct wl_pointer *pointer;
+static struct wl_surface *cursor_surface;
+static struct wl_cursor_theme *cursor_theme;
+static float px, py; // in the picture, 0 to 1
+static bool inside, pressed, pinching, moved;
+static uint32_t stamp, last_serial, buttons;
+static struct { float dx, dy; int notches_x, notches_y; bool stop; uint32_t source; } axis;
+static struct { uint64_t at; uint32_t button; uint8_t count; float x, y; } click;
+static uint8_t mods;
+
+static void place(wl_fixed_t x, wl_fixed_t y) {
+    float r[4];
+    picture_rect(r);
+    float s = (float)scale120 / 120.0f;
+    px = ((float)wl_fixed_to_double(x) * s - r[0]) / r[2];
+    py = ((float)wl_fixed_to_double(y) * s - r[1]) / r[3];
+    inside = px >= 0 && px <= 1 && py >= 0 && py <= 1;
+}
+
+static void send_touch(uint8_t phase) {
+    struct touch_msg m = { ++stamp, px, py, phase, pinching ? 2 : 1, 1 - px, 1 - py };
+    link_send(M_TOUCH, &m, sizeof m);
+}
+
+static void set_cursor(uint32_t serial) {
+    int s = (int)(scale120 + 119) / 120;
+    if (!cursor_theme) {
+        const char *size = getenv("XCURSOR_SIZE");
+        cursor_theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"), (size ? atoi(size) : 24) * s, shm);
+        cursor_surface = wl_compositor_create_surface(compositor);
+    }
+    struct wl_cursor *cursor = cursor_theme ? wl_cursor_theme_get_cursor(cursor_theme, "default") : NULL;
+    if (!cursor) return;
+    struct wl_cursor_image *image = cursor->images[0];
+    wl_surface_set_buffer_scale(cursor_surface, s);
+    wl_surface_attach(cursor_surface, wl_cursor_image_get_buffer(image), 0, 0);
+    wl_surface_damage_buffer(cursor_surface, 0, 0, INT32_MAX, INT32_MAX);
+    wl_surface_commit(cursor_surface);
+    wl_pointer_set_cursor(pointer, serial, cursor_surface, (int)image->hotspot_x / s, (int)image->hotspot_y / s);
+}
+
+static void pointer_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)p; (void)s;
+    place(x, y);
+    set_cursor(serial);
+}
+static void pointer_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
+    (void)d; (void)p; (void)serial; (void)s;
+    if (pressed && source.touch) { px = fminf(fmaxf(px, 0), 1); py = fminf(fmaxf(py, 0), 1); send_touch(2); pressed = false; }
+    inside = false;
+}
+static void pointer_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)p; (void)t;
+    place(x, y);
+    moved = true;
+}
+static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t button, uint32_t state) {
+    (void)d; (void)p; (void)t;
+    last_serial = serial;
+    bool down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (source.touch) {
+        if (button != BTN_LEFT || (down && !inside)) return;
+        if (down) pinching = mods & MOD_ALT;
+        else if (!pressed) return;
+        pressed = down;
+        send_touch(down ? 0 : 2);
+        return;
+    }
+    uint8_t which = button == BTN_LEFT ? 0 : button == BTN_RIGHT ? 1 : 2;
+    if (down) {
+        uint64_t at = clock_ns();
+        bool again = click.button == button && at - click.at < CLICK_NS && fabsf(px - click.x) + fabsf(py - click.y) < 0.01f;
+        click.count = again && click.count < 3 ? click.count + 1 : 1;
+        click.button = button; click.at = at; click.x = px; click.y = py;
+    }
+    buttons = down ? buttons | 1u << which : buttons & ~(1u << which);
+    struct button_msg m = { ++stamp, px, py, which, down, click.count };
+    link_send(M_BUTTON, &m, sizeof m);
+}
+static void pointer_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t which, wl_fixed_t v) {
+    (void)d; (void)p; (void)t;
+    if (which == WL_POINTER_AXIS_HORIZONTAL_SCROLL) axis.dx += (float)wl_fixed_to_double(v);
+    else axis.dy += (float)wl_fixed_to_double(v);
+}
+static void pointer_axis_source(void *d, struct wl_pointer *p, uint32_t s) { (void)d; (void)p; axis.source = s; }
+static void pointer_axis_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t which) { (void)d; (void)p; (void)t; (void)which; axis.stop = true; }
+static void pointer_axis_discrete(void *d, struct wl_pointer *p, uint32_t which, int32_t n) { (void)d; (void)p; (void)which; (void)n; }
+static void pointer_axis_120(void *d, struct wl_pointer *p, uint32_t which, int32_t n) {
+    (void)d; (void)p;
+    if (which == WL_POINTER_AXIS_HORIZONTAL_SCROLL) axis.notches_x += n;
+    else axis.notches_y += n;
+}
+static void pointer_axis_direction(void *d, struct wl_pointer *p, uint32_t which, uint32_t direction) { (void)d; (void)p; (void)which; (void)direction; }
+
+static void pointer_frame(void *d, struct wl_pointer *p) {
+    (void)d; (void)p;
+    if (moved) {
+        if (source.touch) {
+            if (pressed) { px = fminf(fmaxf(px, 0), 1); py = fminf(fmaxf(py, 0), 1); send_touch(1); }
+        } else if (inside || buttons) {
+            struct motion_msg m = { ++stamp, px, py };
+            link_send(M_MOTION, &m, sizeof m);
+        }
+        moved = false;
+    }
+    if (axis.dx != 0 || axis.dy != 0 || axis.stop) {
+        float r[4];
+        picture_rect(r);
+        float s = (float)scale120 / 120.0f;
+        bool wheel = axis.source == WL_POINTER_AXIS_SOURCE_WHEEL && (axis.notches_x || axis.notches_y);
+        struct scroll_msg m = { ++stamp, px, py, -axis.dx * s / r[2], -axis.dy * s / r[3], axis.stop ? 1 : 0 };
+        if (wheel) {
+            m.dx = -(float)axis.notches_x / 120 * WHEEL_STEP;
+            m.dy = -(float)axis.notches_y / 120 * WHEEL_STEP;
+            m.phase = 2;
+        }
+        if (inside || axis.stop) link_send(M_SCROLL, &m, sizeof m);
+        memset(&axis, 0, sizeof axis);
+        axis.source = WL_POINTER_AXIS_SOURCE_FINGER;
+    }
+}
+static const struct wl_pointer_listener pointer_listener = {
+    .enter = pointer_enter, .leave = pointer_leave, .motion = pointer_motion, .button = pointer_button, .axis = pointer_axis,
+    .frame = pointer_frame, .axis_source = pointer_axis_source, .axis_stop = pointer_axis_stop,
+    .axis_discrete = pointer_axis_discrete, .axis_value120 = pointer_axis_120, .axis_relative_direction = pointer_axis_direction,
+};
+
+// Two fingers on the trackpad pinch with two fingers on the screen, apart by a
+// quarter of the width at first.
+static float pinch_x, pinch_y;
+static void send_pinch(uint8_t phase, float scale) {
+    float half = fminf(0.125f * scale, 0.45f);
+    struct touch_msg m = { ++stamp, fmaxf(pinch_x - half, 0), pinch_y, phase, 2, fminf(pinch_x + half, 1), pinch_y };
+    link_send(M_TOUCH, &m, sizeof m);
+}
+static float pinch_scale;
+static void pinch_begin(void *d, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t serial, uint32_t t, struct wl_surface *s, uint32_t fingers) {
+    (void)d; (void)g; (void)serial; (void)t; (void)s; (void)fingers;
+    pinch_x = fminf(fmaxf(px, 0.3f), 0.7f);
+    pinch_y = py;
+    pinch_scale = 1;
+    if (source.touch) send_pinch(0, 1);
+}
+static void pinch_update(void *d, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t t, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t scale, wl_fixed_t rotation) {
+    (void)d; (void)g; (void)t; (void)dx; (void)dy; (void)rotation;
+    pinch_scale = (float)wl_fixed_to_double(scale);
+    if (source.touch) send_pinch(1, pinch_scale);
+}
+static void pinch_end(void *d, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t serial, uint32_t t, int32_t cancelled) {
+    (void)d; (void)g; (void)serial; (void)t; (void)cancelled;
+    if (source.touch) send_pinch(2, pinch_scale);
+}
+static const struct zwp_pointer_gesture_pinch_v1_listener pinch_listener = { pinch_begin, pinch_update, pinch_end };
+
+// ---------------------------------------------------------------- clipboard
+
+static char *our_text; // what we offer: the Mac's clipboard
+static struct wl_data_offer *offer;
+static bool offer_has_text, offer_is_ours;
+static int paste_fd = -1;
+static char *paste;
+static size_t paste_length;
+
+static void source_target(void *d, struct wl_data_source *s, const char *type) { (void)d; (void)s; (void)type; }
+static void source_send(void *d, struct wl_data_source *s, const char *type, int32_t fd) {
+    (void)d; (void)s; (void)type;
+    for (size_t at = 0, n = our_text ? strlen(our_text) : 0; at < n;) {
+        ssize_t wrote = write(fd, our_text + at, n - at);
+        if (wrote <= 0) break;
+        at += (size_t)wrote;
+    }
+    close(fd);
+}
+static void source_cancelled(void *d, struct wl_data_source *s) { (void)d; wl_data_source_destroy(s); }
+static const struct wl_data_source_listener source_listener = { .target = source_target, .send = source_send, .cancelled = source_cancelled };
+
+static void offer_type(void *d, struct wl_data_offer *o, const char *type) {
+    (void)d; (void)o;
+    if (!strcmp(type, TEXT_TYPE)) offer_has_text = true;
+    if (!strcmp(type, "application/x-omacvm-mac-window")) offer_is_ours = true;
+}
+static const struct wl_data_offer_listener offer_listener = { .offer = offer_type };
+static void device_offer(void *d, struct wl_data_device *dev, struct wl_data_offer *o) {
+    (void)d; (void)dev;
+    offer_has_text = offer_is_ours = false;
+    wl_data_offer_add_listener(o, &offer_listener, NULL);
+}
+static void device_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *o) {
+    (void)d; (void)dev;
+    if (offer) wl_data_offer_destroy(offer);
+    offer = o;
+    if (!o || !offer_has_text || offer_is_ours) return;
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC | O_NONBLOCK)) return;
+    wl_data_offer_receive(o, TEXT_TYPE, fds[1]);
+    close(fds[1]);
+    if (paste_fd >= 0) close(paste_fd);
+    paste_fd = fds[0];
+    paste_length = 0;
+}
+static void drag_enter(void *d, struct wl_data_device *dev, uint32_t s, struct wl_surface *f, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o) { (void)d; (void)dev; (void)s; (void)f; (void)x; (void)y; (void)o; }
+static void drag_leave(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
+static void drag_motion(void *d, struct wl_data_device *dev, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)dev; (void)t; (void)x; (void)y; }
+static void drag_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
+static const struct wl_data_device_listener device_listener = { device_offer, drag_enter, drag_leave, drag_motion, drag_drop, device_selection };
+
+static void read_paste(void) {
+    for (;;) {
+        char part[65536];
+        ssize_t n = read(paste_fd, part, sizeof part);
+        if (n < 0 && errno == EAGAIN) return;
+        if (n > 0 && paste_length + (size_t)n <= 4u << 20) {
+            paste = realloc(paste, paste_length + (size_t)n);
+            if (!paste) die("out of memory");
+            memcpy(paste + paste_length, part, (size_t)n);
+            paste_length += (size_t)n;
+            continue;
+        }
+        close(paste_fd);
+        paste_fd = -1;
+        if (n == 0 && paste_length) link_send(M_CLIPBOARD, paste, paste_length);
+        return;
+    }
+}
+
+static void offer_text(char *text) {
+    free(our_text);
+    our_text = text;
+    if (!data_manager || !data_device) return;
+    struct wl_data_source *s = wl_data_device_manager_create_data_source(data_manager);
+    wl_data_source_add_listener(s, &source_listener, NULL);
+    wl_data_source_offer(s, TEXT_TYPE);
+    wl_data_source_offer(s, "text/plain");
+    wl_data_source_offer(s, "UTF8_STRING");
+    wl_data_source_offer(s, "application/x-omacvm-mac-window");
+    wl_data_device_set_selection(data_device, s, last_serial);
+}
+
+// ---------------------------------------------------------------- keyboard
+
+static struct wl_keyboard *keyboard;
+static struct xkb_context *xkb;
+static struct xkb_keymap *keymap;
+static struct xkb_state *state;
+static struct xkb_compose_state *compose;
+static struct { uint32_t code; uint8_t usage; } held[16];
+
+static void send_key(uint8_t usage, uint8_t with, bool down) {
+    struct key_msg m = { ++stamp, usage, with, down };
+    link_send(M_KEY, &m, sizeof m);
+}
+static void action(const char *what) { link_send(M_ACTION, what, strlen(what)); }
+
+static void keyboard_keymap(void *d, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size) {
+    (void)d; (void)k; (void)format;
+    char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (map == MAP_FAILED) die("no keymap");
+    xkb_state_unref(state);
+    xkb_keymap_unref(keymap);
+    keymap = xkb_keymap_new_from_string(xkb, map, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    munmap(map, size);
+    if (!keymap) die("the compositor's keymap is broken");
+    state = xkb_state_new(keymap);
+}
+static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {
+    (void)d; (void)k; (void)s; (void)keys;
+    last_serial = serial;
+}
+static void keyboard_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
+    (void)d; (void)k; (void)serial; (void)s;
+    for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
+        if (held[i].code) { send_key(held[i].usage, 0, false); held[i].code = 0; }
+    uint8_t none = 0;
+    link_send(M_MODIFIERS, &none, 1);
+}
+
+static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, uint32_t key, uint32_t pressed_state) {
+    (void)d; (void)k; (void)t;
+    last_serial = serial;
+    if (!state) return;
+    if (pressed_state != WL_KEYBOARD_KEY_STATE_PRESSED) {
+        for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
+            if (held[i].code == key + 8) { send_key(held[i].usage, mods, false); held[i].code = 0; link_send(M_MODIFIERS, &mods, 1); }
+        return;
+    }
+    xkb_keysym_t sym = xkb_state_key_get_one_sym(state, key + 8);
+    // Linux says Ctrl where the Mac says Cmd.
+    bool command = mods & (MOD_CTRL | MOD_CMD);
+    if (!command && compose) {
+        xkb_compose_state_feed(compose, sym);
+        switch (xkb_compose_state_get_status(compose)) {
+        case XKB_COMPOSE_COMPOSING: case XKB_COMPOSE_CANCELLED: return;
+        case XKB_COMPOSE_COMPOSED: sym = xkb_compose_state_get_one_sym(compose); break;
+        case XKB_COMPOSE_NOTHING: break;
+        }
+    }
+    if (command && (mods & MOD_SHIFT) && source.touch) {
+        xkb_keysym_t lower = xkb_keysym_to_lower(sym);
+        if (lower == XKB_KEY_h) { action("home"); return; }
+        if (lower == XKB_KEY_l) { action("lock"); return; }
+    }
+    // What Omarchy's universal copy, cut and paste send.
+    uint8_t with = (mods & MOD_ALT) | (command ? MOD_CMD : 0);
+    if (sym == XKB_KEY_Insert && (mods & MOD_CTRL)) { sym = XKB_KEY_c; with = MOD_CMD; }
+    else if (sym == XKB_KEY_Insert && (mods & MOD_SHIFT)) { sym = XKB_KEY_v; with = MOD_CMD; }
+    else if (sym == XKB_KEY_Delete && (mods & MOD_SHIFT)) { sym = XKB_KEY_x; with = MOD_CMD; }
+
+    struct stroke strokes[2];
+    int n = keys_for(sym, strokes);
+    if (!n) {
+        uint32_t c = xkb_keysym_to_utf32(sym);
+        char utf8[8];
+        int length = c >= 0x80 ? xkb_keysym_to_utf8(sym, utf8, sizeof utf8) : 0;
+        if (length > 1) link_send(M_TEXT, utf8, (size_t)length - 1);
+        return;
+    }
+    if (n == 2) { send_key(strokes[0].usage, strokes[0].mods, true); send_key(strokes[0].usage, strokes[0].mods, false); }
+    struct stroke last = strokes[n - 1];
+    // A key without a character of its own, such as an arrow, takes Shift as it is held.
+    bool character = xkb_keysym_to_utf32(sym) >= 0x20 && sym != XKB_KEY_Delete;
+    send_key(last.usage, (uint8_t)(with | last.mods | (character && !command ? 0 : mods & MOD_SHIFT)), true);
+    for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
+        if (!held[i].code) { held[i].code = key + 8; held[i].usage = last.usage; break; }
+    if (with == MOD_CMD && (last.usage == 0x06 || last.usage == 0x1B)) action("copy");
+}
+static void keyboard_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t down, uint32_t latched, uint32_t locked, uint32_t group) {
+    (void)d; (void)k; (void)serial;
+    if (!state) return;
+    xkb_state_update_mask(state, down, latched, locked, 0, 0, group);
+    uint8_t m = 0;
+    if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) m |= MOD_SHIFT;
+    if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) m |= MOD_CTRL;
+    if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) m |= MOD_ALT;
+    if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0) m |= MOD_CMD;
+    mods = m;
+}
+static void keyboard_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) { (void)d; (void)k; (void)rate; (void)delay; } // the Mac repeats
+static const struct wl_keyboard_listener keyboard_listener = { keyboard_keymap, keyboard_enter, keyboard_leave, keyboard_key, keyboard_modifiers, keyboard_repeat };
+
+static void seat_can(void *d, struct wl_seat *s, uint32_t can) {
+    (void)d;
+    if ((can & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
+        pointer = wl_seat_get_pointer(s);
+        wl_pointer_add_listener(pointer, &pointer_listener, NULL);
+        if (gestures) zwp_pointer_gesture_pinch_v1_add_listener(zwp_pointer_gestures_v1_get_pinch_gesture(gestures, pointer), &pinch_listener, NULL);
+    }
+    if ((can & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) {
+        keyboard = wl_seat_get_keyboard(s);
+        wl_keyboard_add_listener(keyboard, &keyboard_listener, NULL);
+    }
+}
+static void seat_name(void *d, struct wl_seat *s, const char *name) { (void)d; (void)s; (void)name; }
+static const struct wl_seat_listener seat_listener = { seat_can, seat_name };
+
+// ---------------------------------------------------------------- window
+
+static void shell_ping(void *d, struct xdg_wm_base *b, uint32_t serial) { (void)d; xdg_wm_base_pong(b, serial); }
+static const struct xdg_wm_base_listener shell_listener = { shell_ping };
+static void surface_configure(void *d, struct xdg_surface *s, uint32_t serial) {
+    (void)d;
+    xdg_surface_ack_configure(s, serial);
+    configured = stale = true;
+}
+static const struct xdg_surface_listener surface_listener = { surface_configure };
+static void toplevel_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states) {
+    (void)d; (void)t; (void)states;
+    if (w > 0 && h > 0 && (w != width || h != height)) { width = w; height = h; resized_at = clock_ns(); }
+}
+static void toplevel_close(void *d, struct xdg_toplevel *t) { (void)d; (void)t; closing = true; }
+static void toplevel_bounds(void *d, struct xdg_toplevel *t, int32_t w, int32_t h) {
+    (void)d; (void)t;
+    if (h > 0 && !configured && height > h) { width = width * h / height; height = h; }
+    (void)w;
+}
+static void toplevel_can(void *d, struct xdg_toplevel *t, struct wl_array *c) { (void)d; (void)t; (void)c; }
+static const struct xdg_toplevel_listener toplevel_listener = { toplevel_configure, toplevel_close, toplevel_bounds, toplevel_can };
+static void preferred_scale(void *d, struct wp_fractional_scale_v1 *f, uint32_t s) {
+    (void)d; (void)f;
+    if (s != scale120) { scale120 = s; stale = true; resized_at = clock_ns(); }
+}
+static const struct wp_fractional_scale_v1_listener scale_listener = { preferred_scale };
+
+static void global(void *d, struct wl_registry *r, uint32_t name, const char *interface, uint32_t version) {
+    (void)d;
+#define BIND(variable, type, most) if (!strcmp(interface, type##_interface.name)) variable = wl_registry_bind(r, name, &type##_interface, version < most ? version : most)
+    BIND(compositor, wl_compositor, 4);
+    BIND(shm, wl_shm, 1);
+    BIND(seat, wl_seat, 9);
+    BIND(data_manager, wl_data_device_manager, 3);
+    BIND(shell, xdg_wm_base, 5);
+    BIND(viewporter, wp_viewporter, 1);
+    BIND(scales, wp_fractional_scale_manager_v1, 1);
+    BIND(presentation, wp_presentation, 1);
+    BIND(gestures, zwp_pointer_gestures_v1, 1);
+    BIND(decorations, zxdg_decoration_manager_v1, 1);
+}
+static void global_gone(void *d, struct wl_registry *r, uint32_t name) { (void)d; (void)r; (void)name; }
+static const struct wl_registry_listener registry_listener = { global, global_gone };
+
+static void open_window(const char *app_id, const char *title) {
+    display = wl_display_connect(NULL);
+    if (!display) die("no Wayland desktop");
+    wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
+    wl_display_roundtrip(display);
+    if (!compositor || !shm || !shell) die("the compositor lacks a protocol");
+    xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    const char *locale = getenv("LC_ALL") ?: getenv("LC_CTYPE") ?: getenv("LANG") ?: "C.UTF-8";
+    struct xkb_compose_table *table = xkb_compose_table_new_from_locale(xkb, locale, XKB_COMPOSE_COMPILE_NO_FLAGS);
+    if (table) compose = xkb_compose_state_new(table, XKB_COMPOSE_STATE_NO_FLAGS);
+    xdg_wm_base_add_listener(shell, &shell_listener, NULL);
+    if (presentation) wp_presentation_add_listener(presentation, &presentation_listener, NULL);
+    if (seat) wl_seat_add_listener(seat, &seat_listener, NULL);
+    if (seat && data_manager) {
+        data_device = wl_data_device_manager_get_data_device(data_manager, seat);
+        wl_data_device_add_listener(data_device, &device_listener, NULL);
+    }
+    surface = wl_compositor_create_surface(compositor);
+    if (viewporter && scales) {
+        viewport = wp_viewporter_get_viewport(viewporter, surface);
+        wp_fractional_scale_v1_add_listener(wp_fractional_scale_manager_v1_get_fractional_scale(scales, surface), &scale_listener, NULL);
+    }
+    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(shell, surface);
+    xdg_surface_add_listener(xs, &surface_listener, NULL);
+    toplevel = xdg_surface_get_toplevel(xs);
+    xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
+    xdg_toplevel_set_app_id(toplevel, app_id);
+    xdg_toplevel_set_title(toplevel, title);
+    if (decorations)
+        zxdg_toplevel_decoration_v1_set_mode(zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, toplevel), ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    wl_surface_commit(surface);
+    while (!configured && wl_display_dispatch(display) >= 0) {}
+    start_gl();
+}
+
+static void take_events(void) {
+    struct link_events e;
+    link_take(&e);
+    if (e.has_hello) {
+        source = e.hello;
+        connected = stale = true;
+        link_ping();
+    }
+    if (e.title) { xdg_toplevel_set_title(toplevel, e.title); free(e.title); }
+    if (e.clipboard) offer_text(e.clipboard);
+    if (e.has_picture) {
+        // The GPU may still read the picture before this one.
+        av_frame_free(&before.frame);
+        before = shown;
+        shown = e.picture;
+        if (shown.frame->format == AV_PIX_FMT_DRM_PRIME) import_drm((const AVDRMFrameDescriptor *)shown.frame->data[0], &shown.head);
+        else upload(shown.frame);
+        stat_frames += e.frames;
+        stat_bytes += e.bytes;
+        if (decode_count < 256) decodes[decode_count++] = (double)(shown.decoded - shown.arrived) / 1e6;
+        draw(true);
+    }
+    if (e.bye) { fprintf(stderr, "omacvm-mac-window: %s\n", e.bye); free(e.bye); }
+    if (e.closed) closing = true;
+}
+
+static void probe(void) {
+    uint64_t t = clock_ns();
+    if (!probes_left || !shown.frame || t < probe_next) return;
+    if (probe_sent && t - probe_sent < 2000000000u) return;
+    px = py = 0.5f;
+    probe_sent = t;
+    probe_stamp = stamp + 1;
+    probe_next = t + 350000000u + (uint64_t)(rand() % 60) * 1000000u;
+    send_touch(0);
+    send_touch(2);
+}
+
+int main(int argc, char **argv) {
+    const char *app_id = "mac-window", *title = "Mac";
+    int i = 1;
+    for (; i + 1 < argc && argv[i][0] == '-'; i += 2) {
+        if (!strcmp(argv[i], "--app-id")) app_id = argv[i + 1];
+        else if (!strcmp(argv[i], "--title")) title = argv[i + 1];
+        else break;
+    }
+    if (i >= argc || argv[i][0] == '-') {
+        fputs("usage: omacvm-mac-window [--app-id ID] [--title TITLE] COMMAND...\n", stderr);
+        return 2;
+    }
+    const char *stats_file = getenv("MAC_WINDOW_STATS"), *probe_count = getenv("MAC_WINDOW_PROBE");
+    if (stats_file) stats = fopen(stats_file, "a");
+    if (probe_count) probes_left = atoi(probe_count);
+    axis.source = WL_POINTER_AXIS_SOURCE_FINGER;
+    t_start = clock_ns();
+
+    int events = link_start(argv + i);
+    if (events < 0) die("could not start the connection");
+    open_window(app_id, title);
+
+    int second = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+    struct itimerspec every = { { 1, 0 }, { 1, 0 } };
+    timerfd_settime(second, 0, &every, NULL);
+
+    while (!closing) {
+        if (stale) draw(false);
+        if (clock_ns() - resized_at >= SETTLE_NS) tell_size();
+        probe();
+        while (wl_display_prepare_read(display) != 0) wl_display_dispatch_pending(display);
+        wl_display_flush(display);
+        struct pollfd fds[] = {
+            { wl_display_get_fd(display), POLLIN, 0 }, { events, POLLIN, 0 }, { second, POLLIN, 0 }, { paste_fd, POLLIN, 0 },
+        };
+        int wait = clock_ns() - resized_at < SETTLE_NS ? 20 : probes_left ? 5 : -1;
+        if (poll(fds, 4, wait) < 0 && errno != EINTR) break;
+        if (fds[0].revents & POLLIN) wl_display_read_events(display);
+        else wl_display_cancel_read(display);
+        if (fds[0].revents & (POLLHUP | POLLERR) || wl_display_dispatch_pending(display) < 0) break;
+        if (fds[1].revents) take_events();
+        if (fds[2].revents) {
+            uint64_t n;
+            if (read(second, &n, sizeof n) > 0) { print_stats(); if (connected) link_ping(); }
+        }
+        if (fds[3].revents) read_paste();
+    }
+    print_stats();
+    return 0;
+}
