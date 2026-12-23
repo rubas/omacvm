@@ -69,17 +69,7 @@ final class Simulator {
 
     func input() throws -> SimulatorInput { try SimulatorInput(device: device, points: CGSize(width: size.width / scale, height: size.height / scale)) }
 
-    func copy(_ text: Data) {
-        let run = Process()
-        run.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        run.arguments = ["simctl", "pbcopy", udid]
-        let pipe = Pipe()
-        run.standardInput = pipe
-        guard (try? run.run()) != nil else { return }
-        pipe.fileHandleForWriting.write(text)
-        try? pipe.fileHandleForWriting.close()
-        run.waitUntilExit()
-    }
+    func copy(_ text: Data) { feed(text, to: "/usr/bin/xcrun", "simctl", "pbcopy", udid) }
 
     func clipboard() -> String? { try? shell("/usr/bin/xcrun", "simctl", "pbpaste", udid) }
 
@@ -143,6 +133,57 @@ final class Simulator {
         guard let udid else { throw WireError("no simulator \"\(wanted)\" on this Mac") }
         if all.first(where: { $0.udid == udid })?.state != "Booted" { try shell("/usr/bin/xcrun", "simctl", "bootstatus", udid, "-b") }
         return udid
+    }
+}
+
+extension Simulator {
+    final class Stream: Source {
+        private let simulator: Simulator
+        private let device: SimulatorInput
+        let hello: Hello
+        let title: String
+
+        init(_ simulator: Simulator) throws {
+            self.simulator = simulator
+            device = try simulator.input()
+            title = simulator.name
+            hello = Hello(width: UInt32(simulator.size.width), height: UInt32(simulator.size.height), scale: Float32(simulator.scale),
+                          corner: Float32(simulator.corner), touch: 1)
+        }
+
+        func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void) { simulator.start(changed: changed) }
+        func picture() -> CVPixelBuffer? { simulator.picture() }
+
+        func input(_ type: FromGuest, _ fields: inout Fields) throws {
+            switch type {
+            case .touch:
+                let (x, y) = (try fields.fraction(), try fields.fraction())
+                let phase = try fields.next(UInt8.self)
+                let two = try fields.next(UInt8.self) == 2
+                let second = two ? CGPoint(x: try fields.fraction(), y: try fields.fraction()) : nil
+                device.touch(x: x, y: y, second: second, phase: phase)
+            case .scroll:
+                device.scroll(x: try fields.fraction(), y: try fields.fraction(), dx: try fields.distance(), dy: try fields.distance(),
+                              phase: try fields.next(UInt8.self))
+            case .key: device.key(usage: try fields.next(UInt32.self), modifiers: try fields.next(UInt8.self), down: try fields.next(UInt8.self) != 0)
+            case .modifiers: device.release(to: try fields.next(UInt8.self))
+            default: break // a phone has no pointer
+            }
+        }
+
+        func fit(_: CGSize) {} // a phone keeps its shape
+        func press(_ action: String) { device.press(action) }
+
+        /// Paste is the only way in for a character without a key.
+        func type(_ text: Data) {
+            device.after { [self] in
+                simulator.copy(text)
+                device.paste()
+            }
+        }
+
+        func copy(_ text: Data) { device.after { self.simulator.copy(text) } }
+        func clipboard() -> String? { simulator.clipboard() }
     }
 }
 

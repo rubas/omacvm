@@ -1,45 +1,55 @@
 #!/bin/bash
-# mac: opens a simulator or an app of a Mac as a window of this desktop
-# (feature mac-windows). ssh brings it here, so the Mac needs no open port.
+# mac: opens a simulator, an app or the desktop of a Mac as a window of this
+# desktop (feature mac-windows). ssh brings it here, so the Mac needs no open port.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
 mac open simulator [TYPE]   an iOS Simulator, such as "iPhone Air" or "iPad mini (A20 Pro)"
+mac open APP                an app, such as TextEdit
+mac desktop                 the whole screen of the Mac
 mac simulators              the simulators of that Mac
 
-It reads MAC_SIMULATORS, the ssh name of the Mac with Xcode, and MAC_HELPER, the
-path of omacvm-mac-window there, from the environment or from
-~/.config/omacvm/mac-windows.conf.
+It reads these from the environment or from ~/.config/omacvm/mac-windows.conf:
+  MAC_SIMULATORS  the ssh name of the Mac with Xcode
+  MAC_APPS        the ssh name of the Mac whose apps to open
+  MAC_LOGIN       a file on that Mac with the password of its user, for Screen Sharing
+  MAC_HELPER      the path of omacvm-mac-window on both
 EOF
 }
 
 conf=${XDG_CONFIG_HOME:-$HOME/.config}/omacvm/mac-windows.conf
 if [[ -r $conf ]]; then
   while IFS='=' read -r key value; do
-    [[ $key == MAC_SIMULATORS || $key == MAC_HELPER ]] && [[ ! -v $key ]] && declare "$key=$value"
+    [[ $key == MAC_@(SIMULATORS|APPS|LOGIN|HELPER) && ! -v $key ]] && declare "$key=$value"
   done <"$conf"
 fi
 helper=${MAC_HELPER:-.local/libexec/omacvm/omacvm-mac-window}
+
+simulators() { echo "${MAC_SIMULATORS:?set it to the ssh name of the Mac with Xcode}"; }
+apps() { echo "${MAC_APPS:?set it to the ssh name of the Mac whose apps to open}"; }
+login() { echo "${MAC_LOGIN:?set it to the password file on that Mac}"; }
 
 # A connection of its own, as video would hold up others on a shared one.
 remote() {
   local host=$1 command=
   shift
-  printf -v command '%q ' "$@"
+  printf -v command '%q ' "$helper" "$@"
   exec ssh -T -o ControlPath=none -o Compression=no -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$host" "$command"
 }
 
-simulators() { echo "${MAC_SIMULATORS:?set it to the ssh name of the Mac with Xcode}"; }
+# window APP_ID TITLE HOST ARG...: the window starts this script again for the connection.
+window() { exec omacvm-mac-window --app-id "$1" --title "$2" "$0" --connect "${@:3}"; }
 
-case "${1:-} ${2:-}" in
-  "open simulator")
-    type=${3:-iPhone 18 Pro}
-    host=$(simulators)
-    # The window starts this script again for the connection.
-    exec omacvm-mac-window --app-id ios-simulator --title "$type" "$0" --connect "$host" simulator "$type"
-    ;;
-  "simulators ") remote "$(simulators)" "$helper" simulators ;;
-  "--connect "*) remote "$2" "$helper" "${@:3}" ;;
+case "${1:-}" in
+  open)
+    case "${2:-}" in
+      '') usage >&2; exit 2 ;;
+      simulator) host=$(simulators); window ios-simulator "${3:-iPhone 18 Pro}" "$host" simulator "${3:-iPhone 18 Pro}" ;;
+      *) host=$(apps) file=$(login); window "mac-${2,,}" "$2" "$host" app "$file" "$2" ;;
+    esac ;;
+  desktop) host=$(apps) file=$(login); window mac-desktop Mac "$host" desktop "$file" ;;
+  simulators) host=$(simulators); remote "$host" simulators ;;
+  --connect) remote "${@:2}" ;;
   *) usage >&2; exit 2 ;;
 esac

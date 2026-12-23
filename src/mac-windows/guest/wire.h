@@ -27,6 +27,8 @@ struct frame_head { // the HEVC access unit follows
     uint32_t key, changed;
 } __attribute__((packed));
 
+// The pixels that the picture gets, the window around it, and 120 times its scale.
+struct size_msg { uint32_t width, height, window_width, window_height, scale; } __attribute__((packed));
 struct touch_msg { uint32_t stamp; float x, y; uint8_t phase, fingers; float x2, y2; } __attribute__((packed));
 struct button_msg { uint32_t stamp; float x, y; uint8_t button, down, clicks; } __attribute__((packed));
 struct motion_msg { uint32_t stamp; float x, y; } __attribute__((packed));

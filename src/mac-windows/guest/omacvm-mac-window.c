@@ -72,7 +72,7 @@ static int width = 402, height = 874; // logical
 static uint32_t scale120 = 120;
 static bool configured, stale = true, closing;
 static uint64_t resized_at;
-static uint32_t told_width, told_height;
+static struct size_msg told;
 
 static struct hello source = { .width = 1206, .height = 2622, .scale = 3, .corner = 0.14f, .touch = 1 };
 static bool connected;
@@ -377,11 +377,10 @@ static void draw(bool new_picture) {
 static void tell_size(void) {
     float r[4];
     picture_rect(r);
-    uint32_t size[2] = { (uint32_t)r[2], (uint32_t)r[3] };
-    if (!connected || (size[0] == told_width && size[1] == told_height) || size[0] < 64 || size[1] < 64) return;
-    told_width = size[0];
-    told_height = size[1];
-    link_send(M_SIZE, size, sizeof size);
+    struct size_msg m = { (uint32_t)r[2], (uint32_t)r[3], (uint32_t)buffer_size(width), (uint32_t)buffer_size(height), scale120 };
+    if (!connected || !memcmp(&m, &told, sizeof m) || m.width < 64 || m.height < 64) return;
+    told = m;
+    link_send(M_SIZE, &m, sizeof m);
 }
 
 // ---------------------------------------------------------------- pointer
@@ -651,6 +650,10 @@ static void keyboard_keymap(void *d, struct wl_keyboard *k, uint32_t format, int
     if (!keymap) die("the compositor's keymap is broken");
     state = xkb_state_new(keymap);
 }
+// Linux says Ctrl where the Mac says Cmd.
+static uint8_t mac_mods(void) {
+    return (uint8_t)((mods & (MOD_SHIFT | MOD_ALT)) | (mods & (MOD_CTRL | MOD_CMD) ? MOD_CMD : 0));
+}
 static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {
     (void)d; (void)k; (void)s; (void)keys;
     last_serial = serial;
@@ -669,11 +672,10 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     if (!state) return;
     if (pressed_state != WL_KEYBOARD_KEY_STATE_PRESSED) {
         for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
-            if (held[i].code == key + 8) { send_key(held[i].usage, mods, false); held[i].code = 0; link_send(M_MODIFIERS, &mods, 1); }
+            if (held[i].code == key + 8) { send_key(held[i].usage, 0, false); held[i].code = 0; uint8_t m = mac_mods(); link_send(M_MODIFIERS, &m, 1); }
         return;
     }
     xkb_keysym_t sym = xkb_state_key_get_one_sym(state, key + 8);
-    // Linux says Ctrl where the Mac says Cmd.
     bool command = mods & (MOD_CTRL | MOD_CMD);
     if (!command && compose) {
         xkb_compose_state_feed(compose, sym);
@@ -695,9 +697,10 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     else if (sym == XKB_KEY_Delete && (mods & MOD_SHIFT)) { sym = XKB_KEY_x; with = MOD_CMD; }
 
     struct stroke strokes[2];
-    int n = keys_for(sym, strokes);
+    uint32_t c = xkb_keysym_to_utf32(sym);
+    // An app on the Mac takes any character as it is, and a simulator only keys.
+    int n = !source.touch && !command && c >= 0x80 ? 0 : keys_for(sym, strokes);
     if (!n) {
-        uint32_t c = xkb_keysym_to_utf32(sym);
         char utf8[8];
         int length = c >= 0x80 ? xkb_keysym_to_utf8(sym, utf8, sizeof utf8) : 0;
         if (length > 1) link_send(M_TEXT, utf8, (size_t)length - 1);
@@ -721,7 +724,11 @@ static void keyboard_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, 
     if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) m |= MOD_CTRL;
     if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) m |= MOD_ALT;
     if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0) m |= MOD_CMD;
+    uint8_t before_mods = mac_mods();
     mods = m;
+    // For a click with Shift or Cmd. A phone has none.
+    m = mac_mods();
+    if (!source.touch && m != before_mods) link_send(M_MODIFIERS, &m, 1);
 }
 static void keyboard_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) { (void)d; (void)k; (void)rate; (void)delay; } // the Mac repeats
 static const struct wl_keyboard_listener keyboard_listener = { keyboard_keymap, keyboard_enter, keyboard_leave, keyboard_key, keyboard_modifiers, keyboard_repeat };
@@ -791,7 +798,7 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *in
     BIND(compositor, wl_compositor, 4);
     BIND(shm, wl_shm, 1);
     BIND(seat, wl_seat, 9);
-    BIND(data_manager, wl_data_device_manager, 3);
+    BIND(data_manager, wl_data_device_manager, 1); // later versions only add drag and drop
     BIND(shell, xdg_wm_base, 5);
     BIND(viewporter, wp_viewporter, 1);
     BIND(scales, wp_fractional_scale_manager_v1, 1);

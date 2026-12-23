@@ -17,7 +17,7 @@ enum ToGuest: UInt8 {
 }
 
 enum FromGuest: UInt8 {
-    case size = 1 // width, height: the pixels the picture gets
+    case size = 1 // width, height: the pixels the picture gets; then those of the window, and 120 times its scale
     case ack = 2 // sequence number of a frame that arrived
     case touch = 3 // stamp, x, y, phase: 0 down, 1 move, 2 up; second finger x, y when fingers = 2
     case button = 4 // stamp, x, y, button (0 left, 1 right, 2 middle), down, clicks
