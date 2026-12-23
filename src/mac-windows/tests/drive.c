@@ -42,6 +42,10 @@ static void to(double nx, double ny) {
     x = nx; y = ny;
     send();
 }
+static void axis(uint32_t which, double by) {
+    zwlr_virtual_pointer_v1_axis(pointer, ms(), which, wl_fixed_from_double(by));
+    zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
+}
 static void button(uint32_t which, int down) { zwlr_virtual_pointer_v1_button(pointer, ms(), which, (uint32_t)down); send(); }
 
 int main(void) {
@@ -54,6 +58,7 @@ int main(void) {
     // Relative moves from the corner, as an absolute one spans all outputs.
     zwlr_virtual_pointer_v1_motion(pointer, ms(), wl_fixed_from_int(-20000), wl_fixed_from_int(-20000));
     send();
+    usleep(100000); // for clients that had no pointer until now
     char line[256];
     while (fgets(line, sizeof line, stdin)) {
         double a = 0, b = 0, c = 0;
@@ -76,14 +81,14 @@ int main(void) {
         else if (!strcmp(verb, "scroll")) {
             int n = (int)(c * 0.12) + 1;
             for (int i = 0; i < n; i++) {
-                zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
-                if (a != 0) zwlr_virtual_pointer_v1_axis(pointer, ms(), WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_double(a / n));
-                if (b != 0) zwlr_virtual_pointer_v1_axis(pointer, ms(), WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(b / n));
+                // The source comes last, as Hyprland forgets it with each new axis.
+                if (a != 0) axis(WL_POINTER_AXIS_HORIZONTAL_SCROLL, a / n);
+                if (b != 0) axis(WL_POINTER_AXIS_VERTICAL_SCROLL, b / n);
                 send();
                 usleep(8333);
             }
-            zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
             zwlr_virtual_pointer_v1_axis_stop(pointer, ms(), a != 0 ? WL_POINTER_AXIS_HORIZONTAL_SCROLL : WL_POINTER_AXIS_VERTICAL_SCROLL);
+            zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
             send();
         } else if (!strcmp(verb, "wheel")) {
             for (int i = 0; i < abs((int)a); i++) {

@@ -90,6 +90,7 @@ static void die(const char *what) {
 static FILE *stats;
 static unsigned stat_frames, stat_bytes, stat_shown;
 static double latencies[256]; // picture taken on the Mac to shown here, ms
+static double commits[256]; // to the picture's way to the compositor
 static double decodes[256];
 static unsigned latency_count, decode_count;
 static clockid_t presentation_clock = CLOCK_MONOTONIC;
@@ -110,10 +111,10 @@ static void print_stats(void) {
     int64_t offset;
     uint64_t round_trip;
     link_clock(&offset, &round_trip);
-    fprintf(stats, "t=%.1f frames=%u shown=%u mbit=%.2f latency_p50=%.1f latency_p95=%.1f decode_p50=%.1f decode_p95=%.1f rtt=%.2f hw=%d size=%ux%u\n",
+    fprintf(stats, "t=%.1f frames=%u shown=%u mbit=%.2f latency_p50=%.1f latency_p95=%.1f commit_p50=%.1f decode_p50=%.1f rtt=%.2f hw=%d size=%ux%u\n",
             (double)(clock_ns() - t_start) / 1e9, stat_frames, stat_shown, stat_bytes * 8 / 1e6,
             at_part(latencies, latency_count, 0.5), at_part(latencies, latency_count, 0.95),
-            at_part(decodes, decode_count, 0.5), at_part(decodes, decode_count, 0.95),
+            at_part(commits, latency_count, 0.5), at_part(decodes, decode_count, 0.5),
             (double)round_trip / 1e6, link_hardware(), shown.head.width, shown.head.height);
     fflush(stats);
     stat_frames = stat_bytes = stat_shown = latency_count = decode_count = 0;
@@ -133,8 +134,11 @@ static void presented(void *data, struct wp_presentation_feedback *f, uint32_t s
     uint64_t t = (((uint64_t)sec_hi << 32) + sec_lo) * 1000000000u + nsec;
     int64_t offset;
     uint64_t round_trip;
-    if (fb->captured && link_clock(&offset, &round_trip) && latency_count < 256)
-        latencies[latency_count++] = ((double)t - ((double)fb->captured - (double)offset)) / 1e6;
+    if (fb->captured && link_clock(&offset, &round_trip) && latency_count < 256) {
+        double captured = (double)fb->captured - (double)offset;
+        commits[latency_count] = ((double)fb->committed - captured) / 1e6;
+        latencies[latency_count++] = ((double)t - captured) / 1e6;
+    }
     stat_shown++;
     if (fb->probe_sent && stats) {
         double captured = link_clock(&offset, &round_trip) ? ((double)fb->captured - (double)offset - (double)fb->probe_sent) / 1e6 : 0;
