@@ -72,9 +72,21 @@ Omarchy's screenshot folder and the clipboard.
 - For the Mac of the VM, OmacVM adds a key to `~/.ssh/authorized_keys` that
   can only run its helper to list, create, open and shut down simulators. It
   gives no shell and no file access. The key works only from the Mac's own VM
-  networks and `omacvm disable mac-windows` removes it. Programs in the VM can
-  still use what is in your simulators, such as an account you signed in to
-  there.
+  networks. `omacvm disable mac-windows` removes the key on the Mac right
+  away, even if the VM doesn't answer. Open simulator windows lose their
+  connection. The Mac's Remote Login port stays reachable until the VM shuts
+  down.
+- Remote Login also accepts your Mac user's password from the VM as long as
+  its port is reachable. Someone who controls the VM and knows or guesses that
+  password gets a full login on the Mac. Use a different password in Omarchy
+  than on the Mac.
+- While `mac-windows` is on, programs in the VM can use what is in your
+  simulators, such as an account you signed in to there. A simulator also uses
+  its Mac's network. When simulators come from the Mac that runs the VM, a
+  program in the VM can open any web page in the simulator's Safari that this
+  Mac can reach. That includes pages that only listen on the Mac itself
+  (`127.0.0.1` or `localhost`), such as development servers, admin pages and
+  notebooks without a login. OmacVM normally keeps those away from a VM.
 - For another Mac, `omacvm-mac` uses your own `ssh` login with all of its
   rights.
 - Tested with Xcode 27.3 on macOS 27.3. It uses parts of Xcode that Apple
