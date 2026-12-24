@@ -108,7 +108,11 @@ final class MacApp: Source, @unchecked Sendable {
                     new.start(changed: changed, gone: gone)
                 }
                 reshaped()
-            } catch { gone("\(error)") }
+            } catch {
+                // The window still shows the size from before.
+                guard desk != nil else { return gone("\(error)") }
+                note("\(error)")
+            }
         }
     }
 

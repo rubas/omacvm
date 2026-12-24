@@ -59,12 +59,24 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
         settings.hiDPI = density - 1
         settings.modes = [CGVirtualDisplayMode(width: UInt32(size.width), height: UInt32(size.height), refreshRate: 60)]
         guard display.apply(settings) else { throw WireError("macOS makes no display of \(Int(size.width)) x \(Int(size.height))") }
-        // Everybody hears of it a moment later.
-        let deadline = Date().addingTimeInterval(3)
+        // Everybody hears of it a moment later. macOS doesn't always change to the new size by itself.
+        let start = Date()
+        var chosen = false
         while CGDisplayBounds(display.displayID).size != size {
-            guard Date() < deadline else { throw WireError("the display for the app did not start") }
+            let waited = Date().timeIntervalSince(start)
+            guard waited < 5 else {
+                let now = CGDisplayBounds(display.displayID).size
+                throw WireError("the display for the app stays at \(Int(now.width)) x \(Int(now.height)) instead of \(Int(size.width)) x \(Int(size.height))")
+            }
+            if waited > 0.5, !chosen, let mode = modes(of: display.displayID).first(where: { $0.width == Int(size.width) && $0.height == Int(size.height) }) {
+                chosen = CGDisplaySetDisplayMode(display.displayID, mode, nil) == .success
+            }
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
         }
+    }
+
+    private static func modes(of id: CGDirectDisplayID) -> [CGDisplayMode] {
+        CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
     }
 
     /// A Mac without a screen shows its desktop on one that it makes up, and drops

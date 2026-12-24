@@ -30,9 +30,10 @@ final class Streamer {
 
     private let wire: Wire
     private let queue = DispatchQueue(label: "mac-windows.stream", qos: .userInteractive)
-    private let picture: () -> CVPixelBuffer?
+    private let source: Source
     private let failed: (String) -> Void
 
+    private var asked = (width: 0, height: 0) // by the VM
     private var size = (width: 0, height: 0)
     /// The VM's decoder works in blocks of 16 pixels and its surfaces hide the real
     /// size, so the picture sits at the top left of a frame of whole blocks.
@@ -50,8 +51,8 @@ final class Streamer {
     private var waiting = false
     private var stamp: UInt32 = 0
 
-    init(wire: Wire, picture: @escaping () -> CVPixelBuffer?, failed: @escaping (String) -> Void) {
-        (self.wire, self.picture, self.failed) = (wire, picture, failed)
+    init(_ source: Source, over wire: Wire, failed: @escaping (String) -> Void) {
+        (self.source, self.wire, self.failed) = (source, wire, failed)
     }
 
     /// The source has a new picture.
@@ -86,14 +87,25 @@ final class Streamer {
 
     func resize(width: Int, height: Int) {
         queue.async { [self] in
-            let new = (width: width & ~1, height: height & ~1)
-            guard new != size else { return }
-            size = new
-            do { try open() } catch { return failed("\(error)") }
-            wantsKey = true
-            dirty = true
-            pump()
+            asked = (width, height)
+            fit()
         }
+    }
+
+    /// The source has another size.
+    func reshaped() { queue.async(execute: fit) }
+
+    private func fit() {
+        // Never more pixels than the source has.
+        let best = source.hello
+        let part = min(1, Double(best.width) / Double(asked.width), Double(best.height) / Double(asked.height))
+        let new = (width: Int(Double(asked.width) * part) & ~1, height: Int(Double(asked.height) * part) & ~1)
+        guard new != size, asked.width > 0 else { return }
+        size = new
+        do { try open() } catch { return failed("\(error)") }
+        wantsKey = true
+        dirty = true
+        pump()
     }
 
     private func pump() {
@@ -105,10 +117,10 @@ final class Streamer {
             later(pause - (time - lastSent))
             return
         }
-        guard let source = picture() else { return }
+        guard let picture = source.picture() else { return }
         var scaled: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &scaled)
-        guard let scaled, VTPixelTransferSessionTransferImage(transfer, from: source, to: scaled) == noErr else { return }
+        guard let scaled, VTPixelTransferSessionTransferImage(transfer, from: picture, to: scaled) == noErr else { return }
 
         sequence += 1
         let number = sequence

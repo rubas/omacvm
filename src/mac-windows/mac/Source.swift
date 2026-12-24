@@ -43,13 +43,16 @@ func stream(_ source: Source, over wire: Wire, ended: @escaping () -> Never) thr
         wire.send(.bye, reason)
         ended()
     }
-    let streamer = Streamer(wire: wire, picture: source.picture, failed: end)
+    let streamer = Streamer(source, over: wire, failed: end)
     func greet() {
         var hello = source.hello
         withUnsafeBytes(of: &hello) { head in Data(source.title.utf8).withUnsafeBytes { wire.send(.hello, [head, $0]) } }
     }
     greet()
-    source.start(changed: streamer.changed, reshaped: greet, gone: end)
+    source.start(changed: streamer.changed, reshaped: {
+        greet()
+        streamer.reshaped()
+    }, gone: end)
 
     let clipboard = Clipboard(source, wire)
     let awake = Awake()
@@ -62,10 +65,7 @@ func stream(_ source: Source, over wire: Wire, ended: @escaping () -> Never) thr
             guard (64...8192).contains(width), (64...8192).contains(height) else { throw WireError("no window is \(width)x\(height)") }
             source.fit(CGSize(width: Double(try fields.next(UInt32.self)), height: Double(try fields.next(UInt32.self))),
                        scale: Double(try fields.next(UInt32.self)) / 120)
-            // Never more pixels than the source has.
-            let best = source.hello
-            let fit = min(1, Double(best.width) / Double(width), Double(best.height) / Double(height))
-            streamer.resize(width: Int(Double(width) * fit), height: Int(Double(height) * fit))
+            streamer.resize(width: width, height: height)
         case .ack: streamer.acknowledge(try fields.next(UInt32.self))
         case .refresh: streamer.refresh()
         case .touch, .button, .motion, .scroll, .key:
