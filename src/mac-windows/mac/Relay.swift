@@ -24,10 +24,10 @@ func becomeApp(_ arguments: String...) throws -> Never {
     let door = socket(AF_UNIX, SOCK_STREAM, 0)
     guard with(address(path), { bind(door, $0, $1) }) == 0, listen(door, 1) == 0 else { throw WireError("no socket: \(String(cString: strerror(errno)))") }
     do { try run("/usr/bin/open", ["-n", "-g", "-a", Bundle.main.bundlePath, "--args", "session", path] + arguments) } catch {
-        throw WireError("The Mac starts no app for \(NSUserName()). Log in to its screen as this user first.")
+        throw WireError("\(NSUserName()) isn't logged in at the Mac's screen. Log in there first, then try again.")
     }
     var ready = pollfd(fd: door, events: Int16(POLLIN), revents: 0)
-    guard poll(&ready, 1, 20_000) == 1 else { throw WireError("The Mac starts no app for \(NSUserName()). Log in to its screen as this user first.") }
+    guard poll(&ready, 1, 20_000) == 1 else { throw WireError("\(NSUserName()) isn't logged in at the Mac's screen. Log in there first, then try again.") }
     let app = accept(door, nil, nil)
     var (user, group) = (uid_t(0), gid_t(0))
     guard app >= 0, getpeereid(app, &user, &group) == 0, user == getuid(), mw_send_fds(app, [0, 1, 2]) == 0 else { throw WireError("the app did not answer") }
@@ -63,7 +63,9 @@ func streamApp(_ name: String) -> Never {
     let missing = MacApp.missing()
     if !missing.isEmpty {
         MacApp.ask()
-        end("The Mac has to allow this once. On its screen, open System Settings, Privacy & Security, and switch on OmacVM Mac Windows in \(missing.joined(separator: " and in ")). Then try again.")
+        // macOS takes the wish down only while the app runs.
+        sleep(2)
+        end("The Mac needs permission once. On its screen, open System Settings > Privacy & Security and switch on OmacVM Mac Windows in \(missing.joined(separator: " and in ")). Then try again.")
     }
     Task { @MainActor in
         do {

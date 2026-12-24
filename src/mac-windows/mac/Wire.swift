@@ -71,7 +71,7 @@ struct Fields {
     }
 }
 
-final class Wire {
+final class Wire: @unchecked Sendable {
     /// The VM is untrusted: its longest message is a clipboard.
     static let longestMessage = 4 << 20
     /// The VM pings once a second, so after this it is asleep or gone.

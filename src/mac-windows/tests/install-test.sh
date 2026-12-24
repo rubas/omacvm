@@ -17,7 +17,7 @@ expect "status before: off" off "$(state)"
 expect "on: everything is there" ok "$(state)"
 expect "on: the short name too" omacvm-mac "$(readlink "$t/root/usr/local/bin/mac")"
 if command -v desktop-file-validate >/dev/null; then
-  expect "the launcher's entry is valid" "" "$(desktop-file-validate "$t/root/usr/local/share/applications/omacvm-simulator.desktop" 2>&1)"
+  expect "the launcher's entries are valid" "" "$(desktop-file-validate "$t"/root/usr/local/share/applications/*.desktop 2>&1)"
 fi
 before=$(stat -c %Y "$W"); sleep 1; "$I" on >/dev/null
 expect "on again: not built again" "$before" "$(stat -c %Y "$W")"

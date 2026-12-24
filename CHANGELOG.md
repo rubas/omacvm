@@ -11,6 +11,13 @@ in more words.
   clipboard, screenshots and rotation work in the window. There is no sound yet. On the Mac, turn on
   Remote Login and run `omacvm enable mac-windows`. Then restart the VM once unless you use the fast
   network ([docs/mac-windows.md](docs/mac-windows.md)).
+- **Apps of another Mac as windows in Omarchy** (experimental, off by default). Open apps of another
+  Mac such as Safari or TextEdit as regular windows in Omarchy, each on a display in memory at the
+  window's size and sharpness. Click, right-click, scroll, type with Ctrl as Cmd and copy text both
+  ways. There is no sound or file drag and drop. That Mac needs macOS 14 or newer, the Command Line
+  Tools, an unlocked login at its screen and two one-time permissions in System Settings. Run
+  `omacvm enable mac-windows` on the VM's Mac and `omacvm-mac use HOST` in Omarchy
+  ([docs/mac-windows.md](docs/mac-windows.md)).
 - **Keys show sooner in Chromium, Chrome and Brave while a page moves.** Chromium-based browsers in the
   VM now keep one finished frame waiting instead of two, so on a page that animates a key reaches the
   screen about 10 ms sooner at 120 Hz (46 ms instead of 56 to the frame in a test VM). OmacVM puts

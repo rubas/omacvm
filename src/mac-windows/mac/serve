@@ -38,7 +38,7 @@ cache=$(cd ~/Library/Caches/org.omacvm.mac-windows && pwd -P)
 helper="$cache/$digest/OmacVM Mac Windows.app/Contents/MacOS/omacvm-mac-window"
 # xcode-select first, as xcrun without the Command Line Tools opens a dialog.
 if ! xcode-select -p >/dev/null 2>&1; then
-  echo "mac-windows: This Mac has no Xcode and no Command Line Tools. Run xcode-select --install on it." >&2
+  echo "mac-windows: This Mac doesn't have Xcode or the Command Line Tools. Run xcode-select --install on it." >&2
   exit 1
 elif [[ $1 == simulators ]] && ! xcrun --find simctl >/dev/null 2>&1; then
   echo "mac-windows: This Mac has no Xcode, which brings the simulators." >&2

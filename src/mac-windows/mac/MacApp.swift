@@ -2,7 +2,7 @@
 // window, with its menu bar, and all its windows fill that display.
 import AppKit
 
-final class MacApp: Source {
+final class MacApp: Source, @unchecked Sendable {
     let title: String
     private let app: NSRunningApplication
     private let started: Bool // by us, so it quits with its last window
@@ -21,7 +21,7 @@ final class MacApp: Source {
         if name.contains("."), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) { return url }
         if name.hasPrefix("/"), FileManager.default.fileExists(atPath: name) { return URL(fileURLWithPath: name) }
         if let url = installed().first(where: { $0.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(name) == .orderedSame }) { return url }
-        throw WireError("This Mac has no app called \(name).")
+        throw WireError("This Mac has no app called \(name). Run omacvm-mac apps to see the list.")
     }
 
     private static func installed() -> [URL] {
