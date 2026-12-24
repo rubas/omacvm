@@ -37,12 +37,15 @@ func become(_ arguments: String...) -> Never {
     exit(1)
 }
 
-func streamSimulator(_ udid: String) throws {
-    let simulator = try Simulator(udid: udid)
-    var closed = false
-    do { closed = try stream(Simulator.Stream(simulator), over: Wire(), ended: { become("leave", udid, "0") }) } catch { note("\(error)") }
-    // A lost connection may come back, and then the apps are still open.
-    become("leave", udid, closed ? "0" : "600")
+func streamSimulator(_ udid: String) -> Never {
+    var wait = "0"
+    do {
+        let source = Simulator.Stream(try Simulator(udid: udid))
+        // A lost connection may come back, and then the apps are still open.
+        wait = "600"
+        if try stream(source, over: Wire(), ended: { become("leave", udid, "0") }) { wait = "0" }
+    } catch { note("\(error)") }
+    become("leave", udid, wait)
 }
 
 let usage = """
@@ -59,7 +62,7 @@ do {
     switch (arguments.first, arguments.count) {
     case ("simulators", 1): print(String(decoding: try JSONEncoder().encode(Simulator.list()), as: UTF8.self))
     case ("create", 2): print(try Simulator.create(arguments[1]))
-    case ("simulator", 2): try streamSimulator(arguments[1])
+    case ("simulator", 2): streamSimulator(arguments[1])
     case ("leave", 3): try Simulator.leave(arguments[1], after: Double(arguments[2]) ?? 0)
     default:
         note(usage)

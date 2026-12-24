@@ -95,6 +95,8 @@ rm "$t/no-xcode"; A on "$vm2" "$t/out2"
 if [[ $(id -u) != 0 ]]; then
   chmod 200 "$t/dotfiles/keys"; rc=0; A off "$vm2" 2>/dev/null || rc=$?; chmod 600 "$t/dotfiles/keys"
   expect "authorized_keys that can't be read: stays as it is" "1 2 2" "$rc $(grep -c '^ssh-' "$t/dotfiles/keys") $(grep -c '^restrict' "$t/dotfiles/keys")"
+  chmod 200 "$t/dotfiles/keys"; rc=0; A off "$support/vm-keys/omacvm-cc3" 2>/dev/null || rc=$?; chmod 600 "$t/dotfiles/keys"
+  expect "and that is no error for a VM that never had a key" 0 "$rc"
 fi
 A off
 expect "off for every VM: the file is as it was" "ssh-ed25519 AAAAmine me@home

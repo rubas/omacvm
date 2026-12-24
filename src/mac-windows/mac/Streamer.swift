@@ -162,7 +162,7 @@ final class Streamer {
             allocator: nil, width: Int32(padded.width), height: Int32(padded.height), codecType: kCMVideoCodecType_HEVC,
             encoderSpecification: spec, imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil,
             refcon: nil, compressionSessionOut: &made)
-        guard status == noErr, let made else { throw WireError("no HEVC encoder for \(size.width)x\(size.height): \(status)") }
+        guard status == noErr, let made else { throw WireError("Could not start the video encoder for \(size.width)x\(size.height) (error \(status)).") }
 
         let rate = max(4_000_000, Int(Double(size.width * size.height * Self.fps) * Self.bitsPerPixel))
         let settings: [(CFString, CFTypeRef)] = [
@@ -185,7 +185,7 @@ final class Streamer {
 
         var move: VTPixelTransferSession?
         VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &move)
-        guard let move else { throw WireError("no pixel transfer session") }
+        guard let move else { throw WireError("Could not start video scaling on the Mac.") }
         let place = [
             kCVImageBufferCleanApertureWidthKey: size.width, kCVImageBufferCleanApertureHeightKey: size.height,
             kCVImageBufferCleanApertureHorizontalOffsetKey: Double(size.width - padded.width) / 2,
@@ -207,7 +207,7 @@ final class Streamer {
             kCVPixelBufferWidthKey: padded.width, kCVPixelBufferHeightKey: padded.height,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
         ] as CFDictionary, &buffers)
-        guard let buffers else { throw WireError("no picture buffers") }
+        guard let buffers else { throw WireError("Could not allocate video buffers on the Mac.") }
         (session, transfer, pool) = (made, move, buffers)
     }
 

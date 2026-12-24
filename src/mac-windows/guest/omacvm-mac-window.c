@@ -26,6 +26,7 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -727,14 +728,29 @@ static char *paste;
 static size_t paste_length;
 
 static void source_target(void *d, struct wl_data_source *s, const char *type) { (void)d; (void)s; (void)type; }
-static void source_send(void *d, struct wl_data_source *s, const char *type, int32_t fd) {
-    (void)d; (void)s; (void)type;
-    for (size_t at = 0, n = our_text ? strlen(our_text) : 0; at < n;) {
-        ssize_t wrote = write(fd, our_text + at, n - at);
+struct giving { int fd; char *text; };
+static void *give(void *data) {
+    struct giving *g = data;
+    fcntl(g->fd, F_SETFL, fcntl(g->fd, F_GETFL) & ~O_NONBLOCK);
+    for (size_t at = 0, n = strlen(g->text); at < n;) {
+        ssize_t wrote = write(g->fd, g->text + at, n - at);
         if (wrote <= 0) break;
         at += (size_t)wrote;
     }
-    close(fd);
+    close(g->fd);
+    free(g->text);
+    free(g);
+    return NULL;
+}
+// On a thread of its own, as the other app may read slowly or never.
+static void source_send(void *d, struct wl_data_source *s, const char *type, int32_t fd) {
+    (void)d; (void)s; (void)type;
+    struct giving *g = malloc(sizeof *g);
+    pthread_t thread;
+    if (!g || !(g->text = strdup(our_text ? our_text : ""))) die("out of memory");
+    g->fd = fd;
+    if (pthread_create(&thread, NULL, give, g)) die("no thread for the clipboard");
+    pthread_detach(thread);
 }
 static void source_cancelled(void *d, struct wl_data_source *s) { (void)d; wl_data_source_destroy(s); }
 static const struct wl_data_source_listener source_listener = { .target = source_target, .send = source_send, .cancelled = source_cancelled };
@@ -1085,7 +1101,7 @@ static void look_after_link(void) {
     if (phase == LOST && retry_at && clock_ns() > retry_at) { retry_at = 0; ask_again(); }
     if (!connected) {
         if (phase != ENDED && !retry_at && clock_ns() - asked_at > PATIENCE_NS) {
-            give_up("The Mac takes too long. It may be very busy.");
+            give_up("The Mac took too long to answer. It may be busy.");
             link_drop();
         }
         return;
@@ -1125,7 +1141,7 @@ int main(int argc, char **argv) {
     height = (int)((float)source.height / source.scale) + 2 * MARGIN;
     const char *stats_file = getenv("MAC_WINDOW_STATS"), *probe_count = getenv("MAC_WINDOW_PROBE");
     if (stats_file) stats = fopen(stats_file, "a");
-    if (probe_count) probes_left = atoi(probe_count);
+    if (probe_count && stats) probes_left = atoi(probe_count);
     axis.source = WL_POINTER_AXIS_SOURCE_FINGER;
     t_start = clock_ns();
     say("Connecting to %s…", mac);
