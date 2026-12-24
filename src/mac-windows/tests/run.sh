@@ -5,7 +5,8 @@
 #                   (client-test.c), omacvm-mac with a stand-in ssh (command-test.sh)
 #                   and the VM step (install-test.sh); needs the libraries of guest/build.sh
 #   run.sh mac      what the VM may do on its own Mac, against a real sshd
-#                   (access-test.sh); on macOS too
+#                   (access-test.sh); on macOS too, and there also the size of
+#                   an app's display (desk-test.swift)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 case ${1:-all} in all|vm)
@@ -22,4 +23,12 @@ case ${1:-all} in all|vm)
   "$here/command-test.sh"
   "$here/install-test.sh" ;;
 esac
-case ${1:-all} in all|mac) "$here/access-test.sh" ;; esac
+case ${1:-all} in all|mac)
+  "$here/access-test.sh"
+  if [[ $(uname) == Darwin ]]; then
+    d=$(mktemp -d)
+    trap 'rm -rf -- "${d:?}"' EXIT
+    swiftc -swift-version 5 -import-objc-header "$here/../mac/Private.h" -o "$d/desk-test" "$here/desk-test.swift" "$here/../mac/Desk.swift" "$here/../mac/Wire.swift"
+    "$d/desk-test"
+  fi ;;
+esac
