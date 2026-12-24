@@ -113,23 +113,17 @@ private final class Clipboard: @unchecked Sendable {
     private let source: Source
     private let wire: Wire
     private let queue = DispatchQueue(label: "mac-windows.clipboard")
-    private let lock = NSLock()
     private var known: String? // to the VM
     private var asked = 0
 
     init(_ source: Source, _ wire: Wire) {
         (self.source, self.wire) = (source, wire)
-        queue.async { [self] in
-            let text = source.clipboard()
-            lock.withLock { known = known ?? text }
-        }
+        queue.async { self.known = source.clipboard() }
     }
 
-    /// Comes each time the window gets the keyboard. The same text again would replace a
-    /// picture or a file that the person copied on the Mac.
     func receive(_ text: Data) {
-        let new = String(decoding: text, as: UTF8.self)
-        if lock.withLock({ defer { known = new }; return known != new }) { source.copy(text) }
+        queue.async { self.known = String(decoding: text, as: UTF8.self) }
+        source.copy(text)
     }
 
     /// Sends what an app copied, which takes the app a moment. After a Cmd+C it
@@ -144,10 +138,9 @@ private final class Clipboard: @unchecked Sendable {
     private func look(for mine: Int, after delay: Double, times: Int, _ copied: Bool) {
         queue.asyncAfter(deadline: .now() + delay) { [self] in
             guard mine == asked, let text = source.clipboard(), !text.isEmpty else { return }
-            let old = lock.withLock { known == text }
-            if old, times > 1 { return look(for: mine, after: delay, times: times - 1, copied) }
-            if old, !copied { return }
-            lock.withLock { known = text }
+            if text == known, times > 1 { return look(for: mine, after: delay, times: times - 1, copied) }
+            if text == known, !copied { return }
+            known = text
             wire.send(.clipboard, text)
         }
     }

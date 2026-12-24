@@ -14,6 +14,7 @@ final class MacApp: Source, @unchecked Sendable {
     private var observer: AXObserver?
     private var watch: Timer?
     private var hadWindows = false, empty = 0
+    private var menuBar: CGFloat = 0 // where it ends, for the hands
 
     // MARK: Which app
 
@@ -147,7 +148,8 @@ final class MacApp: Source, @unchecked Sendable {
     /// dialog or a list of suggestions stays where the app puts it, when that is here.
     private func arrange(_ windows: [AXUIElement]) {
         guard let desk else { return }
-        let room = desk.room
+        let room = desk.room, below = room.minY
+        hands?.run { [self] in menuBar = below }
         for window in windows {
             let fills = attribute(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
             guard fills || !room.contains(place(of: window)) else { continue }
@@ -184,12 +186,19 @@ final class MacApp: Source, @unchecked Sendable {
     private func follow() {
         // An app that hangs must not hold us up for long.
         AXUIElementSetMessagingTimeout(element, 1)
-        let callback: AXObserverCallback = { _, window, _, me in Unmanaged<MacApp>.fromOpaque(me!).takeUnretainedValue().arrange([window]) }
+        let callback: AXObserverCallback = { _, window, name, me in
+            let me = Unmanaged<MacApp>.fromOpaque(me!).takeUnretainedValue(), place = me.place(of: window)
+            // One from the Dock comes back on the display that it was on.
+            guard name as String == kAXWindowCreatedNotification || me.desk?.frame.contains(CGPoint(x: place.midX, y: place.midY)) == false else { return }
+            me.arrange([window])
+        }
         if AXObserverCreate(app.processIdentifier, callback, &observer) == .success, let observer {
-            AXObserverAddNotification(observer, element, kAXWindowCreatedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
+            for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] {
+                AXObserverAddNotification(observer, element, name as CFString, Unmanaged.passUnretained(self).toOpaque())
+            }
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
         }
-        _ = front()
+        _ = raise(element)
         arrange(windows() ?? [])
         // An app that starts slowly has no windows to watch yet, and none tells us when its last one closes.
         watch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [self] _ in
@@ -210,21 +219,31 @@ final class MacApp: Source, @unchecked Sendable {
         }
     }
 
-    /// Keys go to the app in front. That is ours, or one that ours opened on its display,
-    /// such as the browser for a link. Returns false when a key would reach another one.
-    private func front() -> Bool {
-        if app.isActive { return true }
-        let active = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    /// Keys and the menu bar belong to the app in front, so this puts the one there that the
+    /// person sees. That is ours, or one that ours opened on its display, such as the browser
+    /// for a link. Returns nil when another one would get the keys.
+    private func front() -> AXUIElement? {
+        if app.isActive { return element }
         let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
-        let isHere = onScreen.contains { window in
-            guard window[kCGWindowOwnerPID] as? pid_t == active, let desk, let frame = CGRect(dictionaryRepresentation: window[kCGWindowBounds] as! CFDictionary) else { return false }
-            return desk.frame.intersects(frame)
-        }
-        guard !isHere else { return true }
-        AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        // It comes to the front a moment later, and until then the other one gets the keys.
+        let seen = onScreen.lazy.compactMap { [desk] window -> NSRunningApplication? in
+            guard window[kCGWindowLayer] as? Int == 0, let frame = CGRect(dictionaryRepresentation: window[kCGWindowBounds] as! CFDictionary),
+                  desk?.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) == true,
+                  let owner = NSRunningApplication(processIdentifier: window[kCGWindowOwnerPID] as! pid_t), owner.activationPolicy == .regular
+            else { return nil }
+            return owner
+        }.first ?? app
+        if seen == app { return raise(element) ? element : nil }
+        guard let url = seen.bundleURL, Self.controls(url) else { return nil }
+        let other = AXUIElementCreateApplication(seen.processIdentifier)
+        AXUIElementSetMessagingTimeout(other, 1)
+        return seen.isActive || raise(other) ? other : nil
+    }
+
+    /// The app comes to the front a moment later, and until then another one gets the keys.
+    private func raise(_ app: AXUIElement) -> Bool {
+        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         let deadline = now() + NSEC_PER_SEC / 2
-        while attribute(element, kAXFrontmostAttribute) as? Bool != true {
+        while attribute(app, kAXFrontmostAttribute) as? Bool != true {
             if now() > deadline { return false }
             usleep(5000)
         }
@@ -235,7 +254,7 @@ final class MacApp: Source, @unchecked Sendable {
     /// question until the person answers.
     func close() -> Bool {
         DispatchQueue.main.async { [self] in
-            _ = front()
+            _ = raise(element)
             for window in windows() ?? [] {
                 if let button = attribute(window, kAXCloseButtonAttribute) { AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) }
             }
@@ -254,7 +273,7 @@ final class MacApp: Source, @unchecked Sendable {
         if type == .key {
             let (usage, modifiers, down) = (try fields.next(UInt32.self), try fields.next(UInt8.self), try fields.next(UInt8.self) != 0)
             return hands.run { [self] in
-                if !down || front() { hands.key(usage, modifiers, down: down) }
+                if !down || front() != nil { hands.key(usage, modifiers, down: down) }
             }
         }
         let (x, y) = (try fields.fraction(), try fields.fraction())
@@ -265,8 +284,11 @@ final class MacApp: Source, @unchecked Sendable {
         case .button:
             let (button, down) = (try fields.next(UInt8.self), try fields.next(UInt8.self) != 0)
             hands.run { [self] in
-                // The menu bar is the one of the app in front.
-                if down, front(), chosen, button == 0 { openMenu(CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)) }
+                // Elsewhere a click brings its app to the front by itself.
+                if down, at.y < menuBar {
+                    guard let app = front() else { return }
+                    if chosen, button == 0 { openMenu(of: app, CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)) }
+                }
                 hands.press(button, down: down, at)
             }
         case .scroll:
@@ -281,8 +303,8 @@ final class MacApp: Source, @unchecked Sendable {
     /// them, so macOS keeps our clicks from it, and the app has to open the menu itself.
     private let chosen = !CGPreflightPostEventAccess()
 
-    private func openMenu(_ at: CGPoint) {
-        guard let bar = attribute(element, kAXMenuBarAttribute).map({ $0 as! AXUIElement }) else { return }
+    private func openMenu(of app: AXUIElement, _ at: CGPoint) {
+        guard let bar = attribute(app, kAXMenuBarAttribute).map({ $0 as! AXUIElement }) else { return }
         let area = place(of: bar), x = area.minX + at.x
         guard at.y < area.height, let menu = (attribute(bar, kAXChildrenAttribute) as? [AXUIElement])?.first(where: {
             let title = place(of: $0)
@@ -295,22 +317,36 @@ final class MacApp: Source, @unchecked Sendable {
 
     func type(_ text: Data) {
         hands?.run { [self] in
-            if front() { hands?.type(String(decoding: text, as: UTF8.self)) }
+            if front() != nil { hands?.type(String(decoding: text, as: UTF8.self)) }
         }
     }
 
     func press(_: String) {}
     func release() { hands?.finish() }
 
+    /// The text that the VM's clipboard holds. A clipboard of its own, as the windows of all
+    /// apps share it.
+    private let last = NSPasteboard(name: NSPasteboard.Name("org.omacvm.mac-windows"))
+
+    /// Comes each time a window gets the keyboard. The same text again would replace a
+    /// picture or a file that the person copied on the Mac.
     func copy(_ text: Data) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(String(decoding: text, as: UTF8.self), forType: .string)
+        let text = String(decoding: text, as: UTF8.self)
+        guard last.string(forType: .string) != text else { return }
+        for board in [last, .general] { put(text, on: board) }
+    }
+
+    private func put(_ text: String, on board: NSPasteboard) {
+        board.clearContents()
+        board.setString(text, forType: .string)
     }
 
     /// Not a password, as Omarchy keeps what it gets in a history.
     func clipboard() -> String? {
         let board = NSPasteboard.general
-        return board.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true ? nil : board.string(forType: .string)
+        guard board.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) != true, let text = board.string(forType: .string) else { return nil }
+        put(text, on: last)
+        return text
     }
 
     func screenshot() throws -> Data {
