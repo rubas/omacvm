@@ -108,6 +108,12 @@ else
       if feature_has_tag "$i" no-av1 && ! feature_available "$i"; then usage "${FTITLE[$i]} $REASON"; fi
     done
   fi
+  # Who may open this Mac's simulators is the Mac's alone, so that goes first: the VM
+  # may be off, not answer or not want to. The rest below still takes it out of the VM.
+  if [[ $MODE == disable && " ${WANT[*]} " == *" mac-windows "* ]]; then
+    MW_WAS=$(resolve_vm >&2; ! app_mac_windows_on "$(app_dir "$VM")" || echo on
+      app_mac_windows_off "$TYPE" "$VM" >&2) || exit
+  fi
   resolve_vm start
 fi
 probe=""; [[ -z $IP ]] || probe=$(vm_probe "$IP") || true
@@ -128,6 +134,8 @@ if [[ -n $version ]] && version_lt "$(cat "$R/src/VERSION")" "$version"; then
   fi
 fi
 features_read_env "$probe"
+# Off on the Mac already, but a run that failed left it in the VM.
+[[ $MODE != disable || " ${WANT[*]} " != *" mac-windows "* || ${FV[$(feature_index mac-windows)]} != on ]] || MW_WAS=on
 DRIFT=(); FIXED=""
 rd=""; [[ $TYPE == app && -n $VM ]] && { rd=$(app_dir "$VM" 2>/dev/null) || rd=""; }
 FEATURES_VM_DIR=$rd   # feature_available: the VM's Omarchy (its omarchy record)
@@ -153,6 +161,7 @@ else
     features_record_fix "$IP" "$rd" && FIXED="fixed the record" || FIXED="the record could not be fixed"
   fi
 fi
+[[ ${MW_WAS:-} != on ]] || FV[$(feature_index mac-windows)]=on
 OLD=("${FV[@]}")
 drift_of() {   # NAME -> "on (the app's Fast network setting); OmacVM's record said off: fixed the record", or nothing
   local d n v w said only
@@ -252,11 +261,6 @@ else
   done
 fi
 
-# Taken back on the Mac first, as apply needs the VM, which may not answer or not want to.
-take_back() {
-  [[ -n $VM && ${FV[$(feature_index mac-windows)]} == off ]] || return 0
-  case " ${WANT[*]:-} ${changes[*]:-} " in *" mac-windows "*|*" mac-windows=off "*) app_mac_windows_off "$TYPE" "$VM" ;; esac
-}
 # What changes
 changes=(); summary=""
 for ((i = 0; i < ${#FN[@]}; i++)); do
@@ -279,7 +283,6 @@ if (( ${#changes[@]} == 0 )); then
     esac
     exit "$rc"
   fi
-  take_back
   echo "  Nothing to change on '$VM'."
   exit 0
 fi
@@ -288,7 +291,7 @@ printf '\n  On %s:\n%s' "$VM" "$summary"
 if (( ! YES )) && (( interactive )); then
   ask_yn "Apply?" y || exit 1
 fi
-take_back
+[[ " ${changes[*]} " != *" mac-windows=off "* ]] || app_mac_windows_off "$TYPE" "$VM"
 # --yes: apply asks nothing either (its control centre question).
 (( YES )) && APPLY_ARGS+=(--yes)
 # Strict for the features it switches, also from a terminal (see the top).

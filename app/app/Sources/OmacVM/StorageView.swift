@@ -300,12 +300,13 @@ final class StorageModel: ObservableObject {
             return
         }
         do {
+            // A copy of its disk must not open this Mac's simulators (mac-windows) any more.
+            let off = #"export OMACVM_TEST_IDENTITY=$4; R=$1; source "$R/src/lib/mac.sh"; source "$R/src/lib/app.sh"; app_mac_windows_off app "$2" "$3" 2>&1"#
+            let omacvm = Paths.resources.appendingPathComponent(Mac.omacvmSrc).deletingLastPathComponent().path
+            let problem = Mac.run("/bin/bash", ["-c", off, "omacvm", omacvm, vm.name, vm.folder.path, TestIdentity.isOn ? "1" : ""])
+            guard problem.isEmpty else { throw HelperError.io(problem.trimmingCharacters(in: .whitespacesAndNewlines)) }
             try FileManager.default.trashItem(at: vm.folder, resultingItemURL: nil)
             say("\(vm.name) is in the Trash.")
-            // A copy of its disk must not open this Mac's simulators (mac-windows) any more.
-            let off = #"export OMACVM_TEST_IDENTITY=$3; R=$1; source "$R/src/lib/mac.sh"; source "$R/src/lib/app.sh"; app_mac_windows_off app "$2""#
-            let omacvm = Paths.resources.appendingPathComponent(Mac.omacvmSrc).deletingLastPathComponent().path
-            Task.detached { [name = vm.name, test = TestIdentity.isOn] in _ = Mac.run("/bin/bash", ["-c", off, "omacvm", omacvm, name, test ? "1" : ""]) }
         } catch {
             say("Could not delete \(vm.name): \(error.localizedDescription)", error: true)
         }

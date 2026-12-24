@@ -5,7 +5,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 t=$(cd "$(mktemp -d)" && pwd -P)
 sshd="" open=""
-trap '[[ -z $sshd ]] || kill "$sshd"; [[ -z $open ]] || kill "$open" 2>/dev/null; rm -rf -- "${t:?}"' EXIT
+trap '[[ -z $sshd ]] || kill "$sshd"; [[ -z $open ]] || kill "$open" 2>/dev/null || true; rm -rf -- "${t:?}"' EXIT
 fail=0
 expect() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: wanted [$2], got [$3]"; fail=1; fi; }
 
@@ -101,6 +101,14 @@ A on "$vm1" "$t/out"; sed -i.bak "s#/etc/omacvm/mac-windows/#$t/out/#" "$t/out/c
 A off "$vm1"
 for _ in {1..50}; do kill -0 "$open" 2>/dev/null || break; sleep 0.1; done
 expect "off: an open window loses its connection" "ended" "$(kill -0 "$open" 2>/dev/null && echo open || echo ended)"
+# One that is still building its helper.
+A on "$vm1" "$t/out"; sed -i.bak "s#/etc/omacvm/mac-windows/#$t/out/#" "$t/out/config"
+printf '#!/bin/bash\n: >"%s/builds"\nsleep 20\n' "$t" >"$support/mac-windows/build.sh"
+vm "/bin/bash x/serve 1 simulator A" <"$t/hold" >/dev/null & open=$!
+for _ in {1..50}; do [[ -e $t/builds ]] && break; sleep 0.1; done
+A off "$vm1"
+for _ in {1..50}; do kill -0 "$open" 2>/dev/null || break; sleep 0.1; done
+expect "off: one that is about to open too" "yes ended" "$([[ -e $t/builds ]] && echo yes) $(kill -0 "$open" 2>/dev/null && echo open || echo ended)"
 exec 7>&-
 expect "off: only this VM's line goes" "2 0 1 1" "$(grep -c '^ssh-' "$t/dotfiles/keys") $(grep -c ':omacvm-aa1$' "$t/dotfiles/keys" || true) $(grep -c ':omacvm-bb2$' "$t/dotfiles/keys") $(grep -c ':omacvm-test-aa1$' "$t/dotfiles/keys")"
 expect "and its key is refused" "yes" "$([[ $(vm id) == *"Permission denied"* ]] && echo yes || echo no)"

@@ -34,11 +34,13 @@ write() {
 }
 
 # hang_up: ends the connections that a simulator uses now, as sshd looks at a key only
-# once. A window that may still open it connects again by itself.
+# once, and those of the VM that serve still prepares. A window that may still open its
+# simulator connects again by itself.
 hang_up() {
   local pid cache
   cache=$(cd "$HOME/Library/Caches/org.omacvm.mac-windows" 2>/dev/null && pwd -P) || return 0
-  for pid in $(ps -axww -o pid=,args= | cache=$cache awk 'index($0, ENVIRON["cache"] "/") && /omacvm-mac-window simulator / { print $1 }'); do
+  for pid in $(ps -axww -o pid=,args= | cache=$cache line=$line_of LC_ALL=C awk '
+      index($0, ENVIRON["cache"] "/") && /omacvm-mac-window simulator / || index($0, "serve --only " ENVIRON["line"]) { print $1 }'); do
     while pid=$(ps -o ppid= -p "$pid" | tr -d ' ') && (( ${pid:-0} > 1 )); do
       case $(ps -o args= -p "$pid") in sshd*) kill "$pid" 2>/dev/null || true; break ;; esac
     done

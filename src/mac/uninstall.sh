@@ -20,6 +20,7 @@ rm -f "$HOME/Library/LaunchAgents/$CLIP.plist" "$HOME/.local/share/omacvm/omacvm
 "$R/omanotch/mac/uninstall.sh"
 # Mac windows: no VM may open this Mac's simulators any more.
 "$R/mac-windows/mac/access.sh" off
+(source "$R/lib/app.sh"; app_vm_dirs | while IFS= read -r d; do app_mac_windows_closed "$d"; done)
 rm -rf "$HOME/Library/Caches/org.omacvm.mac-windows"
 # OmacVM.app's fast network (a system service: macOS asks for the password):
 # off for this Mac user; off the Mac when no other user has it.

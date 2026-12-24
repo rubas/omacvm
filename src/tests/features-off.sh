@@ -452,7 +452,7 @@ expect "apply: features written" "bridge=on gestures=on omanotch=on battery=on c
 ck=$(awk '/^# OmacVM.app: what of the Mac this start of the VM may use/ {on = 1} on && /^if \[\[ \$TYPE == app \]\]; then$/ {exit} on {print}' "$R/src/cmd/check.sh")
 [[ $ck == *'"Mac links (app)"'* ]] || { echo "FAIL check.sh: no Mac links (app) row"; fail=1; }
 check_app() {   # FEATURES -> the row
-  ( TYPE=app VM=x F=" $1 "
+  ( TYPE=app VM=x F=" $1 " MAC_WINDOWS=off
     app_dir() { echo "$V"; }
     feat() { if [[ $F == *" $1=off "* ]]; then echo off; elif [[ $F == *" $1=on "* ]]; then echo on; else echo "${2:-on}"; fi; }
     ok() { echo "ok: $2"; }
