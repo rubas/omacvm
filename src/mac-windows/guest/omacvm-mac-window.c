@@ -84,7 +84,7 @@ static bool see_through;
 
 static int width = 1000, height = 750; // logical
 static uint32_t scale120 = 120;
-static bool configured, stale = true, closing;
+static bool configured, stale = true, closing, asked_to_close;
 static uint64_t resized_at;
 static struct size_msg told;
 
@@ -495,6 +495,14 @@ static int menu_fd = -1;
 static void action(const char *what) {
     if (!strcmp(what, "close")) closing = true;
     else link_send(M_ACTION, what, strlen(what));
+}
+
+// An app may still have something to save, so its window goes when the Mac says so.
+// A second close, with nothing done in the app since, doesn't wait.
+static void close_window(void) {
+    if (source.touch || phase != LIVE || asked_to_close) { closing = true; return; }
+    asked_to_close = true;
+    link_send(M_ACTION, "close", 5);
 }
 
 static void ask_again(void) {
@@ -974,7 +982,7 @@ static void toplevel_configure(void *d, struct xdg_toplevel *t, int32_t w, int32
     (void)d; (void)t; (void)states;
     if (w > 0 && h > 0 && (w != width || h != height)) { width = w; height = h; resized_at = clock_ns(); }
 }
-static void toplevel_close(void *d, struct xdg_toplevel *t) { (void)d; (void)t; closing = true; }
+static void toplevel_close(void *d, struct xdg_toplevel *t) { (void)d; (void)t; close_window(); }
 static void toplevel_bounds(void *d, struct xdg_toplevel *t, int32_t w, int32_t h) {
     (void)d; (void)t;
     if (h > 0 && !configured && height > h) { width = width * h / height; height = h; }
@@ -1030,7 +1038,7 @@ static void open_window(void) {
     xdg_surface_add_listener(xs, &surface_listener, NULL);
     toplevel = xdg_surface_get_toplevel(xs);
     xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
-    xdg_toplevel_set_app_id(toplevel, "omacvm-simulator");
+    xdg_toplevel_set_app_id(toplevel, source.touch ? "omacvm-simulator" : "omacvm-mac-app");
     xdg_toplevel_set_title(toplevel, title);
     if (decorations)
         zxdg_toplevel_decoration_v1_set_mode(zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, toplevel), ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
@@ -1085,7 +1093,11 @@ static void take_events(void) {
         phase = LIVE;
         draw(true);
     }
-    if (e.bye) { give_up(e.bye); free(e.bye); }
+    if (e.bye) { // without a reason, the app closed its last window
+        if (*e.bye) give_up(e.bye);
+        else closing = true;
+        free(e.bye);
+    }
     if (e.closed) {
         connected = false;
         if (phase == ENDED) return;
@@ -1130,11 +1142,12 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--title")) title = value;
         else if (!strcmp(argv[i], "--mac")) mac = value;
         else if (!strcmp(argv[i], "--corner")) source.corner = strtof(value, NULL);
+        else if (!strcmp(argv[i], "--touch")) source.touch = (uint32_t)atoi(value);
         else if (!strcmp(argv[i], "--shape") && sscanf(value, "%ux%u@%f", &source.width, &source.height, &source.scale) == 3) continue;
         else break;
     }
     if (i >= argc || argv[i][0] == '-' || !source.width || !source.height || !(source.scale > 0)) {
-        fputs("usage: omacvm-mac-window [--title TITLE] [--shape WIDTHxHEIGHT@SCALE] [--corner PART] [--mac NAME] SCRIPT ARGUMENT...\n", stderr);
+        fputs("usage: omacvm-mac-window [--title TITLE] [--shape WIDTHxHEIGHT@SCALE] [--corner PART] [--touch 0|1] [--mac NAME] SCRIPT ARGUMENT...\n", stderr);
         return 2;
     }
     width = (int)((float)source.width / source.scale) + 2 * MARGIN;
