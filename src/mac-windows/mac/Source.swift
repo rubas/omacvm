@@ -20,8 +20,8 @@ protocol Source: AnyObject {
     /// `gone` with the reason when there is nothing left to show.
     func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void, gone: @escaping (String) -> Void)
     func picture() -> CVPixelBuffer?
-    /// The VM's window has this size, in points.
-    func fit(_ window: CGSize)
+    /// The VM's window has this many pixels, and its desktop this many for one point.
+    func fit(_ window: CGSize, scale: Double)
     /// A touch, a click, a scroll or a key.
     func input(_ type: FromGuest, _ fields: inout Fields) throws
     func press(_ action: String)
@@ -60,8 +60,8 @@ func stream(_ source: Source, over wire: Wire, ended: @escaping () -> Never) thr
         case .size:
             let (width, height) = (Int(try fields.next(UInt32.self)), Int(try fields.next(UInt32.self)))
             guard (64...8192).contains(width), (64...8192).contains(height) else { throw WireError("no window is \(width)x\(height)") }
-            let window = (Double(try fields.next(UInt32.self)), Double(try fields.next(UInt32.self)), max(Double(try fields.next(UInt32.self)), 120) / 120)
-            source.fit(CGSize(width: window.0 / window.2, height: window.1 / window.2))
+            source.fit(CGSize(width: Double(try fields.next(UInt32.self)), height: Double(try fields.next(UInt32.self))),
+                       scale: Double(try fields.next(UInt32.self)) / 120)
             // Never more pixels than the source has.
             let best = source.hello
             let fit = min(1, Double(best.width) / Double(width), Double(best.height) / Double(height))

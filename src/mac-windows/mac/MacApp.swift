@@ -82,8 +82,8 @@ final class MacApp: Source {
     // MARK: The source
 
     var hello: Hello {
-        let size = desk?.size ?? CGSize(width: 1280, height: 800)
-        return Hello(width: UInt32(size.width) * 2, height: UInt32(size.height) * 2, scale: 2, corner: 0, touch: 0, turn: 0)
+        let (size, density) = desk.map { ($0.size, $0.density) } ?? (CGSize(width: 1280, height: 800), 2)
+        return Hello(width: UInt32(size.width) * density, height: UInt32(size.height) * density, scale: Float32(density), corner: 0, touch: 0, turn: 0)
     }
 
     func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void, gone: @escaping (String) -> Void) {
@@ -91,16 +91,18 @@ final class MacApp: Source {
     }
 
     /// The first size makes the display, so that the app starts in the right one.
-    func fit(_ window: CGSize) {
+    func fit(_ window: CGSize, scale: Double) {
         DispatchQueue.main.async { [self] in
-            // A pixel of the display is a pixel of the window, which keeps it sharp.
-            let size = CGSize(width: (window.width / 2).rounded(.down), height: (window.height / 2).rounded(.down))
+            // A pixel of the display is a pixel of the window, which keeps it sharp. The Mac
+            // knows only displays with 1 or 2 of them for a point.
+            let density: UInt32 = scale < 1.5 ? 1 : 2
+            let size = CGSize(width: (window.width / Double(density)).rounded(.down), height: (window.height / Double(density)).rounded(.down))
             do {
                 if let desk {
-                    guard try desk.resize(size) else { return }
+                    guard try desk.resize(size, density) else { return }
                     arrange(all: true)
                 } else {
-                    let new = try Desk(size)
+                    let new = try Desk(size, density)
                     (desk, hands) = (new, Hands())
                     follow()
                     new.start(changed: changed, gone: gone)
@@ -114,25 +116,42 @@ final class MacApp: Source {
 
     // MARK: Its windows
 
-    private func windows() -> [AXUIElement] {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success else { return [] }
-        return value as? [AXUIElement] ?? []
-    }
+    private func windows() -> [AXUIElement] { attribute(element, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
 
     /// Fills the display with each window that isn't there yet, or with all of them. A
-    /// dialog and a window with a fixed size only move.
+    /// dialog and a window with a fixed size go to the middle.
     private func arrange(all: Bool) {
         guard let desk else { return }
         let room = desk.room
-        for window in windows() {
-            var place = CGPoint.zero, value: CFTypeRef?
-            if AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &value) == .success { AXValueGetValue(value as! AXValue, .cgPoint, &place) }
-            guard all || !desk.frame.contains(place) else { continue }
-            var corner = room.origin, size = room.size
-            AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &corner)!)
-            AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+        for window in windows() where all || !room.contains(place(of: window)) {
+            move(window, to: room.origin)
+            if attribute(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole {
+                var size = room.size
+                AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+            }
+            let left = place(of: window)
+            let spare = CGSize(width: room.width - left.width, height: room.height - left.height)
+            if spare.width > 1 || spare.height > 1 {
+                move(window, to: CGPoint(x: room.minX + max(0, spare.width / 2).rounded(), y: room.minY + max(0, spare.height / 2).rounded()))
+            }
         }
+    }
+
+    private func attribute(_ window: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(window, name as CFString, &value) == .success ? value : nil
+    }
+
+    private func place(of window: AXUIElement) -> CGRect {
+        var frame = CGRect.null
+        if let value = attribute(window, kAXPositionAttribute) { AXValueGetValue(value as! AXValue, .cgPoint, &frame.origin) }
+        if let value = attribute(window, kAXSizeAttribute) { AXValueGetValue(value as! AXValue, .cgSize, &frame.size) }
+        return frame
+    }
+
+    private func move(_ window: AXUIElement, to: CGPoint) {
+        var corner = to
+        AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &corner)!)
     }
 
     private func follow() {
@@ -172,8 +191,7 @@ final class MacApp: Source {
         DispatchQueue.main.async { [self] in
             front()
             for window in windows() {
-                var button: CFTypeRef?
-                if AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button) == .success { AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) }
+                if let button = attribute(window, kAXCloseButtonAttribute) { AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) }
             }
         }
         return false

@@ -1,8 +1,11 @@
-// omacvm-mac-window: a simulator of a Mac as a window of this desktop (feature
-// mac-windows). omacvm-mac starts it.
+// omacvm-mac-window: a simulator or an app of a Mac as a window of this desktop
+// (feature mac-windows). omacvm-mac starts it.
 //
 //   omacvm-mac-window [--title TITLE] [--shape WIDTHxHEIGHT@SCALE] [--corner PART]
-//                     [--mac NAME] SCRIPT ARGUMENT...
+//                     [--touch 0|1] [--mac NAME] SCRIPT ARGUMENT...
+//
+//   --touch 0  an app, which gets the pointer, both buttons and every shortcut. It
+//              has the whole window, in the window's own size.
 //
 //   SCRIPT --connect ARGUMENT...  connects its stdin and stdout to the helper on
 //                                 the Mac. Exit status 255 is a lost connection,
@@ -644,7 +647,9 @@ static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial, uint3
         send_touch(down ? 0 : 2);
         return;
     }
-    uint8_t which = button == BTN_LEFT ? 0 : button == BTN_RIGHT ? 1 : 2;
+    if (button > BTN_MIDDLE) return;
+    uint8_t which = (uint8_t)(button - BTN_LEFT);
+    asked_to_close = false;
     buttons = down ? buttons | 1u << which : buttons & ~(1u << which);
     send_button(which, down);
 }
@@ -877,6 +882,7 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
         return;
     }
     xkb_keysym_t sym = xkb_state_key_get_one_sym(state, key + 8);
+    asked_to_close = false;
     if (phase != LIVE) { if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) try_again(); return; }
     bool command = mods & (MOD_CTRL | MOD_CMD);
     if (!command && compose) {
@@ -899,6 +905,9 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     if (sym == XKB_KEY_Insert && (mods & MOD_CTRL)) { sym = XKB_KEY_c; with = MOD_CMD; }
     else if (sym == XKB_KEY_Insert && (mods & MOD_SHIFT)) { sym = XKB_KEY_v; with = MOD_CMD; }
     else if (sym == XKB_KEY_Delete && (mods & MOD_SHIFT)) { sym = XKB_KEY_x; with = MOD_CMD; }
+    // The next tab and Xcode's completion are Control on the Mac too. With Cmd, they
+    // would open its app switcher and Spotlight.
+    if (!source.touch && (mods & MOD_CTRL) && (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab || sym == XKB_KEY_space)) with = (uint8_t)((mods & MOD_ALT) | MOD_CTRL);
 
     struct stroke strokes[2];
     uint32_t c = xkb_keysym_to_utf32(sym);
@@ -1150,8 +1159,9 @@ int main(int argc, char **argv) {
         fputs("usage: omacvm-mac-window [--title TITLE] [--shape WIDTHxHEIGHT@SCALE] [--corner PART] [--touch 0|1] [--mac NAME] SCRIPT ARGUMENT...\n", stderr);
         return 2;
     }
-    width = (int)((float)source.width / source.scale) + 2 * MARGIN;
-    height = (int)((float)source.height / source.scale) + 2 * MARGIN;
+    int around = source.touch ? 2 * MARGIN : 0;
+    width = (int)((float)source.width / source.scale) + around;
+    height = (int)((float)source.height / source.scale) + around;
     const char *stats_file = getenv("MAC_WINDOW_STATS"), *probe_count = getenv("MAC_WINDOW_PROBE");
     if (stats_file) stats = fopen(stats_file, "a");
     if (probe_count && stats) probes_left = atoi(probe_count);

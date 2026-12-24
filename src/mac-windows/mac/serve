@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the helper of this folder, and builds it before when this version has none
-# on this Mac yet. It needs Xcode, which the simulators need anyway.
+# on this Mac yet. That needs the Command Line Tools, and the simulators need Xcode.
 #   serve VERSION COMMAND [ARGUMENT...]   from the VM over ssh
 #   serve --only LINE                     the same for the VM's own Mac, as the only
 #                                         command that its key may run (access.sh)
@@ -32,15 +32,19 @@ case $only:${1:-} in
 esac
 
 # In C, as the order of the files depends on the language.
-digest=$(LC_ALL=C; cat "$here"/*.swift "$here"/*.h "$here/build.sh" | shasum -a 256 | cut -c1-16)
+digest=$(LC_ALL=C; cat "$here"/*.swift "$here"/*.h "$here/build.sh" "$here/Info.plist" | shasum -a 256 | cut -c1-16)
 mkdir -p ~/Library/Caches/org.omacvm.mac-windows
 cache=$(cd ~/Library/Caches/org.omacvm.mac-windows && pwd -P)
-if [[ ! -x $cache/$digest/omacvm-mac-window ]]; then
-  # xcode-select first, as xcrun without the Command Line Tools opens a dialog.
-  if ! { xcode-select -p && xcrun --find simctl; } >/dev/null 2>&1; then
-    echo "mac-windows: This Mac has no Xcode, which brings the simulators." >&2
-    exit 1
-  fi
+helper="$cache/$digest/OmacVM Mac Windows.app/Contents/MacOS/omacvm-mac-window"
+# xcode-select first, as xcrun without the Command Line Tools opens a dialog.
+if ! xcode-select -p >/dev/null 2>&1; then
+  echo "mac-windows: This Mac has no Xcode and no Command Line Tools. Run xcode-select --install on it." >&2
+  exit 1
+elif [[ $1 == simulators ]] && ! xcrun --find simctl >/dev/null 2>&1; then
+  echo "mac-windows: This Mac has no Xcode, which brings the simulators." >&2
+  exit 1
+fi
+if [[ ! -x $helper ]]; then
   echo "mac-windows: Preparing the Mac…" >&2
   new=$(mktemp -d "$cache/new.XXXXXX")
   trap 'rm -rf -- "${new:?}"' EXIT
@@ -53,4 +57,4 @@ if [[ ! -x $cache/$digest/omacvm-mac-window ]]; then
 fi
 touch "$cache/$digest"
 case $here in "$cache"/*) touch "$here" ;; esac
-exec "$cache/$digest/omacvm-mac-window" "$@"
+exec "$helper" "$@"

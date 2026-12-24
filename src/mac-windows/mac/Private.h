@@ -15,7 +15,7 @@
 
 @interface CGVirtualDisplaySettings : NSObject
 @property (nonatomic, retain, nonnull) NSArray<CGVirtualDisplayMode *> *modes;
-@property (nonatomic) uint32_t hiDPI; // 1: the modes are in points of 2 pixels
+@property (nonatomic) uint32_t hiDPI; // 1: the modes are in points of 2 pixels, 0: of 1
 @end
 
 @interface CGVirtualDisplayDescriptor : NSObject

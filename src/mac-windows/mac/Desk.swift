@@ -1,5 +1,5 @@
-// A display of its own for one app: it exists only in memory, has 2 pixels per point
-// and the size of the VM's window. macOS lets no app cover it from another display.
+// A display of its own for one app: it exists only in memory and has the size of the
+// VM's window. macOS lets no app cover it from another display.
 import AppKit
 import ScreenCaptureKit
 
@@ -11,6 +11,7 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
     private enum Kind: UInt32 { case app = 1, standIn = 2 }
 
     private(set) var size: CGSize // points
+    private(set) var density: UInt32 // pixels for each, 1 or 2
     private let display: CGVirtualDisplay
     private var standIn: CGVirtualDisplay?
     private var stream: SCStream?
@@ -30,10 +31,10 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
         return CGRect(x: frame.minX, y: frame.minY + bar, width: frame.width, height: frame.height - bar)
     }
 
-    init(_ size: CGSize) throws {
-        self.size = Self.fitting(size)
+    init(_ size: CGSize, _ density: UInt32) throws {
+        (self.size, self.density) = (Self.fitting(size), density)
         standIn = try Self.standInForScreen()
-        display = try Self.make(.app, "OmacVM", self.size, sharp: true)
+        display = try Self.make(.app, "OmacVM", self.size, density)
         super.init()
     }
 
@@ -41,7 +42,7 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
         CGSize(width: min(max(size.width.rounded(), least.width), most.width), height: min(max(size.height.rounded(), least.height), most.height))
     }
 
-    private static func make(_ kind: Kind, _ name: String, _ size: CGSize, sharp: Bool) throws -> CGVirtualDisplay {
+    private static func make(_ kind: Kind, _ name: String, _ size: CGSize, _ density: UInt32) throws -> CGVirtualDisplay {
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.queue = .main
         descriptor.name = name
@@ -49,13 +50,13 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
         (descriptor.maxPixelsWide, descriptor.maxPixelsHigh) = (UInt32(most.width) * 2, UInt32(most.height) * 2)
         descriptor.sizeInMillimeters = CGSize(width: size.width * 0.23, height: size.height * 0.23)
         guard let display = CGVirtualDisplay(descriptor: descriptor) else { throw WireError("macOS makes no display for the app") }
-        try set(display, size, sharp: sharp)
+        try set(display, size, density)
         return display
     }
 
-    private static func set(_ display: CGVirtualDisplay, _ size: CGSize, sharp: Bool) throws {
+    private static func set(_ display: CGVirtualDisplay, _ size: CGSize, _ density: UInt32) throws {
         let settings = CGVirtualDisplaySettings()
-        settings.hiDPI = sharp ? 1 : 0
+        settings.hiDPI = density - 1
         settings.modes = [CGVirtualDisplayMode(width: UInt32(size.width), height: UInt32(size.height), refreshRate: 60)]
         guard display.apply(settings) else { throw WireError("macOS makes no display of \(Int(size.width)) x \(Int(size.height))") }
         // Everybody hears of it a moment later.
@@ -75,14 +76,14 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
             CGDisplayVendorNumber(id) == vendor ? CGDisplayModelNumber(id) == Kind.standIn.rawValue : CGDisplayScreenSize(id) != .zero
         }
         if real { return nil }
-        return try make(.standIn, "Desktop", CGDisplayBounds(CGMainDisplayID()).size, sharp: false)
+        return try make(.standIn, "Desktop", CGDisplayBounds(CGMainDisplayID()).size, 1)
     }
 
-    func resize(_ new: CGSize) throws -> Bool {
+    func resize(_ new: CGSize, _ density: UInt32) throws -> Bool {
         let new = Self.fitting(new)
-        guard new != size else { return false }
-        try Self.set(display, new, sharp: true)
-        size = new
+        guard new != size || density != self.density else { return false }
+        try Self.set(display, new, density)
+        (size, self.density) = (new, density)
         stream?.updateConfiguration(configuration) { if let error = $0 { note("the picture kept its size: \(error.localizedDescription)") } }
         return true
     }
@@ -91,7 +92,7 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private var configuration: SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
-        (configuration.width, configuration.height) = (Int(size.width) * 2, Int(size.height) * 2)
+        (configuration.width, configuration.height) = (Int(size.width) * Int(density), Int(size.height) * Int(density))
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)

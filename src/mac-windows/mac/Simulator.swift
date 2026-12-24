@@ -311,7 +311,7 @@ extension Simulator {
             }
         }
 
-        func fit(_: CGSize) {} // a phone keeps its shape
+        func fit(_: CGSize, scale _: Double) {} // a phone keeps its shape
 
         func close() -> Bool { true }
 
