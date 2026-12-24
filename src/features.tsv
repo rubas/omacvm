@@ -6,6 +6,7 @@
 # laptop (needs a Mac with a battery), logo (needs a MacBook Pro with a lit Apple logo on its lid), app-only (OmacVM.app's VMs only; every VM is one since 3.4.0),
 # omarchy-45 (needs Omarchy 4.5 or newer in the VM: the VM folder's omarchy record on the Mac, `pacman -Q omarchy`
 # in the VM; no record yet: the VM decides).
+# from-mac (only the Mac switches it on, never the VM's control centre or the VM's own copy; off works from both).
 # no-av1 (offered only on a Mac whose media engine has no AV1 decoder, asked at run time: M1 and M2 Macs).
 bridge	on	mac,vm	-	-	OmacVM Bridge	the Mac's Wi-Fi, Bluetooth, audio, Night Shift and media keys in Omarchy's bar
 wallpaper	on	vm	-	bridge	Wallpaper on the Mac	Omarchy's wallpaper becomes the Mac's, following the theme
@@ -33,4 +34,4 @@ touch-id	off	mac,vm	-	bridge	Touch ID	unlock 1Password, sudo and system prompts 
 mac-ime	off	vm	experimental,app-only	-	Mac input: Chinese, Japanese…	type Chinese, Japanese, Korean, Vietnamese and other candidate-window languages in Omarchy with your Mac's own input methods: the Mac's candidate window at the caret, keys and shortcuts as before; set up in the VM the first time (under a minute), active from the VM's next start (OmacVM.app only)
 drag-drop	off	vm	experimental,app-only	-	Drag and drop files	drop files from the Finder onto the VM's window: they go into the app under the pointer, or into Downloads; read-only copies of just the files you drop, folders refused; from the VM's next start (OmacVM.app only)
 security-key	off	vm	experimental,app-only	-	USB security key	use a FIDO security key plugged into the Mac (YubiKey, SoloKey, Titan) for passkeys and two-factor sign-ins in Omarchy's browsers: the VM takes the key only while an app uses it and hands it back to macOS after; from the VM's next start (OmacVM.app only)
-mac-windows	off	mac,vm	experimental,app-only	-	Mac windows	open iPhone, iPad and Apple Watch simulators as windows in Omarchy, from this Mac's Xcode or another Mac over ssh, via iPhone Simulator in the launcher or omacvm-mac open simulator; builds a small viewer in the VM the first time (OmacVM.app only)
+mac-windows	off	mac,vm	experimental,app-only,from-mac	-	Mac windows	open iPhone, iPad and Apple Watch simulators as windows in Omarchy, from this Mac's Xcode or another Mac over ssh, via iPhone Simulator in the launcher or omacvm-mac open simulator; builds a small viewer in the VM the first time (OmacVM.app only)

@@ -130,6 +130,10 @@ feature_available() {
   fi
   if feature_has_tag "$1" logo && [[ $(mac_logo) != yes ]]; then REASON="needs a MacBook Pro with a lit Apple logo"; return 1; fi
   if feature_has_tag "$1" app-only && [[ -n ${TYPE:-} && $TYPE != app ]]; then REASON="OmacVM.app only"; return 1; fi
+  # OMACVM_ADMIN_PROMPT=none: a VM asks (its control centre, through the Bridge).
+  if feature_has_tag "$1" from-mac && [[ ${OMACVM_ADMIN_PROMPT:-} == none && ${FV[$1]:-off} != on ]]; then
+    REASON="goes on only from the Mac: omacvm enable ${FN[$1]}"; return 1
+  fi
   return 0
 }
 
@@ -163,6 +167,8 @@ features_fix() {
 
 features_read_record() {
   local i v rec
+  # The VM's copy never switches on what only the Mac may.
+  for ((i = 0; i < ${#FN[@]}; i++)); do ! feature_has_tag "$i" from-mac || FV[$i]=off; done
   [[ -n ${1:-} && -f $1/features ]] || return 0
   rec=" $(tr '\n\t' '  ' < "$1/features") "
   for ((i = 0; i < ${#FN[@]}; i++)); do
