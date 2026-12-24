@@ -33,19 +33,20 @@ protocol Source: AnyObject {
     func screenshot() throws -> Data
 }
 
-/// Returns true once the person closed the window, and false when the
-/// connection or the source is gone.
-func stream(_ source: Source, over wire: Wire) throws -> Bool {
-    let streamer = Streamer(wire: wire, picture: source.picture)
+/// Returns true once the person closed the window, and false when the connection
+/// is gone. When there is no picture any more, it says why and calls `ended`.
+func stream(_ source: Source, over wire: Wire, ended: @escaping () -> Never) throws -> Bool {
+    func end(_ reason: String) {
+        wire.send(.bye, reason)
+        ended()
+    }
+    let streamer = Streamer(wire: wire, picture: source.picture, failed: end)
     func greet() {
         var hello = source.hello
         withUnsafeBytes(of: &hello) { head in Data(source.title.utf8).withUnsafeBytes { wire.send(.hello, [head, $0]) } }
     }
     greet()
-    source.start(changed: streamer.changed, reshaped: greet, gone: { reason in
-        wire.send(.bye, reason)
-        exit(0)
-    })
+    source.start(changed: streamer.changed, reshaped: greet, gone: end)
 
     let clipboard = Clipboard(source, wire)
     let awake = Awake()

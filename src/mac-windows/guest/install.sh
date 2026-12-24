@@ -61,6 +61,10 @@ case ${1:-} in
   off)
     [[ $(readlink "$BIN/mac" 2>/dev/null) != omacvm-mac ]] || rm -f "$BIN/mac"
     had=$([[ -f $ICON ]] && echo yes || true)
+    # An open window would stay connected to the Mac.
+    for process in /proc/[0-9]*; do
+      [[ $(readlink "$process/exe" 2>/dev/null) != "$WINDOW" ]] || kill "${process#/proc/}" 2>/dev/null || true
+    done
     rm -f "$WINDOW" "$INFO" "$BIN/omacvm-mac" "$ENTRY" "$ICON" "$HOOK"
     rm -rf -- "${OWN:?}"
     [[ -z $had ]] || icons ;;

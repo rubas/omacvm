@@ -40,7 +40,7 @@ func become(_ arguments: String...) -> Never {
 func streamSimulator(_ udid: String) throws {
     let simulator = try Simulator(udid: udid)
     var closed = false
-    do { closed = try stream(Simulator.Stream(simulator), over: Wire()) } catch { note("\(error)") }
+    do { closed = try stream(Simulator.Stream(simulator), over: Wire(), ended: { become("leave", udid, "0") }) } catch { note("\(error)") }
     // A lost connection may come back, and then the apps are still open.
     become("leave", udid, closed ? "0" : "600")
 }
