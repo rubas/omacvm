@@ -1,0 +1,74 @@
+#!/bin/bash
+# Runs the helper of this folder, and builds it before when this version has none
+# on this Mac yet. That needs the Command Line Tools, and the simulators need Xcode.
+#   serve VERSION COMMAND [ARGUMENT...]   from the VM over ssh
+#   serve --only LINE                     the same for the VM's own Mac, as the only
+#                                         command that its key may run (access.sh)
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+version=1 # of the stream, as in guest/omacvm-mac
+
+only=""
+if [[ ${1:-} == --only ]]; then
+  only=$2
+  # A connection from before can still ask after the VM's key is gone.
+  if ! grep -qs -- " $only\$" ~/.ssh/authorized_keys; then
+    echo "mac-windows: This VM no longer has access to this Mac's simulators." >&2
+    exit 1
+  fi
+  read -ra words <<<"${SSH_ORIGINAL_COMMAND:-}" || true
+  # The VM asks every Mac for ".../serve VERSION COMMAND".
+  while (( ${#words[@]} )) && [[ ${words[0]##*/} != serve ]]; do words=(${words[@]+"${words[@]:1}"}); done
+  set -- ${words[@]+"${words[@]:1}"}
+fi
+if [[ ${1:-} != "$version" ]]; then
+  echo "mac-windows: The Mac and the VM have different versions of OmacVM. Update both." >&2
+  exit 1
+fi
+shift
+case $only:${1:-} in
+  :*|*:simulators|*:create|*:simulator) ;;
+  *) echo "mac-windows: A VM can't ask its own Mac for that." >&2; exit 1 ;;
+esac
+
+# In C, as the order of the files depends on the language.
+digest=$(LC_ALL=C; cat "$here"/*.swift "$here"/*.h "$here/build.sh" "$here/Info.plist" | shasum -a 256 | cut -c1-16)
+mkdir -p ~/Library/Caches/org.omacvm.mac-windows
+cache=$(cd ~/Library/Caches/org.omacvm.mac-windows && pwd -P)
+helper="$cache/$digest/OmacVM Mac Windows.app/Contents/MacOS/omacvm-mac-window"
+# xcode-select first, as xcrun without the Command Line Tools opens a dialog.
+if ! xcode-select -p >/dev/null 2>&1; then
+  echo "mac-windows: This Mac doesn't have Xcode or the Command Line Tools. Run xcode-select --install on it." >&2
+  exit 1
+elif [[ $1 == simulators ]] && ! xcrun --find simctl >/dev/null 2>&1; then
+  echo "mac-windows: This Mac has no Xcode, which brings the simulators." >&2
+  exit 1
+fi
+if [[ ! -x $helper ]]; then
+  echo "mac-windows: Preparing the Mac…" >&2
+  new=$(mktemp -d "$cache/new.XXXXXX")
+  trap 'rm -rf -- "${new:?}"' EXIT
+  "$here/build.sh" "$new" >&2
+  # Another window may have built the same meanwhile.
+  mv "$new" "$cache/$digest" 2>/dev/null || true
+  trap - EXIT
+  # Versions that nobody used for a month go.
+  find "$cache" -mindepth 1 -maxdepth 1 -mtime +30 -exec rm -rf -- {} +
+fi
+touch "$cache/$digest"
+if [[ $1 == app ]]; then
+  # macOS keeps the answer to one of its questions with the app's path, so an app's
+  # window always starts from the same one.
+  app="$cache/OmacVM Mac Windows.app"
+  if ! cmp -s "$helper" "$app/Contents/MacOS/omacvm-mac-window"; then
+    new=$(mktemp -d "$cache/new.XXXXXX")
+    cp -R "$cache/$digest/OmacVM Mac Windows.app" "$new"
+    rm -rf -- "${app:?}"
+    mv "$new/OmacVM Mac Windows.app" "$app"
+    # When two windows did this at once, the second one lies in the first.
+    rm -rf -- "$new" "$app/${app##*/}"
+  fi
+  helper="$app/Contents/MacOS/omacvm-mac-window"
+fi
+case $here in "$cache"/*) touch "$here" ;; esac
+exec "$helper" "$@"

@@ -9,7 +9,7 @@
 # Features: the list in ../features.tsv (bridge, wallpaper, gestures, scroll-momentum,
 # omanotch, mac-clock, camera, no-idle-lock, autologin, thp-kernel, battery, logo-light, external-brightness,
 # control-centre, fast-network, chromium-video, youtube-vp9, gpu-compute, vulkan, x86-apps, touch-id, mac-ime,
-# drag-drop, security-key, mission-control, fewer-animations) with its defaults; a feature
+# drag-drop, security-key, mission-control, fewer-animations, mac-windows) with its defaults; a feature
 # needing another one is off without it. Choices are kept in /etc/omacvm/env,
 # so a later run without --feature keeps them.
 # --vm-type: app (OmacVM.app), the only one; anything else stops (exit 2):
@@ -551,6 +551,17 @@ if want fewer-animations; then
     "$R/animations/guest/install.sh" "$U" on || not_set_up fewer-animations "Fewer animations"
   else
     "$R/animations/guest/install.sh" "$U" off || not_set_up fewer-animations "Fewer animations (off)"
+  fi
+fi
+# Mac windows (OmacVM.app): the window for a Mac's simulators, built once in the
+# VM, the command omacvm-mac and the app launcher's entry. The Mac's side is
+# mac-windows/mac/access.sh (omacvm apply) for the VM's own Mac.
+if want mac-windows; then
+  if [[ ${F[mac-windows]} == on ]]; then
+    log "Mac windows (experimental; the first time a small window program builds)"
+    "$R/mac-windows/guest/install.sh" on || not_set_up mac-windows "Mac windows"
+  else
+    "$R/mac-windows/guest/install.sh" off || not_set_up mac-windows "Mac windows (off)"
   fi
 fi
 if ! want battery; then
