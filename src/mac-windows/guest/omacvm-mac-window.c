@@ -311,8 +311,8 @@ static void start_gl(void) {
 static int buffer_size(int logical) { return (int)((uint32_t)logical * scale120 + 60) / 120; }
 
 // Where the picture goes, in buffer pixels: as large as fits, and never larger
-// than it is, as that would blur it. An app fills the window, and its picture
-// stays at the top left until it comes in a new size.
+// than it is, as that would blur it. An app's stays at the top left until it
+// comes in the window's new size.
 static void picture_rect(float r[4]) {
     float w = (float)buffer_size(width), h = (float)buffer_size(height);
     if (!source.touch && !shown.frame) {
@@ -448,7 +448,11 @@ static void draw(bool new_picture) {
         glUniform1i(u_kind, EMPTY);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
-    glUniform4fv(u_rect, 1, r);
+    // An app fills the window: what its picture doesn't cover yet takes the
+    // colours of its edge, as the shader goes no further than `last`.
+    float all[4] = { 0, 0, (float)w, (float)h };
+    const float *place = source.touch ? r : all;
+    glUniform4fv(u_rect, 1, place);
     glUniform1f(u_corner, corner);
     glUniform1f(u_grey, 0.07f);
     bool nv12 = shown.frame && shown.frame->format == AV_PIX_FMT_DRM_PRIME && ((const AVDRMFrameDescriptor *)shown.frame->data[0])->nb_layers == 2;
@@ -457,7 +461,7 @@ static void draw(bool new_picture) {
     glUniform1f(u_dim, phase == LIVE || !shown.frame ? 1 : 0.2f);
     if (shown.frame) {
         float fw = (float)shown.frame->width, fh = (float)shown.frame->height;
-        glUniform2f(u_part, (float)shown.head.width / fw, (float)shown.head.height / fh);
+        glUniform2f(u_part, (float)shown.head.width / fw * place[2] / r[2], (float)shown.head.height / fh * place[3] / r[3]);
         glUniform2f(u_last, ((float)shown.head.width - 1) / fw, ((float)shown.head.height - 1) / fh);
     }
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
