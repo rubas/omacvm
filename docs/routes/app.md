@@ -454,6 +454,9 @@ the VM's SSH on `127.0.0.1:<port>`.
   The app's QEMU carries a libslirp patch for that
   (`OMACVM_SLIRP_HOST_PORTS`). One more port when the Mac has a proxy on
   its 127.0.0.1 (`MacProxy.swift`, [Behind a proxy](../guide.md#behind-a-proxy)).
+  While `mac-windows` is on, port 22 (Remote Login) is open too. A simulator uses the Mac's
+  network, so its Safari can reach the rest of what runs on 127.0.0.1
+  ([mac-windows.md](../mac-windows.md#good-to-know)).
 - The clipboard and the Mac's battery do not use the network: each has its
   own virtio port (`org.omacvm.clipboard`, `org.omacvm.battery`) on a socket
   only the app's user can open. So do the displays (`org.omacvm.display`,

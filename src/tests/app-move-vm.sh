@@ -420,6 +420,11 @@ mv "$V/before-omarchy-4.5/disk.img" "$V/disk.img"   # where an Undo that renamed
 mv_run ok undo; rc=$?
 expect "Undo after an Undo cut off past the disk: undone, the records from before back (4.0, not 4.5)" \
   "0 undone 4.0.3rc4 omarchy-mac rc gone $sum0" "$rc $(jget state) $(cat "$V/omarchy") $([[ -e $V/before-omarchy-4.5 ]] && echo there || echo gone) $(shasum "$V/disk.img" | cut -c1-40)"
+fresh; echo "bridge=on gestures=on mac-windows=on" > "$V/features"
+mv_run ok run; echo "bridge=off mac-windows=off" > "$V/features"
+mv_run ok undo OMACVM_TEST_UNDO_STOP=disk; mv_run ok undo
+expect "Undo after the Mac took its simulators back: the features from before, and that stays off" \
+  "bridge=on gestures=on mac-windows=off" "$(cat "$V/features")"
 fresh
 sum0=$(shasum "$V/disk.img" | cut -c1-40)
 mv_run ok run
