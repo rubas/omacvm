@@ -57,8 +57,8 @@ final class Hands {
         else { return }
         if phase != 2 {
             // As from a trackpad, so that a page can bounce and a view can snap.
-            let step: NSEvent.Phase = phase == 1 ? .ended : scrolling ? .changed : .began
-            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64([.began: 1, .changed: 2, .ended: 4][step]!))
+            let step: CGScrollPhase = phase == 1 ? .ended : scrolling ? .changed : .began
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(step.rawValue))
             event.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: by.dy)
             event.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: by.dx)
             scrolling = phase == 0

@@ -289,6 +289,8 @@ extension Simulator {
 
         func fit(_: CGSize) {} // a phone keeps its shape
 
+        func close() -> Bool { true }
+
         func press(_ action: String) {
             guard let turns: UInt32 = ["left": 3, "right": 1][action] else { return device.press(action) }
             hello.turn = (hello.turn + turns) % 4

@@ -25,6 +25,9 @@ protocol Source: AnyObject {
     /// A touch, a click, a scroll or a key.
     func input(_ type: FromGuest, _ fields: inout Fields) throws
     func press(_ action: String)
+    /// The person closed the window. Returns whether the source is done with it, and
+    /// otherwise `gone` comes later.
+    func close() -> Bool
     /// Characters that no key of a US keyboard types.
     func type(_ text: Data)
     func copy(_ text: Data)
@@ -76,7 +79,7 @@ func stream(_ source: Source, over wire: Wire, ended: @escaping () -> Never) thr
         case .clipboard: clipboard.receive(data)
         case .action:
             switch String(decoding: data, as: UTF8.self) {
-            case "close": return false
+            case "close": if source.close() { return false }
             case "copy": clipboard.send(copied: true)
             case "screenshot":
                 DispatchQueue.global().async {
