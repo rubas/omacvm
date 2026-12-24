@@ -5,6 +5,12 @@ in more words.
 
 ## Unreleased
 
+- **iPhone simulators as windows in Omarchy** (experimental, off by default). Open the iPhone, iPad
+  and Apple Watch simulators of this Mac or another Mac with Xcode as regular windows in Omarchy.
+  They show at full sharpness without opening an app on the Mac. Touch, scroll, keyboard, text
+  clipboard, screenshots and rotation work in the window. There is no sound yet. On the Mac, turn on
+  Remote Login and run `omacvm enable mac-windows`. Then restart the VM once unless you use the fast
+  network ([docs/mac-windows.md](docs/mac-windows.md)).
 - **USB security key** (experimental, off by default): passkeys and two-factor sign-ins in the VM
   with a YubiKey, SoloKey or Titan plugged into the Mac. The key stays with macOS until an app in the
   VM uses it and goes back right after. **Sharing & Devices > USB security key**, or

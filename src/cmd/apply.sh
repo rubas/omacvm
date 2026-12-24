@@ -190,6 +190,7 @@ rd=""
 if [[ $TYPE == app ]] && (( NAMED )) && rd=$(app_dir "$VM"); then
   [[ -z $had ]] || features_read_record "$rd"
 fi
+MW_HAD=0; [[ -z $rd ]] || ! app_mac_windows_on "$rd" || MW_HAD=1
 # What was switched outside OmacVM keeps its real state: the fast network
 # (the app's button writes the fast-network file) and autologin (SDDM, also an
 # Omarchy install's own file). An apply without --feature for them keeps it.
@@ -467,6 +468,40 @@ else
   # On without a key: the VM's PAM line gets 403 and the password comes.
   if on touch-id; then log "Touch ID: not set up (it needs the VM by name and the Bridge token: not --ip, not --no-token)"; fi
 fi
+# Mac windows: this Mac's own simulators for the VM, over ssh with a key that can
+# only run their helper (mac-windows/mac/access.sh). The VM can still use another Mac
+# without it, so nothing here ends apply.
+MW_WHY=""
+mw_access() { "$R/src/mac-windows/mac/access.sh" "$1" "$(vm_key_file "$TYPE" "$VM")" "${@:2}"; }
+vm_mac_windows() {   # DIR: root's, for the desktop user to read; without a config, nothing stays there
+  COPYFILE_DISABLE=1 tar --no-xattrs -C "$1" -cf - . |
+    gssh "$IP" "set -e; d=/etc/omacvm/mac-windows; g=\$(id -g '$U')
+      install -d -m755 /etc/omacvm; rm -rf \$d; install -d -m700 \$d
+      tar --no-same-owner --no-overwrite-dir -C \$d -xf -
+      if [ -s \$d/config ]; then chown \"root:\$g\" \$d \$d/*; chmod 640 \$d/*; chmod 750 \$d; else rm -rf \$d; fi"
+}
+# A disable that ran meanwhile took the VM's key back on the Mac alone, and it counts.
+mac_windows_kept() {
+  (( ! MW_HAD )) || app_mac_windows_on "$rd" || FV[$(feature_index mac-windows)]=off
+  on mac-windows
+}
+mac_windows_on() {
+  local dir
+  (( TOKEN && NAMED )) && mac_windows_kept || return 0
+  if (( NEWKEY )); then mw_access off || true; fi
+  dir=$(mktemp -d -t omacvm-mac-windows)
+  MW_WHY=$(mw_access on "$dir" 2>&1) || MW_WHY=${MW_WHY:-the key for them could not be made}
+  if ! mac_windows_kept; then
+    app_mac_windows_off "$TYPE" "$VM" || true
+    rm -rf -- "${dir:?}"
+    return 0
+  fi
+  vm_again "the key for this Mac's simulators" vm_mac_windows "$dir" || MW_WHY="their key did not get into the VM"
+  rm -rf -- "${dir:?}"
+}
+if (( NAMED )) && ! on mac-windows; then
+  app_mac_windows_off "$TYPE" "$VM" || info "Mac windows: the VM's key is still in ~/.ssh/authorized_keys on this Mac"
+fi
 step copy "OmacVM into the VM"
 log "OmacVM -> $IP:/usr/local/share/omacvm"
 # Unpacked beside the one there; swapped in only once it is all there. The
@@ -703,7 +738,11 @@ if ! guest_install "${FV[@]}" 2>&1 | tee "$GI_LOG"; then
     KNOWN=$(gssh "$IP" "grep -v '^#' $S/features.tsv | cut -f1" < /dev/null) || KNOWN=""
     # A repair of the same version changed only those parts: only they go back.
     GI_ARGS=""; [[ -n $ONLY ]] && GI_ARGS=" --only $ONLY"
+    # Taken back for good, also when that is what failed.
+    on mac-windows || PREV[$(feature_index mac-windows)]=off
     guest_install "${PREV[@]}" || die "the VM side failed, and going back failed too: run omacvm apply --vm \"$VM\" again"
+    # Its part takes the VM's key along when it is switched off.
+    if on mac-windows && [[ ${PREV[$(feature_index mac-windows)]} == on ]]; then mac_windows_on; fi
     if [[ $had != "$now" ]]; then
       echo "omacvm apply: rolled back: ${OMA_FAILED:+$OMA_FAILED; }'$VM' has OmacVM $had and its features again; this Mac keeps OmacVM $now. To go on: turn off or repair what failed, or omacvm apply --vm \"$VM\" again" >&2
     else
@@ -715,6 +754,8 @@ if ! guest_install "${FV[@]}" 2>&1 | tee "$GI_LOG"; then
   die "the VM side failed${OMA_FAILED:+: $OMA_FAILED}"
 fi
 gssh "$IP" "rm -rf $S.old" < /dev/null || true
+# Only now, as a VM that went back to what it had would still need it, or never had it.
+if on mac-windows; then mac_windows_on; fi
 # What the VM frees goes back to the Mac: fewer update snapshots (once), the
 # cleaner, a trim (guest/disk-space.sh, up to about a minute). Only after
 # the VM side worked, as update snapshots are the way back to a system that
@@ -755,6 +796,7 @@ if [[ $TYPE == app ]] && (( NAMED )) && d=$(app_dir "$VM"); then
     FV[$(feature_index vulkan)]=off
     gssh "$IP" "f=/etc/omacvm/env; [ ! -f \$f ] || sed -i 's/^OMACVM_FEATURE_vulkan=.*/OMACVM_FEATURE_vulkan=off/' \$f" < /dev/null 2>/dev/null || true
   fi
+  mac_windows_kept || true
   feats=$(for ((i = 0; i < ${#FN[@]}; i++)); do printf '%s=%s ' "${FN[$i]}" "${FV[$i]}"; done)
   # The app reads them only when the VM starts: say which ones wait for that.
   app_features_write "$d" "${feats% }" || true   # 1 = unchanged (set -e)
@@ -851,5 +893,12 @@ if on touch-id && [[ ${PREV[$(feature_index touch-id)]} != on ]] && (( TOKEN && 
   while IFS=$'\t' read -r _ st title text; do
     if [[ $st == off && -n $title ]]; then info "Touch ID: $title: $text"; fi
   done < <(tail -n +2 <<<"$tid")
+fi
+if on mac-windows && [[ ${PREV[$(feature_index mac-windows)]} != on ]]; then
+  if (( NAMED && TOKEN )) && [[ -z $MW_WHY ]]; then
+    if [[ $TYPE == app ]] && d=$(app_dir "$VM" 2>/dev/null) && app_mac_windows_waits "$d" "$IP"; then
+      info "Mac windows: on. Restart the VM once to finish (shut it down, then start it again)"
+    else info "Mac windows are ready: iPhone Simulator in Omarchy's app launcher"; fi
+  else info "Mac windows: ${MW_WHY:-this Mac was not set up for it}. Name a Mac with Xcode in the VM: omacvm-mac use HOST"; fi
 fi
 log "done$( [[ -n $had && $had != "$now" ]] && echo " (OmacVM $had -> $now)"): kernel, memory and keyboard changes apply after a reboot of the VM"
