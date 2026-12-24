@@ -8,7 +8,7 @@
 #   omacvm disable FEATURE... [--vm NAME] [--yes] [--transaction] [--allow-downgrade]
 # Features (src/features.tsv): bridge wallpaper gestures scroll-momentum omanotch
 # mac-clock camera battery logo-light external-brightness chromium-video youtube-vp9 gpu-compute no-idle-lock autologin thp-kernel control-centre
-# fast-network vulkan x86-apps touch-id mac-ime drag-drop security-key mission-control fewer-animations (idle-lock, its name before 3.0.1, still works the other way round:
+# fast-network vulkan x86-apps touch-id mac-ime drag-drop security-key mission-control fewer-animations mac-windows (idle-lock, its name before 3.0.1, still works the other way round:
 # disable idle-lock = enable no-idle-lock). A feature that needs another one brings it
 # along (enable scroll-momentum also enables gestures) or goes with it (disable bridge
 # also disables wallpaper). Changes go through omacvm apply --transaction: the
@@ -108,6 +108,13 @@ else
       if feature_has_tag "$i" no-av1 && ! feature_available "$i"; then usage "${FTITLE[$i]} $REASON"; fi
     done
   fi
+  # Who may open this Mac's simulators is the Mac's alone, so that goes first: the VM
+  # may be off, not answer or not want to. The rest below still takes it out of the VM.
+  if [[ $MODE == disable && " ${WANT[*]} " == *" mac-windows "* ]]; then
+    MW_WAS=$(resolve_vm >&2; was=""; ! app_mac_windows_on "$(app_dir "$VM")" || was=on
+      app_mac_windows_off "$TYPE" "$VM" >&2 || exit
+      [[ -z $was ]] || { info "Mac windows: '$VM' can't open this Mac's simulators anymore" >&2; echo on; }) || exit
+  fi
   resolve_vm start
 fi
 probe=""; [[ -z $IP ]] || probe=$(vm_probe "$IP") || true
@@ -128,6 +135,8 @@ if [[ -n $version ]] && version_lt "$(cat "$R/src/VERSION")" "$version"; then
   fi
 fi
 features_read_env "$probe"
+# Off on the Mac already, but a run that failed left it in the VM.
+[[ $MODE != disable || " ${WANT[*]} " != *" mac-windows "* || ${FV[$(feature_index mac-windows)]} != on ]] || MW_WAS=on
 DRIFT=(); FIXED=""
 rd=""; [[ $TYPE == app && -n $VM ]] && { rd=$(app_dir "$VM" 2>/dev/null) || rd=""; }
 FEATURES_VM_DIR=$rd   # feature_available: the VM's Omarchy (its omarchy record)
@@ -153,6 +162,7 @@ else
     features_record_fix "$IP" "$rd" && FIXED="fixed the record" || FIXED="the record could not be fixed"
   fi
 fi
+[[ ${MW_WAS:-} != on ]] || FV[$(feature_index mac-windows)]=on
 OLD=("${FV[@]}")
 drift_of() {   # NAME -> "on (the app's Fast network setting); OmacVM's record said off: fixed the record", or nothing
   local d n v w said only
@@ -282,6 +292,7 @@ printf '\n  On %s:\n%s' "$VM" "$summary"
 if (( ! YES )) && (( interactive )); then
   ask_yn "Apply?" y || exit 1
 fi
+[[ " ${changes[*]} " != *" mac-windows=off "* ]] || app_mac_windows_off "$TYPE" "$VM"
 # --yes: apply asks nothing either (its control centre question).
 (( YES )) && APPLY_ARGS+=(--yes)
 # Strict for the features it switches, also from a terminal (see the top).

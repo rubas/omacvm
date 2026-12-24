@@ -33,6 +33,10 @@ struct MacLinks: Equatable {
     /// and the app's side of it (Runner, OmacVMFIDO); turned on while the VM
     /// runs, it waits for the next start.
     var securityKey = false
+    /// The Mac's simulators (mac-windows): off unless the file says
+    /// mac-windows=on. Only then does this start reach the Mac's Remote Login,
+    /// where the VM's key can only run their helper.
+    var macWindows = false
 
     init() {}
 
@@ -52,6 +56,7 @@ struct MacLinks: Equatable {
         macIME = on["mac-ime"] ?? false
         dragDrop = on["drag-drop"] ?? false
         securityKey = on["security-key"] ?? false
+        macWindows = on["mac-windows"] ?? false
     }
 
     static func load(folder: URL) -> MacLinks {
@@ -72,7 +77,7 @@ struct MacLinks: Equatable {
         let ports = test
             ? [(omanotch, "47811>47911"), (gestures, "47830>47930"), (bridge, "47831>47931")]
             : [(omanotch, "47811"), (gestures, "47830"), (bridge, "47831")]
-        return ports.filter { $0.0 }.map { $0.1 }.joined(separator: ",")
+        return (ports + [(macWindows, "22")]).filter { $0.0 }.map { $0.1 }.joined(separator: ",")
     }
 
     /// For qemu.log, which omacvm check reads: "Omanotch on, Gestures off, ...".
@@ -80,10 +85,11 @@ struct MacLinks: Equatable {
     /// turning Touch ID on needs no restart (src/lib/app.sh app_links_stale;
     /// an older omacvm still reads "Touch ID on|off" as the port). "Mac input
     /// methods on": this start has the org.omacvm.ime port; "USB security key
-    /// on" the org.omacvm.fido port.
+    /// on" the org.omacvm.fido port; "Mac windows on" the Mac's port 22.
     var record: String {
         [("Omanotch", omanotch), ("Gestures", gestures), ("Bridge", bridge), ("battery", battery), ("camera", camera),
-         ("Touch ID", touchID), ("Touch ID port", true), ("Mac input methods", macIME), ("USB security key", securityKey)]
+         ("Touch ID", touchID), ("Touch ID port", true), ("Mac input methods", macIME), ("USB security key", securityKey),
+         ("Mac windows", macWindows)]
             .map { "\($0.0) \($0.1 ? "on" : "off")" }.joined(separator: ", ")
     }
 }

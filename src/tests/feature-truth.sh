@@ -185,8 +185,8 @@ block=$(awk '/^feats=\$\{FEATURES:-\}$/ {on = 1} on {print} on && /^done$/ {exit
 av() { ( VM_DIR=$1 FEATURES=$2; args=(); eval "$block"; echo "${args[*]}" ); }
 expect "apply-vm: the setup's choice before the first apply" "--feature bridge=on --feature autologin=on" \
   "$(av "$T/none" "bridge=on autologin=on fast-network=off")"
-printf 'bridge=off autologin=on fast-network=on\n' > "$d2/features"
-expect "apply-vm: the record once it is there, without the fast network" "--feature bridge=off --feature autologin=on" \
+printf 'bridge=off autologin=on fast-network=on mac-windows=on\n' > "$d2/features"
+expect "apply-vm: the record once it is there, without what apply reads itself" "--feature bridge=off --feature autologin=on" \
   "$(av "$d2" "bridge=on autologin=off")"
 
 # ---- the setup's choices of older OmacVM versions (vm.env FEATURES, 2.7 to 3.0.5) ----
@@ -260,6 +260,47 @@ printf '[Autologin]\nUser=a\n' > "$root/etc/sddm.conf.d/20-omacvm-autologin.conf
 printf '[Theme]\nCurrent=omarchy\n' > "$root/etc/sddm.conf.d/10-theme.conf"
 expect "others: only the foreign autologin file" "$root/etc/sddm.conf.d/20-autologin.conf" \
   "$(SDDM_ROOT=$root; source "$R/src/guest/autologin.sh"; sddm_autologin_others)"
+
+# ---- mac-windows: the VM gets a key to this Mac, so only the Mac switches it on ----
+d5=$T/vm5; mkdir -p "$d5"
+echo "bridge=on" > "$d5/features"
+features_read_env "OMACVM_FEATURE_mac_windows=on"; features_read_record "$d5"
+expect "from-mac: the VM's copy says on, the record says nothing: off" off "$(fv mac-windows)"
+features_read_env "OMACVM_FEATURE_mac_windows=on"; features_read_record "$T/none"
+expect "from-mac: no record at all: off" off "$(fv mac-windows)"
+mw=$(feature_index mac-windows); TYPE=app
+expect "from-mac: a VM's job can't switch it on" "no: can only be turned on from the Mac with omacvm enable mac-windows" \
+  "$(OMACVM_ADMIN_PROMPT=none; feature_available "$mw" && echo yes || echo "no: $REASON")"
+expect "from-mac: the person on the Mac can" yes "$(feature_available "$mw" && echo yes || echo "no: $REASON")"
+echo "bridge=on mac-windows=on" > "$d5/features"
+features_read_env ""; features_read_record "$d5"
+expect "from-mac: on in the record, the VM's control centre shows it as it is" "on yes" \
+  "$(fv mac-windows) $(OMACVM_ADMIN_PROMPT=none; feature_available "$mw" && echo yes || echo no)"
+keys="$T/home/Library/Application Support/omacvm/vm-keys"; mkdir -p "$keys" "$T/home/.ssh"
+touch "$keys/x.mac-windows"
+printf 'ssh-ed25519 AAAAmine me@home\nrestrict ssh-ed25519 AAAAvm omacvm-mac-windows:omacvm-x\n' > "$T/home/.ssh/authorized_keys"
+expect "from-mac: off on the Mac alone: the key and the record" "ssh-ed25519 AAAAmine me@home / bridge=on mac-windows=off" \
+  "$(HOME=$T/home; vm_key_file() { echo "$keys/x"; }; app_dir() { echo "$d5"; }; app_running_dir() { return 1; }
+     app_mac_windows_off app VM; echo "$(cat "$HOME/.ssh/authorized_keys") / $(cat "$d5/features")")"
+echo "bridge=on mac-windows=on" > "$d5/features"
+expect "from-mac: the app deletes a VM: the record in the folder that it names" "bridge=on mac-windows=off" \
+  "$(HOME=$T/home; vm_key_file() { echo "$keys/x"; }; app_dir() { echo "$T/other"; }; app_running_dir() { return 1; }
+     app_mac_windows_off app VM "$d5"; cat "$d5/features")"
+
+# omacvm disable, without a word from the VM: features.sh's block before it looks for the VM.
+printf 'restrict ssh-ed25519 AAAAvm omacvm-mac-windows:omacvm-x\n' > "$T/home/.ssh/authorized_keys"
+echo "bridge=on mac-windows=on" > "$d5/features"
+take=$(awk '/^  if \[\[ \$MODE == disable && .*mac-windows/ { on = 1 } on { print } on && /^  fi$/ { exit }' "$R/src/cmd/features.sh")
+expect "disable mac-windows: the key and the record go, and the rest knows that it was on" "on [] bridge=on mac-windows=off" \
+  "$(HOME=$T/home MODE=disable WANT=(mac-windows); resolve_vm() { echo looking; VM=VM TYPE=app; }
+     vm_key_file() { echo "$keys/x"; }; app_dir() { echo "$d5"; }
+     eval "$take" 2>/dev/null; echo "${MW_WAS:-} [$(cat "$HOME/.ssh/authorized_keys")] $(cat "$d5/features")")"
+again=$(grep '&& MW_WAS=on$\||| MW_WAS=on$' "$R/src/cmd/features.sh")
+expect "disable mac-windows again after a run that failed: what the VM still has goes too" "on, " \
+  "$(MODE=disable WANT=(mac-windows) MW_WAS=""; FV[mw]=on; eval "$again"; echo -n "$MW_WAS, "; MW_WAS="" FV[mw]=off; eval "$again"; echo -n "$MW_WAS")"
+kept=$(awk '/^mac_windows_kept\(\) \{$/ { on = 1 } on { print } on && /^}$/ { exit }' "$R/src/cmd/apply.sh")
+kept() { FV[mw]=on MW_HAD=$1 rd=$d5; on() { [[ ${FV[$(feature_index "$1")]} == on ]]; }; eval "$kept"; mac_windows_kept && echo on || echo off; }
+expect "an apply that ran meanwhile: a disable counts, a first enable goes on" "off on" "$(kept 1) $(kept 0)"
 
 # ---- words, never a bare "slow" ----
 expect "slow hint in words" yes "$( [[ $(feature_slow_hint) == *"over an hour"* ]] && echo yes)"

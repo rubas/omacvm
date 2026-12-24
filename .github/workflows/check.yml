@@ -192,6 +192,10 @@ jobs:
         run: |
           src/gestures/mac/build.sh
           src/bridge/mac/build.sh
+          src/mac-windows/mac/build.sh "$(mktemp -d)"
+
+      - name: Mac windows, what a VM's key may do on its Mac (a real sshd, macOS's own bash and tools)
+        run: src/mac-windows/tests/run.sh mac
 
       - name: Omanotch wallpaper runs through the notch strip (patch on Omarchy's file, both NOTCH places)
         run: src/tests/notch-wallpaper.sh
@@ -1069,6 +1073,12 @@ jobs:
 
       - name: USB security key, VM side (the relay's frames, UHID and states, random event orders, its VM step)
         run: src/fido/tests/run.sh
+
+      - name: Mac windows, VM side (the window builds with -Werror; its connection lost, ended and stuck; omacvm-mac with a stand-in Mac; its VM step) and what a VM's key may do on its Mac (a real sshd)
+        run: |
+          sudo apt-get install -yq --no-install-recommends wayland-protocols libwayland-dev libwayland-bin pkg-config libegl-dev libgles-dev \
+            libxkbcommon-dev libavcodec-dev libavutil-dev libdrm-dev libpango1.0-dev jq openssh-server desktop-file-utils
+          src/mac-windows/tests/run.sh
 
       - name: Mission Control, VM side (the plugin copy byte for byte as pinned; on, off, the owner's own copy, lock, a hung shell, a gesture of the user's own; made-up shell and Hyprland)
         run: src/missioncontrol/tests/run.sh

@@ -43,6 +43,7 @@ drag-drop:drop/guest/install.sh off removes the drop helper, omacvm-drop, the sh
 security-key:fido/guest/install.sh off removes omacvm-fido, its service and the port's rule on every apply; OmacVM.app adds the org.omacvm.fido port and connects its socket only for a VM whose record says security-key=on, and takes a key from macOS only on a HELLO over that port (src/fido/tests/run.sh, swift run fido-tests)
 mission-control:missioncontrol/guest/install.sh off on every apply while OmacVM's marker is there: the windows shown, the plugin disabled (shell.json when the shell does not answer), OmacVM's copy removed and Hyprland's hooks gone with one config reload (both after the unlock when locked); a copy of the owner's own (omarchy plugin add) is never written or removed, only disabled when OmacVM switched it on; needs gestures (features_fix); nothing of it talks to the Mac (src/missioncontrol/tests/run.sh)
 fewer-animations:animations/guest/install.sh off on every apply removes OmacVM's omacvm_animations.lua and the line in hyprland.lua that requires it (Hyprland reloads on that write); Omarchy's own no-animations toggle is never touched; nothing of it runs or talks to the Mac (src/tests/fewer-animations.sh)
+mac-windows:mac-windows/guest/install.sh off on every apply removes the window, omacvm-mac, the launcher entry, the pacman hook and the VM's key; apply (and omacvm uninstall) takes that key's line out of the Mac's ~/.ssh/authorized_keys, the only thing on the Mac that lets it in; nothing of it runs on either side while no window is open (src/mac-windows/tests/run.sh)
 touch-id:apply deletes the Mac's Touch ID key (the Bridge then says off, no dialog); install.sh runs touchid.sh off: PAM lines, polkit rule, drop-in and the VM's keys gone (src/tests/touchid-client.sh)
 "
 while IFS=$'\t' read -r name _; do
@@ -336,11 +337,11 @@ EOF
     # Touch ID: off unless named on, but every start has its port (3.0.4):
     # turning it on later needs no restart. The record says both.
     expect "app: Touch ID off unless named on; the port all the same" \
-      "touchid=false record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID off, Touch ID port on, Mac input methods off, USB security key off" \
+      "touchid=false record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID off, Touch ID port on, Mac input methods off, USB security key off, Mac windows off" \
       "$("$T/links" "$T/vm" x | sed 's/.* touchid=/touchid=/')"
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on touch-id=on"
     expect "app: touch-id=on: named in the record, the port as always" \
-      "touchid=true record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID on, Touch ID port on, Mac input methods off, USB security key off" \
+      "touchid=true record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID on, Touch ID port on, Mac input methods off, USB security key off, Mac windows off" \
       "$("$T/links" "$T/vm" x | sed 's/.* touchid=/touchid=/')"
     # mac-ime: its port only when named on (off by default; no port, no socket otherwise).
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on mac-ime=on"
@@ -354,6 +355,10 @@ EOF
       "$("$T/links" "$T/vm" x | grep -o 'USB security key [a-z]*')"
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on security-key=off"
     expect "app: security-key=off: no port" "USB security key off" "$("$T/links" "$T/vm" x | grep -o 'USB security key [a-z]*')"
+    # mac-windows: the Mac's Remote Login only when named on.
+    app_features_write "$T/vm" "bridge=on gestures=off omanotch=off mac-windows=on"
+    expect "app: mac-windows=on: port 22 too" "ports=47831,22 Mac windows on" \
+      "$("$T/links" "$T/vm" x | sed -E 's/^(ports=[^ ]*).*(Mac windows [a-z]*)$/\1 \2/')"
     # drag-drop: its port, share and QEMU's drop socket only when named on (off by default).
     mkdir -p "$T/dnd"
     printf '%s\n' 'import Foundation' 'print(MacLinks.load(folder: URL(fileURLWithPath: CommandLine.arguments[1])).dragDrop)' > "$T/dnd/main.swift"
@@ -400,6 +405,8 @@ expect "app: security-key off, port still there this start" "the USB security ke
 expect "app: security-key on with its port: nothing" "" "$(app_links_stale "$V" "security-key=on" on)"
 expect "app: security-key and mac-ime both on, only the key's port: the Mac's input methods" "the Mac's input methods" \
   "$(app_links_stale "$V" "mac-ime=on security-key=on" on)"
+printf '%s\n' "OmacVM: Mac links: Omanotch on, Gestures on, Bridge on, battery on, camera on, Mac windows on" > "$V/logs/qemu.log"
+expect "app: mac-windows off, port still there this start" "Mac windows / " "$(app_links_stale "$V" "mac-windows=off" off) / $(app_links_stale "$V" "mac-windows=on" off)"
 # FullPanel (src/lib/notch.sh): that start has no Omanotch link on purpose.
 printf '%s\n' "OmacVM: Mac links: Omanotch off, Gestures on, Bridge on, battery on, camera on" \
   "OmacVM: notch area: fullpanel (Omanotch off for this start; notch 640.5-829.5, strip 37.0 of 1470x956 points)" > "$V/logs/qemu.log"
@@ -411,6 +418,14 @@ expect "app: mac-ime off, an app from before it: nothing" "" "$(app_links_stale 
 expect "app: security-key off, an app from before it: nothing" "" "$(app_links_stale "$V" "security-key=off" off)"
 printf '%s\n' "OmacVM: Mac links: Omanotch on, Gestures on, Bridge on, battery on, camera on" \
   "OmacVM: Mac links: Omanotch off, Gestures on, Bridge off, battery off, camera on" > "$V/logs/qemu.log"
+
+# mac-windows: the app opens the Mac's Remote Login at a start, and the fast network has its own way.
+waits() { ( app_running_dir() { [[ $RUN == 1 ]]; }; app_mac_windows_waits "$V" "$1" && echo waits || echo works ); }
+expect "app: mac-windows turned on while it runs: from the next start" "waits works works" \
+  "$(RUN=1 waits 127.0.0.1:2222) $(RUN=0 waits 127.0.0.1:2222) $(RUN=1 waits 192.168.77.5)"
+echo "OmacVM: Mac links: Omanotch off, Gestures on, Bridge off, battery off, camera on, Mac windows on" >> "$V/logs/qemu.log"
+expect "app: mac-windows on at this start: works" "works" "$(RUN=1 waits 127.0.0.1:2222)"
+sed -i.bak '$d' "$V/logs/qemu.log"
 
 # apply's lines for a running app VM.
 ap=$(awk '/^  # The app reads them only when the VM starts/ {on = 1} on {print} on && /^  fi$/ {exit}' "$R/src/cmd/apply.sh")
@@ -437,7 +452,7 @@ expect "apply: features written" "bridge=on gestures=on omanotch=on battery=on c
 ck=$(awk '/^# OmacVM.app: what of the Mac this start of the VM may use/ {on = 1} on && /^if \[\[ \$TYPE == app \]\]; then$/ {exit} on {print}' "$R/src/cmd/check.sh")
 [[ $ck == *'"Mac links (app)"'* ]] || { echo "FAIL check.sh: no Mac links (app) row"; fail=1; }
 check_app() {   # FEATURES -> the row
-  ( TYPE=app VM=x F=" $1 "
+  ( TYPE=app VM=x F=" $1 " MAC_WINDOWS=off
     app_dir() { echo "$V"; }
     feat() { if [[ $F == *" $1=off "* ]]; then echo off; elif [[ $F == *" $1=on "* ]]; then echo on; else echo "${2:-on}"; fi; }
     ok() { echo "ok: $2"; }
