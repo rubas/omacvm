@@ -111,8 +111,9 @@ else
   # Who may open this Mac's simulators is the Mac's alone, so that goes first: the VM
   # may be off, not answer or not want to. The rest below still takes it out of the VM.
   if [[ $MODE == disable && " ${WANT[*]} " == *" mac-windows "* ]]; then
-    MW_WAS=$(resolve_vm >&2; ! app_mac_windows_on "$(app_dir "$VM")" || echo on
-      app_mac_windows_off "$TYPE" "$VM" >&2) || exit
+    MW_WAS=$(resolve_vm >&2; was=""; ! app_mac_windows_on "$(app_dir "$VM")" || was=on
+      app_mac_windows_off "$TYPE" "$VM" >&2 || exit
+      [[ -z $was ]] || { info "Mac windows: '$VM' can't open this Mac's simulators anymore" >&2; echo on; }) || exit
   fi
   resolve_vm start
 fi

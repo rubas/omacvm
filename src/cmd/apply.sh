@@ -491,6 +491,11 @@ mac_windows_on() {
   if (( NEWKEY )); then mw_access off || true; fi
   dir=$(mktemp -d -t omacvm-mac-windows)
   MW_WHY=$(mw_access on "$dir" 2>&1) || MW_WHY=${MW_WHY:-the key for them could not be made}
+  if ! mac_windows_kept; then
+    app_mac_windows_off "$TYPE" "$VM" || true
+    rm -rf -- "${dir:?}"
+    return 0
+  fi
   vm_again "the key for this Mac's simulators" vm_mac_windows "$dir" || MW_WHY="their key did not get into the VM"
   rm -rf -- "${dir:?}"
 }
