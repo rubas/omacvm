@@ -50,6 +50,10 @@ func takeConnection(_ path: String) throws {
     }
 }
 
+let screenIsLockedNote = "The Mac's screen is locked. Unlock it, then try again."
+
+func screenIsLocked() -> Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true }
+
 /// Shows an app of this Mac until its last window closes or the VM goes away.
 func streamApp(_ name: String) -> Never {
     let wire = Wire()
@@ -58,8 +62,7 @@ func streamApp(_ name: String) -> Never {
         exit(0)
     }
     NSApplication.shared.setActivationPolicy(.accessory)
-    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-    if session?["CGSSessionScreenIsLocked"] as? Bool == true { end("The Mac's screen is locked. Unlock it, then try again.") }
+    if screenIsLocked() { end(screenIsLockedNote) }
     do {
         if let missing = try MacApp.missing(for: name) {
             // macOS takes our wish down only while the app runs.

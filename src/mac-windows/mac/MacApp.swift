@@ -83,9 +83,9 @@ final class MacApp: Source, @unchecked Sendable {
         how.addsToRecentItems = false
         let app = try await NSWorkspace.shared.openApplication(at: url, configuration: how)
         // After a lost connection, the app that we started still runs.
-        let marked = UserDefaults.standard.string(forKey: "started") == "\(app.processIdentifier)"
-        if running == nil { UserDefaults.standard.set("\(app.processIdentifier)", forKey: "started") }
-        return MacApp(app, started: running == nil || marked)
+        let mark = "started \(url.path)"
+        if running == nil { UserDefaults.standard.set(Int(app.processIdentifier), forKey: mark) }
+        return MacApp(app, started: UserDefaults.standard.integer(forKey: mark) == Int(app.processIdentifier))
     }
 
     private init(_ app: NSRunningApplication, started: Bool) {
@@ -115,7 +115,7 @@ final class MacApp: Source, @unchecked Sendable {
             do {
                 if let desk {
                     guard try desk.resize(size, density) else { return }
-                    DispatchQueue.main.sync { arrange(all: true) }
+                    DispatchQueue.main.sync { arrange(windows() ?? []) }
                 } else {
                     let new = try Desk(size, density)
                     DispatchQueue.main.sync {
@@ -144,14 +144,16 @@ final class MacApp: Source, @unchecked Sendable {
         return answer == .cannotComplete ? nil : windows as? [AXUIElement] ?? []
     }
 
-    /// Fills the display with each window that isn't there yet, or with all of them. A
-    /// dialog and a window with a fixed size go to the middle.
-    private func arrange(all: Bool) {
+    /// Fills the display with these windows. One with a fixed size goes to the middle. A
+    /// dialog or a list of suggestions stays where the app puts it, when that is here.
+    private func arrange(_ windows: [AXUIElement]) {
         guard let desk else { return }
         let room = desk.room
-        for window in windows() ?? [] where all || !room.contains(place(of: window)) {
+        for window in windows {
+            let fills = attribute(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+            guard fills || !room.contains(place(of: window)) else { continue }
             move(window, to: room.origin)
-            if attribute(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole {
+            if fills {
                 var size = room.size
                 AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
             }
@@ -183,21 +185,20 @@ final class MacApp: Source, @unchecked Sendable {
     private func follow() {
         // An app that hangs must not hold us up for long.
         AXUIElementSetMessagingTimeout(element, 1)
-        let callback: AXObserverCallback = { _, _, _, me in Unmanaged<MacApp>.fromOpaque(me!).takeUnretainedValue().arrange(all: false) }
+        let callback: AXObserverCallback = { _, window, _, me in Unmanaged<MacApp>.fromOpaque(me!).takeUnretainedValue().arrange([window]) }
         if AXObserverCreate(app.processIdentifier, callback, &observer) == .success, let observer {
-            for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] {
-                AXObserverAddNotification(observer, element, name as CFString, Unmanaged.passUnretained(self).toOpaque())
-            }
+            AXObserverAddNotification(observer, element, kAXWindowCreatedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
         }
-        front()
-        arrange(all: true)
+        _ = front()
+        arrange(windows() ?? [])
         // An app that starts slowly has no windows to watch yet, and none tells us when its last one closes.
         watch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [self] _ in
             if app.isTerminated { return gone("") }
+            if screenIsLocked() { return gone(screenIsLockedNote) }
             guard let windows = windows() else { return }
             if !windows.isEmpty {
-                if !hadWindows { arrange(all: true) }
+                if !hadWindows { arrange(windows) }
                 (hadWindows, empty) = (true, 0)
             } else if hadWindows {
                 empty += 1
@@ -210,15 +211,24 @@ final class MacApp: Source, @unchecked Sendable {
         }
     }
 
-    private func front() {
-        if !app.isActive { AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+    /// Keys go to the app in front. That is ours, or one that ours opened on its display,
+    /// such as the browser for a link. Returns false when a key would reach another one.
+    private func front() -> Bool {
+        if app.isActive { return true }
+        let active = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        let isHere = onScreen.contains { window in
+            guard window[kCGWindowOwnerPID] as? pid_t == active, let desk, let frame = CGRect(dictionaryRepresentation: window[kCGWindowBounds] as! CFDictionary) else { return false }
+            return desk.frame.intersects(frame)
+        }
+        return isHere || AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
     }
 
     /// Closes its windows. One with something to save asks, and then stays with its
     /// question until the person answers.
     func close() -> Bool {
         DispatchQueue.main.async { [self] in
-            front()
+            _ = front()
             for window in windows() ?? [] {
                 if let button = attribute(window, kAXCloseButtonAttribute) { AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) }
             }
@@ -237,8 +247,7 @@ final class MacApp: Source, @unchecked Sendable {
         if type == .key {
             let (usage, modifiers, down) = (try fields.next(UInt32.self), try fields.next(UInt8.self), try fields.next(UInt8.self) != 0)
             return hands.run { [self] in
-                if down { front() }
-                hands.key(usage, modifiers, down: down)
+                if !down || front() { hands.key(usage, modifiers, down: down) }
             }
         }
         let (x, y) = (try fields.fraction(), try fields.fraction())
@@ -277,8 +286,7 @@ final class MacApp: Source, @unchecked Sendable {
 
     func type(_ text: Data) {
         hands?.run { [self] in
-            front()
-            hands?.type(String(decoding: text, as: UTF8.self))
+            if front() { hands?.type(String(decoding: text, as: UTF8.self)) }
         }
     }
 

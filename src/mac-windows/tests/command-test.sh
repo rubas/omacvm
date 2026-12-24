@@ -77,7 +77,7 @@ expect "in a terminal it answers too" "3 0" "$(rc=0; script -qec "timeout --fore
 "$M" open simulator iphone air
 wait_for "$t/windows"
 expect "a type without a device gets one, and the window knows its shape" \
-  "--title|iPhone Air|--shape|1260x2736@3|--corner|0.14|--touch|1|--mac|studio|$(readlink -f "$M")|simulator|NEW-UDID|" "$(cat "$t/windows")"
+  "--title|iPhone Air|--shape|1260x2736@3|--corner|0.14|--touch|1|--mac|studio|$(readlink -f "$M")|studio|simulator|NEW-UDID|" "$(cat "$t/windows")"
 expect "what the Mac gets is safe for a shell" "1 create iPhone%20Air" "$(grep create "$t/served")"
 
 rm "$t/windows"; printf 'AAAA-1\n' >"$XDG_STATE_HOME/omacvm/mac-windows-last"
@@ -116,7 +116,7 @@ rm "$t/broken"
 expect "the apps: only their names" "Safari
 Dave's App; \$(touch /tmp/no)" "$("$M" apps | sed 's/ *$//')"
 rm -f "$t/windows"; "$M" open app safari; wait_for "$t/windows"
-expect "an app: the whole window, with a pointer" "--title|Safari|--shape|2560x1600@2|--corner|0|--touch|0|--mac|studio|$(readlink -f "$M")|app|com.apple.Safari|" "$(cat "$t/windows")"
+expect "an app: the whole window, with a pointer" "--title|Safari|--shape|2560x1600@2|--corner|0|--touch|0|--mac|studio|$(readlink -f "$M")|studio|app|com.apple.Safari|" "$(cat "$t/windows")"
 rm "$t/windows"; "$M" open app; wait_for "$t/windows"
 expect "without a name: the last app, and the last simulator stays" "com.apple.Safari BBBB-2" \
   "$(awk -F'|' '{ print $(NF - 1) }' "$t/windows") $(cat "$XDG_STATE_HOME/omacvm/mac-windows-last")"

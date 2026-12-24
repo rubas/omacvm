@@ -140,11 +140,11 @@ apps() {
   jq -r --arg last "$(cat "$last" 2>/dev/null)" 'sort_by(if .id == $last then 0 else 1 end)[] | [.id, .name] | @tsv' <<<"$answer"
 }
 
-# focus ID: brings a window that shows it already to the front.
+# focus ID: brings the window that shows it from this Mac already to the front.
 focus() {
   local pid address
   while read -r pid address; do
-    [[ $(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline") == *" $1 "* ]] || continue
+    [[ $(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline") == *" $host $kind $1 "* ]] || continue
     hyprctl dispatch "hl.dsp.focus({ window = \"address:$address\" })" >/dev/null 2>&1 \
       || hyprctl dispatch focuswindow "address:$address" >/dev/null
     return 0
@@ -165,7 +165,7 @@ open_one() {
     return
   fi
   setsid -f systemd-cat -t omacvm-mac "$window" --title "$title" --shape "$shape" --corner "$corner" --touch "$touch" --mac "$name" \
-    "$self" "$kind" "$id" </dev/null >/dev/null 2>&1
+    "$self" "$host" "$kind" "$id" </dev/null >/dev/null 2>&1
 }
 
 choose() {
@@ -222,7 +222,7 @@ save() {
 }
 
 case "${1:-} ${2:-}" in
-  "open simulator"|"open app"|"simulators "|"apps "|"--connect "*)
+  "open simulator"|"open app"|"simulators "|"apps ")
     [[ -n $host ]] || die "No Mac is set up yet. Run omacvm-mac use HOST to pick one." ;;
 esac
 case "${1:-} ${2:-}" in
@@ -240,8 +240,9 @@ case "${1:-} ${2:-}" in
     say "Using simulators from this VM's Mac." ;;
   # Its apps, as it may have no Xcode.
   "use "?*) use "$2" apps; say "Using $2 for Mac windows." ;;
-  # Not on_mac, as the window ends the ssh and not a shell around it.
-  "--connect "?*) exec ssh "${connection[@]}" "$host" "$(helper "$2" "$3")" ;;
+  # To the window's own Mac, also after a use of another one. Not on_mac, as the window
+  # ends the ssh and not a shell around it.
+  "--connect "?*) take "$2" "$2"; exec ssh "${connection[@]}" "$host" "$(helper "$3" "$4")" ;;
   "--menu "*) menu "$2" ;;
   "--save "*) save "$2" ;;
   "--failed "*) say "$2" ;;

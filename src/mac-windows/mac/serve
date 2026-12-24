@@ -65,7 +65,8 @@ if [[ $1 == app ]]; then
     cp -R "$cache/$digest/OmacVM Mac Windows.app" "$new"
     rm -rf -- "${app:?}"
     mv "$new/OmacVM Mac Windows.app" "$app"
-    rmdir "$new"
+    # When two windows did this at once, the second one lies in the first.
+    rm -rf -- "$new" "$app/${app##*/}"
   fi
   helper="$app/Contents/MacOS/omacvm-mac-window"
 fi
