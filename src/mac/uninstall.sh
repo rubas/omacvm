@@ -18,6 +18,9 @@ CLIP=$(omacvm_label clip-in)
 launchctl bootout "gui/$(id -u)/$CLIP" 2>/dev/null || true
 rm -f "$HOME/Library/LaunchAgents/$CLIP.plist" "$HOME/.local/share/omacvm/omacvm-clip-in"
 "$R/omanotch/mac/uninstall.sh"
+# Mac windows: no VM may open this Mac's simulators any more.
+"$R/mac-windows/mac/access.sh" off
+rm -rf "$HOME/Library/Caches/org.omacvm.mac-windows"
 # OmacVM.app's fast network (a system service: macOS asks for the password):
 # off for this Mac user; off the Mac when no other user has it.
 "$R/net/mac/install.sh" --remove || echo "the fast network's service stays (src/net/mac/install.sh --remove takes it off)" >&2
