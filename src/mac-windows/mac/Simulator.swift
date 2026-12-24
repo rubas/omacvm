@@ -91,11 +91,14 @@ final class Simulator {
 
     /// While Xcode 27's Device Hub is open, simctl reports success and changes
     /// nothing. devicectl works then, but older versions of Xcode lack it.
-    func copy(_ text: Data) {
+    /// Returns whether the text is there, as one that still starts takes none.
+    @discardableResult
+    func copy(_ text: Data) -> Bool {
+        let there = { [self] in clipboard() == String(decoding: text, as: UTF8.self) }
         feed(text, to: "/usr/bin/xcrun", "simctl", "pbcopy", udid)
-        if clipboard() != String(decoding: text, as: UTF8.self) {
-            feed(text, to: "/usr/bin/xcrun", "devicectl", "device", "pasteboard", "copy", "--quiet", "--device", udid)
-        }
+        if there() { return true }
+        feed(text, to: "/usr/bin/xcrun", "devicectl", "device", "pasteboard", "copy", "--quiet", "--device", udid)
+        return there()
     }
 
     func clipboard() -> String? { (try? simctl("pbpaste", udid)).map { String(decoding: $0, as: UTF8.self) } }
@@ -347,8 +350,8 @@ extension Simulator {
         func copy(_ text: Data) {
             device.after { [self] in
                 guard held != text else { return }
-                (held, kept) = (text, nil)
-                simulator.copy(text)
+                kept = nil
+                held = simulator.copy(text) ? text : nil
             }
         }
 
