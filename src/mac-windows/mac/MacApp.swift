@@ -1,6 +1,7 @@
 // An app of this Mac as a source. It gets a display of its own in the size of the VM's
 // window, with its menu bar, and all its windows fill that display.
 import AppKit
+import CryptoKit
 
 final class MacApp: Source, @unchecked Sendable {
     let title: String
@@ -14,6 +15,8 @@ final class MacApp: Source, @unchecked Sendable {
     private var observer: AXObserver?
     private var watch: Timer?
     private var hadWindows = false, empty = 0
+    private var asked = (size: CGSize.zero, density: UInt32(2)) // by the VM's window. For `fitting`
+    private var needs: [AXUIElement: CGSize] = [:] // of windows that don't get as small as the VM's
     private var menuBar: CGFloat = 0 // its height, or 0 when it hides itself. For the hands
 
     // MARK: Which app
@@ -107,29 +110,37 @@ final class MacApp: Source, @unchecked Sendable {
     /// The first size makes the display, so that the app starts in the right one. Waiting for
     /// it on the main thread would keep macOS from telling us that it changed.
     func fit(_ window: CGSize, scale: Double) {
+        // A pixel of the display is a pixel of the window, which keeps it sharp. The Mac
+        // knows only displays with 1 or 2 of them for a point.
+        let density: UInt32 = scale < 1.5 ? 1 : 2
+        let size = CGSize(width: (window.width / Double(density)).rounded(.down), height: (window.height / Double(density)).rounded(.down))
         fitting.async { [self] in
-            // A pixel of the display is a pixel of the window, which keeps it sharp. The Mac
-            // knows only displays with 1 or 2 of them for a point.
-            let density: UInt32 = scale < 1.5 ? 1 : 2
-            let size = CGSize(width: (window.width / Double(density)).rounded(.down), height: (window.height / Double(density)).rounded(.down))
-            do {
-                if let desk {
-                    guard try desk.resize(size, density) else { return }
-                    DispatchQueue.main.sync { arrange(windows() ?? []) }
-                } else {
-                    let new = try Desk(size, density)
-                    DispatchQueue.main.sync {
-                        (desk, hands) = (new, Hands())
-                        follow()
-                    }
-                    new.start(changed: changed, gone: gone)
+            asked = (size, density)
+            refit()
+        }
+    }
+
+    private func refit() {
+        do {
+            if let desk {
+                // The rest of a window that needs more would be out of reach.
+                let needs = DispatchQueue.main.sync { self.needs.values.map { $0 } }
+                let grow = needs.reduce(1) { max($0, $1.width / asked.size.width, $1.height / asked.size.height) }
+                guard try desk.resize(CGSize(width: asked.size.width * grow, height: asked.size.height * grow), asked.density) else { return }
+                DispatchQueue.main.sync { arrange(windows() ?? []) }
+            } else {
+                let new = try Desk(asked.size, asked.density)
+                DispatchQueue.main.sync {
+                    (desk, hands) = (new, Hands())
+                    follow()
                 }
-                reshaped()
-            } catch {
-                // The window still shows the size from before.
-                guard desk != nil else { return gone("\(error)") }
-                note("\(error)")
+                new.start(changed: changed, gone: gone)
             }
+            reshaped()
+        } catch {
+            // The window still shows the size from before.
+            guard desk != nil else { return gone("\(error)") }
+            note("\(error)")
         }
     }
 
@@ -162,6 +173,14 @@ final class MacApp: Source, @unchecked Sendable {
             let spare = CGSize(width: room.width - left.width, height: room.height - left.height)
             if spare.width > 1 || spare.height > 1 {
                 move(window, to: CGPoint(x: room.minX + max(0, spare.width / 2).rounded(), y: room.minY + max(0, spare.height / 2).rounded()))
+            }
+            // Only once for each side, as a window could always want more than there is.
+            let before = needs[window] ?? .zero
+            let need = CGSize(width: before.width == 0 && spare.width < -1 ? left.width : before.width,
+                              height: before.height == 0 && spare.height < -1 ? left.height + height : before.height)
+            if need != before {
+                needs[window] = need
+                fitting.async { self.refit() }
             }
         }
     }
@@ -208,6 +227,11 @@ final class MacApp: Source, @unchecked Sendable {
             if app.isTerminated { return gone("") }
             if screenIsLocked() { return gone(screenIsLockedNote) }
             guard let windows = windows() else { return }
+            let left = needs.filter { windows.contains($0.key) }
+            if left.count != needs.count {
+                needs = left
+                fitting.async { self.refit() }
+            }
             if !windows.isEmpty {
                 if !hadWindows { arrange(windows) }
                 (hadWindows, empty) = (true, 0)
@@ -330,17 +354,22 @@ final class MacApp: Source, @unchecked Sendable {
     func press(_: String) {}
     func release() { hands?.finish() }
 
-    /// The text that the VM's clipboard holds. A clipboard of its own, as the windows of all
-    /// apps share it.
+    /// The hash of the text that the VM's clipboard holds. A clipboard of its own, as the
+    /// windows of all apps share it. It lasts until the logout, and the text may be a password.
     private let last = NSPasteboard(name: NSPasteboard.Name("org.omacvm.mac-windows"))
 
     /// Comes each time a window gets the keyboard. The same text again would replace a
     /// picture or a file that the person copied on the Mac.
     func copy(_ text: Data) {
         let text = String(decoding: text, as: UTF8.self)
-        guard last.string(forType: .string) != text else { return }
-        for board in [last, .general] { put(text, on: board) }
+        guard last.string(forType: .string) != hash(text) else { return }
+        gave(text)
+        put(text, on: .general)
     }
+
+    func gave(_ text: String) { put(hash(text), on: last) }
+
+    private func hash(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).description }
 
     private func put(_ text: String, on board: NSPasteboard) {
         board.clearContents()
@@ -352,8 +381,6 @@ final class MacApp: Source, @unchecked Sendable {
         let board = NSPasteboard.general
         return board.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true ? nil : board.string(forType: .string)
     }
-
-    func gave(_ text: String) { put(text, on: last) }
 
     func screenshot() throws -> Data {
         guard let picture = picture() else { throw WireError("there is no picture yet") }

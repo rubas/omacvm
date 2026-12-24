@@ -266,7 +266,7 @@ extension Simulator {
         private let simulator: Simulator
         private let device: SimulatorInput
         private var reshaped: () -> Void = {}, gone: (String) -> Void = { _ in }
-        private var kept: String?, typed = 0 // both on the device's queue
+        private var kept: String?, typed = 0, held: Data? // the VM's clipboard. All on the device's queue
         private(set) var hello: Hello
         let title: String
 
@@ -342,12 +342,17 @@ extension Simulator {
             self.kept = nil
         }
 
+        /// Comes each time the window gets the keyboard. The same text again would replace a
+        /// picture that the person copied in the simulator.
         func copy(_ text: Data) {
             device.after { [self] in
-                kept = nil
+                guard held != text else { return }
+                (held, kept) = (text, nil)
                 simulator.copy(text)
             }
         }
+
+        func gave(_ text: String) { device.after { [self] in held = Data(text.utf8) } }
 
         func clipboard() -> String? { device.now { kept } ?? simulator.clipboard() }
     }

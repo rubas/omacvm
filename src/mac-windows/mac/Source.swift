@@ -38,8 +38,6 @@ protocol Source: AnyObject {
     func screenshot() throws -> Data
 }
 
-extension Source { func gave(_: String) {} }
-
 /// Returns true once the person closed the window, and false when the connection
 /// is gone. When there is no picture any more, it says why and calls `ended`.
 func stream(_ source: Source, over wire: Wire, ended: @escaping () -> Never) throws -> Bool {
