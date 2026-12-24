@@ -5,7 +5,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 t=$(cd "$(mktemp -d)" && pwd -P)
 sshd="" open=""
-trap '[[ -z $sshd ]] || kill "$sshd"; [[ -z $open ]] || kill "$open" 2>/dev/null; rm -rf -- "${t:?}"' EXIT
+trap '[[ -z $sshd ]] || kill "$sshd"; [[ -z $open ]] || kill "$open" 2>/dev/null || true; rm -rf -- "${t:?}"' EXIT
 fail=0
 expect() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: wanted [$2], got [$3]"; fail=1; fi; }
 
