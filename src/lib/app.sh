@@ -12,7 +12,9 @@
 #                       (not Omanotch's on a FullPanel start: src/lib/notch.sh)
 #   app_touchid_port DIR                 this start of the VM has Touch ID's port
 #   app_mac_windows_waits DIR IP         mac-windows works from the VM's next start
+#   app_mac_windows_on DIR               the VM's record says that mac-windows is on
 #   app_mac_windows_off TYPE NAME        takes the VM's way to the Mac's simulators back
+#   app_mac_windows_closed DIR           the record alone, for a VM without a key
 #   app_ip NAME         127.0.0.1:PORT while it runs (fast network: its vmnet address,
 #                       from the MAC the running QEMU has: app_vm_mac)
 #   app_any_fast_network  one of the VMs has the fast network on (from its next start)
@@ -262,10 +264,15 @@ app_mac_windows_waits() {
 # record says so. On the Mac alone and before anything else, as a VM could make its own
 # side of the switch fail.
 app_mac_windows_off() {
-  local d f
+  local d
   "$R/src/mac-windows/mac/access.sh" off "$(vm_key_file "$1" "$2")" || return
-  [[ $1 == app ]] && d=$(app_dir "$2") && f=$(cat "$d/features" 2>/dev/null) && [[ " $f " == *" mac-windows=on "* ]] || return 0
-  app_features_write "$d" "${f/mac-windows=on/mac-windows=off}" || true
+  [[ $1 == app ]] && d=$(app_dir "$2") || return 0
+  app_mac_windows_closed "$d"
+}
+app_mac_windows_on() { [[ " $(cat "$1/features" 2>/dev/null) " == *" mac-windows=on "* ]]; }
+app_mac_windows_closed() {
+  app_mac_windows_on "$1" || return 0
+  app_features_write "$1" "$(sed 's/mac-windows=on/mac-windows=off/' "$1/features")" || true
 }
 
 # app_touchid_port DIR: whether this start of the VM has Touch ID's port

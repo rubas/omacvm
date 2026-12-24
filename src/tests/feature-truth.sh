@@ -283,6 +283,18 @@ expect "from-mac: off on the Mac alone: the key and the record" "ssh-ed25519 AAA
   "$(HOME=$T/home; vm_key_file() { echo "$keys/x"; }; app_dir() { echo "$d5"; }; app_running_dir() { return 1; }
      app_mac_windows_off app VM; echo "$(cat "$HOME/.ssh/authorized_keys") / $(cat "$d5/features")")"
 
+# omacvm disable, without a word from the VM: features.sh's block before it looks for the VM.
+printf 'restrict ssh-ed25519 AAAAvm omacvm-mac-windows:omacvm-x\n' > "$T/home/.ssh/authorized_keys"
+echo "bridge=on mac-windows=on" > "$d5/features"
+take=$(awk '/^  if \[\[ \$MODE == disable && .*mac-windows/ { on = 1 } on { print } on && /^  fi$/ { exit }' "$R/src/cmd/features.sh")
+expect "disable mac-windows: the key and the record go, and the rest knows that it was on" "on [] bridge=on mac-windows=off" \
+  "$(HOME=$T/home MODE=disable WANT=(mac-windows); resolve_vm() { echo looking; VM=VM TYPE=app; }
+     vm_key_file() { echo "$keys/x"; }; app_dir() { echo "$d5"; }
+     eval "$take" 2>/dev/null; echo "${MW_WAS:-} [$(cat "$HOME/.ssh/authorized_keys")] $(cat "$d5/features")")"
+kept=$(awk '/^mac_windows_kept\(\) \{$/ { on = 1 } on { print } on && /^}$/ { exit }' "$R/src/cmd/apply.sh")
+kept() { FV[mw]=on MW_HAD=$1 rd=$d5; on() { [[ ${FV[$(feature_index "$1")]} == on ]]; }; eval "$kept"; mac_windows_kept && echo on || echo off; }
+expect "an apply that ran meanwhile: a disable counts, a first enable goes on" "off on" "$(kept 1) $(kept 0)"
+
 # ---- words, never a bare "slow" ----
 expect "slow hint in words" yes "$( [[ $(feature_slow_hint) == *"over an hour"* ]] && echo yes)"
 expect "slow hint only while off" yes \

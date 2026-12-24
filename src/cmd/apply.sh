@@ -190,6 +190,7 @@ rd=""
 if [[ $TYPE == app ]] && (( NAMED )) && rd=$(app_dir "$VM"); then
   [[ -z $had ]] || features_read_record "$rd"
 fi
+MW_HAD=0; [[ -z $rd ]] || ! app_mac_windows_on "$rd" || MW_HAD=1
 # What was switched outside OmacVM keeps its real state: the fast network
 # (the app's button writes the fast-network file) and autologin (SDDM, also an
 # Omarchy install's own file). An apply without --feature for them keeps it.
@@ -479,9 +480,14 @@ vm_mac_windows() {   # DIR: root's, for the desktop user to read; without a conf
       tar --no-same-owner --no-overwrite-dir -C \$d -xf -
       if [ -s \$d/config ]; then chown \"root:\$g\" \$d \$d/*; chmod 640 \$d/*; chmod 750 \$d; else rm -rf \$d; fi"
 }
+# A disable that ran meanwhile took the VM's key back on the Mac alone, and it counts.
+mac_windows_kept() {
+  (( ! MW_HAD )) || app_mac_windows_on "$rd" || FV[$(feature_index mac-windows)]=off
+  on mac-windows
+}
 mac_windows_on() {
   local dir
-  (( TOKEN && NAMED )) || return 0
+  (( TOKEN && NAMED )) && mac_windows_kept || return 0
   if (( NEWKEY )); then mw_access off || true; fi
   dir=$(mktemp -d -t omacvm-mac-windows)
   MW_WHY=$(mw_access on "$dir" 2>&1) || MW_WHY=${MW_WHY:-the key for them could not be made}
@@ -784,6 +790,7 @@ if [[ $TYPE == app ]] && (( NAMED )) && d=$(app_dir "$VM"); then
     FV[$(feature_index vulkan)]=off
     gssh "$IP" "f=/etc/omacvm/env; [ ! -f \$f ] || sed -i 's/^OMACVM_FEATURE_vulkan=.*/OMACVM_FEATURE_vulkan=off/' \$f" < /dev/null 2>/dev/null || true
   fi
+  mac_windows_kept || true
   feats=$(for ((i = 0; i < ${#FN[@]}; i++)); do printf '%s=%s ' "${FN[$i]}" "${FV[$i]}"; done)
   # The app reads them only when the VM starts: say which ones wait for that.
   app_features_write "$d" "${feats% }" || true   # 1 = unchanged (set -e)
