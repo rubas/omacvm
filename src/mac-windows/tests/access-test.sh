@@ -1,0 +1,94 @@
+#!/bin/bash
+# What a VM may do on its own Mac (mac/access.sh, mac/serve): its key in
+# authorized_keys, and what a real sshd then lets it do. The helper is a stand-in.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+t=$(cd "$(mktemp -d)" && pwd -P)
+sshd=""
+trap '[[ -z $sshd ]] || kill "$sshd"; rm -rf -- "${t:?}"' EXIT
+fail=0
+expect() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: wanted [$2], got [$3]"; fail=1; fi; }
+
+mkdir -p "$t"/{bin,home,out,dotfiles} "$t/Omac VM.app"
+cp -R "$here/../mac" "$t/Omac VM.app/mac"
+cp -R "$here/../tests" "$t/Omac VM.app/tests"
+A="$t/Omac VM.app/mac/access.sh"
+export HOME=$t/home PATH=$t/bin:$PATH
+port=$((20000 + RANDOM % 20000))
+printf '#!/bin/bash\n[[ ! -e "%s/no-xcode" ]]\n' "$t" >"$t/bin/xcrun"
+real=$(command -v ssh-keyscan)
+printf '#!/bin/bash\n"%s" -p %s "$@" | sed "s/^\\[127.0.0.1\\]:%s /127.0.0.1 /"\n' "$real" "$port" "$port" >"$t/bin/ssh-keyscan"
+command -v shasum >/dev/null || printf '#!/bin/bash\nexec sha256sum\n' >"$t/bin/shasum"
+chmod +x "$t"/bin/*
+
+rc=0; why=$("$A" on vm1 "$t/out" 2>&1) || rc=$?
+expect "Remote Login off: says so, and no key goes in" "3 Remote Login is off on this Mac (System Settings, General, Sharing) none" \
+  "$rc $why $(cat "$HOME/.ssh/authorized_keys" 2>/dev/null || echo none)"
+
+ssh-keygen -q -t ed25519 -N "" -f "$t/hostkey"
+cat >"$t/sshd_config" <<EOF
+Port $port
+ListenAddress 127.0.0.1
+HostKey $t/hostkey
+AuthorizedKeysFile $HOME/.ssh/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+StrictModes no
+PidFile none
+SetEnv PATH=$PATH HOME=$HOME
+EOF
+[[ $(uname) != Linux || -d /run/sshd ]] || mkdir /run/sshd 2>/dev/null || sudo mkdir /run/sshd
+/usr/sbin/sshd -D -e -f "$t/sshd_config" 2>"$t/sshd.log" & sshd=$!
+for _ in {1..50}; do [[ -n $(ssh-keyscan 127.0.0.1 2>/dev/null) ]] && break; sleep 0.1; done
+
+# The person's own keys, in a file that is a link and has no newline at its end.
+mkdir -p "$HOME/.ssh"
+printf 'ssh-ed25519 AAAAmine me@home\nssh-rsa AAAAold work' >"$t/dotfiles/keys"
+ln -s "$t/dotfiles/keys" "$HOME/.ssh/authorized_keys"
+"$A" on vm1 "$t/out"; "$A" on vm2 "$t/out2" 2>/dev/null || { mkdir "$t/out2"; "$A" on vm2 "$t/out2"; }
+lines() { cut -c1-40 "$HOME/.ssh/authorized_keys" | cut -d, -f1; }
+expect "one line for each VM, after the person's own" "ssh-ed25519 AAAAmine me@home
+ssh-rsa AAAAold work
+restrict
+restrict" "$(lines)"
+expect "the link stays a link" "$t/dotfiles/keys" "$(readlink "$HOME/.ssh/authorized_keys")"
+sum=$(cksum <"$t/dotfiles/keys"); "$A" on vm1 "$t/out"
+expect "again: nothing changes" "$sum" "$(cksum <"$t/dotfiles/keys")"
+expect "status" "on off" "$("$A" status vm1) $("$A" status vm3)"
+
+# As the VM: its three files, and a port of ours in place of 22.
+sed -i.bak "s#/etc/omacvm/mac-windows/#$t/out/#" "$t/out/config"; chmod 600 "$t/out/key"
+vm() { ssh -T -F "$t/out/config" -o HostName=127.0.0.1 -o Port="$port" -o BatchMode=yes omacvm-this-mac "$@" 2>&1; }
+# The helper, as if serve had built it.
+cd "$t/Omac VM.app/mac"
+digest=$(LC_ALL=C; cat ./*.swift ./*.h build.sh | shasum -a 256 | cut -c1-16)
+cd "$t"
+helper=$HOME/Library/Caches/org.omacvm.mac-windows/$digest
+mkdir -p "$helper"
+printf '#!/bin/bash\nprintf "<%%s>" "$@"\n' >"$helper/omacvm-mac-window"; chmod +x "$helper/omacvm-mac-window"
+expect "the VM runs the helper" "<simulators>" "$(vm "/bin/bash Library/Caches/org.omacvm.mac-windows/source-1/serve 1 simulators")"
+expect "nothing in its words reaches a shell" "<create><\$(id)><;><id><*>" "$(vm '/bin/bash x/serve 1 create $(id) ; id *')"
+old="mac-windows: The Mac and the VM have different versions of OmacVM. Update both."
+expect "another version: says so" "$old" "$(vm "/bin/bash x/serve 9 simulators")"
+expect "any other command: nothing runs" "$old $old" "$(vm id) $(vm "cat /etc/passwd")"
+expect "no command: no shell" "$old" "$(vm </dev/null)"
+expect "no files" "no" "$(sftp -F "$t/out/config" -o HostName=127.0.0.1 -o Port="$port" -b - omacvm-this-mac <<<ls >/dev/null 2>&1 && echo yes || echo no)"
+forward=$(vm -o ExitOnForwardFailure=yes -R 0:127.0.0.1:1 "/bin/bash x/serve 1 simulators" || true)
+expect "no forwarding" "yes" "$([[ $forward == *"forwarding failed"* && $forward != *"<simulators>"* ]] && echo yes || echo "$forward")"
+cp "$t/out/known_hosts" "$t/known_hosts"
+ssh-keygen -q -t ed25519 -N "" -f "$t/other"
+echo "omacvm-this-mac $(cut -d' ' -f1,2 "$t/other.pub")" >"$t/out/known_hosts"
+expect "never another Mac in its place" "yes" "$([[ $(vm "/bin/bash x/serve 1 simulators") == *"verification failed"* ]] && echo yes || echo no)"
+cp "$t/known_hosts" "$t/out/known_hosts"
+
+"$A" off vm1
+expect "off: only this VM's line goes" "2 0 1" "$(grep -c '^ssh-' "$t/dotfiles/keys") $(grep -c ':vm1$' "$t/dotfiles/keys" || true) $(grep -c ':vm2$' "$t/dotfiles/keys")"
+expect "and its key is refused" "yes" "$([[ $(vm id) == *"Permission denied"* ]] && echo yes || echo no)"
+touch "$t/no-xcode"; rc=0; why=$("$A" on vm2 "$t/out2" 2>&1) || rc=$?
+expect "no Xcode any more: says so, and the key goes" "3 this Mac has no Xcode, which brings the simulators off" "$rc $why $("$A" status vm2)"
+rm "$t/no-xcode"; "$A" on vm2 "$t/out2"; "$A" off
+expect "off for every VM: the file is as it was" "ssh-ed25519 AAAAmine me@home
+ssh-rsa AAAAold work" "$(cat "$t/dotfiles/keys")"
+expect "and no key is left" "" "$(ls "$HOME/Library/Application Support/omacvm/vm-keys")"
+exit $fail
