@@ -5,6 +5,7 @@ import AppKit
 final class MacApp: Source, @unchecked Sendable {
     let title: String
     private let app: NSRunningApplication
+    private let element: AXUIElement
     private let started: Bool // by us, so it quits with its last window
     private var desk: Desk?
     private var hands: Hands?
@@ -12,7 +13,6 @@ final class MacApp: Source, @unchecked Sendable {
     private var observer: AXObserver?
     private var watch: Timer?
     private var hadWindows = false, empty = 0
-    private lazy var element = AXUIElementCreateApplication(app.processIdentifier)
 
     // MARK: Which app
 
@@ -87,7 +87,7 @@ final class MacApp: Source, @unchecked Sendable {
     }
 
     private init(_ app: NSRunningApplication, started: Bool) {
-        (self.app, self.started) = (app, started)
+        (self.app, self.started, element) = (app, started, AXUIElementCreateApplication(app.processIdentifier))
         title = app.localizedName ?? "Mac"
     }
 
@@ -133,6 +133,7 @@ final class MacApp: Source, @unchecked Sendable {
     // MARK: Its windows
 
     private func windows() -> [AXUIElement] { attribute(element, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
+
     /// Fills the display with each window that isn't there yet, or with all of them. A
     /// dialog and a window with a fixed size go to the middle.
     private func arrange(all: Bool) {
