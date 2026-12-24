@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-enum to_guest { G_HELLO = 1, G_FRAME, G_CLIPBOARD, G_PONG, G_BYE };
+enum to_guest { G_HELLO = 1, G_FRAME, G_CLIPBOARD, G_PONG, G_BYE, G_IMAGE };
 enum from_guest {
     M_SIZE = 1, M_ACK, M_TOUCH, M_BUTTON, M_MOTION, M_SCROLL, M_KEY, M_MODIFIERS,
     M_TEXT, M_CLIPBOARD, M_PING, M_REFRESH, M_ACTION,
@@ -18,6 +18,7 @@ struct hello { // the title follows
     uint32_t width, height; // pixels of the source
     float scale, corner; // pixels per point; the corners' radius as a part of the width
     uint32_t touch;
+    uint32_t turn; // quarter turns to the right that the window shows it with
 } __attribute__((packed));
 
 struct frame_head { // the HEVC access unit follows

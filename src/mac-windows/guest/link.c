@@ -4,17 +4,26 @@
 #include <fcntl.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
+#include <poll.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/prctl.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-static int in_fd, out_fd, event_fd;
+#define PATIENCE_MS 2000 // for a connection that takes nothing more
+
+static char **command;
+static pid_t child; // 0: none
+static int in_fd, out_fd = -1, err_fd, event_fd;
+static sem_t again;
+static uint64_t heard;
 static pthread_mutex_t out_lock = PTHREAD_MUTEX_INITIALIZER, lock = PTHREAD_MUTEX_INITIALIZER;
 static struct link_events pending;
 static int64_t clock_offset;
@@ -51,14 +60,43 @@ void link_send(enum from_guest type, const void *body, size_t length) {
         sizes[0] = sizeof head + length;
         sizes[1] = 0;
     }
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < 2 && out_fd >= 0; i++)
         for (size_t at = 0; at < sizes[i];) {
             ssize_t n = write(out_fd, parts[i] + at, sizes[i] - at);
             if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) break; // the reading thread sees the end of the stream
+            struct pollfd room = { out_fd, POLLOUT, 0 };
+            if (n < 0 && errno == EAGAIN && poll(&room, 1, PATIENCE_MS) > 0) continue;
+            if (n <= 0) { // the reading thread sees the end of the stream
+                if (child) kill(child, SIGKILL);
+                close(out_fd);
+                out_fd = -1;
+                break;
+            }
             at += (size_t)n;
         }
     pthread_mutex_unlock(&out_lock);
+}
+
+void link_drop(void) {
+    pthread_mutex_lock(&out_lock);
+    if (child) kill(child, SIGKILL);
+    pthread_mutex_unlock(&out_lock);
+}
+
+void link_finish(void) {
+    pthread_mutex_lock(&out_lock);
+    if (out_fd >= 0) close(out_fd);
+    out_fd = -1;
+    pthread_mutex_unlock(&out_lock);
+}
+
+void link_again(void) { sem_post(&again); }
+
+uint64_t link_heard(void) {
+    pthread_mutex_lock(&lock);
+    uint64_t t = heard;
+    pthread_mutex_unlock(&lock);
+    return t;
 }
 
 void link_ping(void) {
@@ -81,18 +119,56 @@ void link_take(struct link_events *events) {
     if (read(event_fd, &n, sizeof n) < 0) n = 0;
     pthread_mutex_lock(&lock);
     *events = pending;
-    bool closed = pending.closed;
     memset(&pending, 0, sizeof pending);
-    pending.closed = closed;
     pthread_mutex_unlock(&lock);
+}
+
+static char *text(const void *body, size_t length) {
+    char *copy = must(malloc(length + 1));
+    memcpy(copy, body, length);
+    copy[length] = 0;
+    return copy;
+}
+
+static void swap(char **slot, char *value) {
+    pthread_mutex_lock(&lock);
+    free(*slot);
+    *slot = value;
+    pthread_mutex_unlock(&lock);
+}
+
+// Passes on what the command writes to stderr, and keeps our own lines for the
+// window. False at the end.
+static bool read_notes(void) {
+    static const char mark[] = "mac-windows: ";
+    static const size_t skip = sizeof mark - 1;
+    static char line[1024];
+    static size_t length;
+    char part[1024];
+    ssize_t n = read(err_fd, part, sizeof part);
+    if (n <= 0) return n < 0 && errno == EINTR;
+    if (write(2, part, (size_t)n) < 0) return true;
+    for (ssize_t i = 0; i < n; i++) {
+        if (part[i] != '\n' && part[i] != '\r') { if (length < sizeof line) line[length++] = part[i]; continue; }
+        if (length > skip && !memcmp(line, mark, skip)) { swap(&pending.note, text(line + skip, length - skip)); wake(); }
+        length = 0;
+    }
+    return true;
 }
 
 static bool read_all(void *to, size_t length) {
     for (size_t at = 0; at < length;) {
+        struct pollfd fds[2] = { { in_fd, POLLIN, 0 }, { err_fd, POLLIN, 0 } };
+        if (poll(fds, 2, -1) < 0 && errno != EINTR) return false;
+        if (fds[1].revents && !read_notes()) { close(err_fd); err_fd = -1; }
+        if (!fds[0].revents) continue;
         ssize_t n = read(in_fd, (char *)to + at, length - at);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return false;
         at += (size_t)n;
+        pthread_mutex_lock(&lock);
+        heard = clock_ns();
+        pthread_mutex_unlock(&lock);
     }
     return true;
 }
@@ -164,24 +240,41 @@ static void frame_arrived(const uint8_t *body, uint32_t length) {
     pthread_mutex_unlock(&lock);
 }
 
-static char *text(const uint8_t *body, uint32_t length) {
-    char *copy = must(malloc((size_t)length + 1));
-    memcpy(copy, body, length);
-    copy[length] = 0;
-    return copy;
-}
-
-static void swap(char **slot, char *value) {
+static bool connect_child(void) {
+    int to[2], from[2], notes[2];
+    if (pipe2(to, O_CLOEXEC) || pipe2(from, O_CLOEXEC) || pipe2(notes, O_CLOEXEC)) return false;
+    pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        dup2(to[0], 0);
+        dup2(from[1], 1);
+        dup2(notes[1], 2);
+        execvp(command[0], command);
+        perror(command[0]);
+        _exit(127);
+    }
+    close(to[0]);
+    close(from[1]);
+    close(notes[1]);
+    fcntl(to[1], F_SETFL, O_NONBLOCK);
+    fcntl(from[0], F_SETPIPE_SZ, 1 << 20);
+    in_fd = from[0];
+    err_fd = notes[0];
+    pthread_mutex_lock(&out_lock);
+    child = pid;
+    out_fd = to[1];
+    pthread_mutex_unlock(&out_lock);
     pthread_mutex_lock(&lock);
-    free(*slot);
-    *slot = value;
+    best_round_trip = 0; // another start of the Mac may have another clock
     pthread_mutex_unlock(&lock);
+    return true;
 }
 
-static void *reader(void *unused) {
-    (void)unused;
-    uint8_t *body = NULL;
-    size_t room = 0;
+// Reads one connection until it ends.
+static void read_stream(void) {
+    static uint8_t *body;
+    static size_t room;
     struct wire_head head;
     while (read_all(&head, sizeof head) && head.length <= LONGEST_MESSAGE) {
         if (head.length > room) body = must(realloc(body, room = head.length));
@@ -198,6 +291,14 @@ static void *reader(void *unused) {
         case G_FRAME: if (head.length > sizeof(struct frame_head)) frame_arrived(body, head.length); break;
         case G_CLIPBOARD: swap(&pending.clipboard, text(body, head.length)); break;
         case G_BYE: swap(&pending.bye, text(body, head.length)); break;
+        case G_IMAGE:
+            pthread_mutex_lock(&lock);
+            free(pending.image);
+            pending.image = must(malloc(head.length + 1));
+            memcpy(pending.image, body, head.length);
+            pending.image_length = head.length;
+            pthread_mutex_unlock(&lock);
+            break;
         case G_PONG:
             if (head.length == 16) {
                 uint64_t sent, theirs, t = clock_ns();
@@ -214,34 +315,54 @@ static void *reader(void *unused) {
         }
         wake();
     }
-    pthread_mutex_lock(&lock);
-    pending.closed = true;
-    pthread_mutex_unlock(&lock);
-    wake();
+}
+
+// Waits for the exit status and the last words of a command that ends, and ends
+// one that doesn't.
+static int end_child(void) {
+    int status;
+    uint64_t patience = clock_ns() + PATIENCE_MS * 1000000ull;
+    for (bool ended = false; !ended;) {
+        struct pollfd notes = { err_fd, POLLIN, 0 };
+        pthread_mutex_lock(&out_lock);
+        if (clock_ns() > patience) kill(child, SIGKILL);
+        ended = waitpid(child, &status, WNOHANG) == child;
+        if (ended) child = 0;
+        pthread_mutex_unlock(&out_lock);
+        while (poll(&notes, 1, ended ? 0 : 20) > 0)
+            if (!read_notes()) { close(err_fd); err_fd = notes.fd = -1; }
+    }
+    return status;
+}
+
+static void *reader(void *unused) {
+    (void)unused;
+    for (;;) {
+        int status = 127 << 8;
+        if (connect_child()) {
+            read_stream();
+            link_finish();
+            status = end_child();
+            close(in_fd);
+            if (err_fd >= 0) close(err_fd);
+        }
+        pthread_mutex_lock(&lock);
+        pending.closed = true;
+        pending.status = WIFEXITED(status) ? WEXITSTATUS(status) : 255;
+        pthread_mutex_unlock(&lock);
+        wake();
+        while (sem_wait(&again)) {}
+        avcodec_flush_buffers(decoder);
+    }
     return NULL;
 }
 
-int link_start(char **command) {
-    int to[2], from[2];
-    if (pipe2(to, O_CLOEXEC) || pipe2(from, O_CLOEXEC)) return -1;
-    pid_t child = fork();
-    if (child < 0) return -1;
-    if (child == 0) {
-        prctl(PR_SET_PDEATHSIG, SIGTERM);
-        dup2(to[0], 0);
-        dup2(from[1], 1);
-        execvp(command[0], command);
-        perror(command[0]);
-        _exit(127);
-    }
-    close(to[0]);
-    close(from[1]);
-    out_fd = to[1];
-    in_fd = from[0];
-    fcntl(in_fd, F_SETPIPE_SZ, 1 << 20);
+int link_start(char **argv) {
+    command = argv;
     signal(SIGPIPE, SIG_IGN);
+    sem_init(&again, 0, 0);
     event_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (!open_decoder()) { fputs("omacvm-mac-window: no HEVC decoder\n", stderr); return -1; }
+    if (!open_decoder()) return -1;
     pthread_t thread;
     if (pthread_create(&thread, NULL, reader, NULL)) return -1;
     return event_fd;

@@ -1,11 +1,17 @@
-// omacvm-mac-window: one window of a Mac, or one of its simulators, as a window
-// of this desktop (feature mac-windows).
+// omacvm-mac-window: a simulator of a Mac as a window of this desktop (feature
+// mac-windows). omacvm-mac starts it.
 //
-//   omacvm-mac-window [--app-id ID] [--title TITLE] [--phone] COMMAND...
+//   omacvm-mac-window [--title TITLE] [--shape WIDTHxHEIGHT@SCALE] [--corner PART]
+//                     [--mac NAME] SCRIPT ARGUMENT...
 //
-// COMMAND connects to the helper on the Mac on its stdin and stdout, such as
-// "ssh mac omacvm-mac-window simulator 'iPhone 18 Pro'". The window opens at
-// once and shows an empty screen until the first picture arrives.
+//   SCRIPT --connect ARGUMENT...  connects its stdin and stdout to the helper on
+//                                 the Mac. Exit status 255 is a lost connection,
+//                                 and the window tries again.
+//   SCRIPT --menu TITLE           lets the person pick an action, and prints it
+//   SCRIPT --save TITLE           keeps the screenshot on its stdin
+//   SCRIPT --failed TEXT          says why the window could not open
+//
+// The window opens at once and says what happens until the first picture.
 //
 // Set MAC_WINDOW_STATS=FILE for one line of numbers a second, and
 // MAC_WINDOW_PROBE=N to tap the middle N times and time each answer.
@@ -20,11 +26,13 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/timerfd.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <wayland-cursor.h>
@@ -33,6 +41,7 @@
 #include <xkbcommon/xkbcommon.h>
 #include "fractional-scale-v1-client-protocol.h"
 #include "keys.h"
+#include "label.h"
 #include "link.h"
 #include "pointer-gestures-unstable-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
@@ -42,8 +51,12 @@
 
 #define TEXT_TYPE "text/plain;charset=utf-8"
 #define MARGIN 10 // around a phone, in logical pixels
+#define EDGE 3 // of that, the phone's own edge, which a dark screen needs on a dark desktop
 #define WHEEL_STEP 0.1f // of the picture, for one notch
 #define SETTLE_NS 120000000u // a new size has to last this long before the Mac hears of it
+#define SILENCE_NS 4000000000u // the Mac answers a ping every second
+#define RETRY_NS 2000000000u
+#define SPIN_NS 30000000u
 
 static struct wl_display *display;
 static struct wl_compositor *compositor;
@@ -74,15 +87,43 @@ static uint64_t resized_at;
 static struct size_msg told;
 
 // Until the Mac tells, so that the window opens in the right shape.
-static struct hello source = { .width = 1000, .height = 750, .scale = 1 };
+static struct hello source = { .width = 1206, .height = 2622, .scale = 3, .corner = 0.14f, .touch = 1 };
 static bool connected;
 static struct picture shown, before;
 
+// Anything but LIVE has a message over the last picture.
+static enum { OPENING, LIVE, LOST, ENDED } phase;
+static char message[512];
+static uint64_t retry_at;
+
+static const char *title = "Simulator", *mac = "the Mac";
+static char **script; // and its arguments for --connect
 static uint64_t t_start;
+
+// Starts the script, for something that has nothing to do with the stream.
+static void start_script(const char *what, const char *about, int in, int out) {
+    pid_t pid = fork();
+    if (pid) { if (pid > 0) waitpid(pid, NULL, 0); return; }
+    // Twice, so that nobody has to wait for it.
+    if (fork()) _exit(0);
+    if (in >= 0) dup2(in, 0);
+    if (out >= 0) dup2(out, 1);
+    execlp(script[0], script[0], what, about, NULL);
+    _exit(127);
+}
 
 static void die(const char *what) {
     fprintf(stderr, "omacvm-mac-window: %s\n", what);
+    if (script) start_script("--failed", what, -1, -1);
     exit(1);
+}
+
+static void say(const char *format, ...) {
+    va_list values;
+    va_start(values, format);
+    vsnprintf(message, sizeof message, format, values);
+    va_end(values);
+    stale = true;
 }
 
 // ---------------------------------------------------------------- numbers
@@ -154,23 +195,32 @@ static const struct wp_presentation_feedback_listener feedback_listener = { pres
 
 // ---------------------------------------------------------------- drawing
 
-static GLuint program, textures[3];
+static GLuint program, textures[3], words;
 static EGLImageKHR images[3];
 static PFNEGLCREATEIMAGEKHRPROC create_image;
 static PFNEGLDESTROYIMAGEKHRPROC destroy_image;
 static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_to_texture;
-static GLint u_rect, u_view, u_kind, u_corner, u_part, u_last;
+static GLint u_rect, u_view, u_kind, u_corner, u_part, u_last, u_turn, u_dim, u_time, u_grey;
+enum { EMPTY, NV12, PLANES, WORDS, SPINNER }; // u_kind
 
 static const char *vertex_source =
     "attribute vec2 at; varying vec2 uv; uniform vec4 rect; uniform vec2 view;"
     "void main() { uv = at; vec2 p = (rect.xy + at * rect.zw) / view * 2.0 - 1.0; gl_Position = vec4(p.x, -p.y, 0.0, 1.0); }";
 static const char *fragment_source =
-    "precision highp float; varying vec2 uv; uniform vec4 rect; uniform int kind; uniform float corner; uniform vec2 part, last;"
-    "uniform sampler2D plane0, plane1, plane2;"
+    "precision highp float; varying vec2 uv; uniform vec4 rect; uniform int kind, turn; uniform float corner, dim, time, grey; uniform vec2 part, last;"
+    "uniform sampler2D plane0, plane1, plane2, words;"
     "void main() {"
-    "  vec3 rgb = vec3(0.07);"
+    "  if (kind == 3) { gl_FragColor = texture2D(words, uv).bgra; return; }"
+    "  if (kind == 4) {"
+    "    vec2 p = uv * 2.0 - 1.0;"
+    "    float ring = clamp((0.12 - abs(length(p) - 0.86)) * rect.z * 0.5, 0.0, 1.0);"
+    "    float tail = fract(atan(p.y, p.x) / 6.2831853 - time);"
+    "    gl_FragColor = vec4(ring * tail * tail * 0.92); return;"
+    "  }"
+    "  vec3 rgb = vec3(grey);"
     "  if (kind > 0) {"
-    "    vec2 at = min(uv * part, last);"
+    "    vec2 to = turn == 0 ? uv : turn == 1 ? vec2(uv.y, 1.0 - uv.x) : turn == 2 ? 1.0 - uv : vec2(1.0 - uv.y, uv.x);"
+    "    vec2 at = min(to * part, last);"
     "    float y = (texture2D(plane0, at).r - 0.0627451) * 1.1643836;"
     "    vec2 c = kind == 1 ? texture2D(plane1, at).rg : vec2(texture2D(plane1, at).r, texture2D(plane2, at).r);"
     "    c -= 0.5019608;"
@@ -180,7 +230,7 @@ static const char *fragment_source =
     "  vec2 q = abs(uv * rect.zw - rect.zw * 0.5) - rect.zw * 0.5 + corner;"
     "  float d = pow(pow(max(q.x, 0.0), 2.4) + pow(max(q.y, 0.0), 2.4), 1.0 / 2.4) - corner;"
     "  float a = corner > 0.0 ? clamp(0.5 - d, 0.0, 1.0) : 1.0;"
-    "  gl_FragColor = vec4(rgb * a, a);"
+    "  gl_FragColor = vec4(rgb * dim * a, a);"
     "}";
 
 static GLuint shader(GLenum kind, const char *code) {
@@ -233,12 +283,17 @@ static void start_gl(void) {
     u_corner = glGetUniformLocation(program, "corner");
     u_part = glGetUniformLocation(program, "part"); // of the frame, that the picture takes
     u_last = glGetUniformLocation(program, "last"); // the middle of its last chroma sample
-    const char *names[3] = { "plane0", "plane1", "plane2" };
+    u_turn = glGetUniformLocation(program, "turn");
+    u_dim = glGetUniformLocation(program, "dim");
+    u_time = glGetUniformLocation(program, "time");
+    u_grey = glGetUniformLocation(program, "grey"); // of an EMPTY
+    const char *names[4] = { "plane0", "plane1", "plane2", "words" };
     glGenTextures(3, textures);
-    for (int i = 0; i < 3; i++) {
+    glGenTextures(1, &words);
+    for (int i = 0; i < 4; i++) {
         glUniform1i(glGetUniformLocation(program, names[i]), i);
         glActiveTexture(GL_TEXTURE0 + (GLenum)i);
-        glBindTexture(GL_TEXTURE_2D, textures[i]);
+        glBindTexture(GL_TEXTURE_2D, i < 3 ? textures[i] : words);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -251,13 +306,16 @@ static void start_gl(void) {
 
 static int buffer_size(int logical) { return (int)((uint32_t)logical * scale120 + 60) / 120; }
 
-// Where the picture goes, in buffer pixels: as large as fits.
+// Where the picture goes, in buffer pixels: as large as fits, and never larger
+// than it is, as that would blur it.
 static void picture_rect(float r[4]) {
     float w = (float)buffer_size(width), h = (float)buffer_size(height);
-    float margin = source.corner > 0 ? (float)buffer_size(MARGIN) : 0;
-    float fit = fminf((w - 2 * margin) / (float)source.width, (h - 2 * margin) / (float)source.height);
-    r[2] = roundf((float)source.width * fit);
-    r[3] = roundf((float)source.height * fit);
+    float margin = source.touch ? (float)buffer_size(MARGIN) : 0;
+    bool lying = source.turn & 1;
+    float pw = (float)(lying ? source.height : source.width), ph = (float)(lying ? source.width : source.height);
+    float fit = fminf(1, fminf((w - 2 * margin) / pw, (h - 2 * margin) / ph));
+    r[2] = roundf(pw * fit);
+    r[3] = roundf(ph * fit);
     r[0] = floorf((w - r[2]) / 2);
     r[1] = floorf((h - r[3]) / 2);
 }
@@ -316,6 +374,40 @@ static void frame_done(void *data, struct wl_callback *callback, uint32_t t) {
 }
 static const struct wl_callback_listener frame_listener = { frame_done };
 
+static void spin(void *data, struct wl_callback *callback, uint32_t t) { (void)data; (void)t; stale = true; wl_callback_destroy(callback); }
+static const struct wl_callback_listener spin_listener = { spin };
+
+// The message in the middle of the picture, below a spinner while it goes on by
+// itself.
+static void draw_message(const float r[4]) {
+    static char drawn[sizeof message];
+    static int drawn_room, drawn_ended, size[2];
+    double s = scale120 / 120.0;
+    bool ended = phase == ENDED;
+    int room = (int)fminf(r[2] * 0.8f, (float)(420 * s));
+    if (room < 16) return;
+    glActiveTexture(GL_TEXTURE3);
+    if (strcmp(drawn, message) || room != drawn_room || ended != drawn_ended) {
+        label_draw(words, message, ended ? "Press Return or click to try again" : NULL, room, s, size);
+        strcpy(drawn, message);
+        drawn_room = room;
+        drawn_ended = ended;
+    }
+    float ring = ended ? 0 : (float)(26 * s), gap = ended ? 0 : (float)(18 * s);
+    float top = roundf(r[1] + (r[3] - ring - gap - (float)size[1]) / 2);
+    glUniform1f(u_corner, 0);
+    if (ring > 0) {
+        glUniform4f(u_rect, roundf(r[0] + (r[2] - ring) / 2), top, ring, ring);
+        glUniform1i(u_kind, SPINNER);
+        glUniform1f(u_time, (float)(clock_ns() / 1000000 % 1100) / 1100);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    glUniform4f(u_rect, roundf(r[0] + (r[2] - (float)size[0]) / 2), roundf(top + ring + gap), (float)size[0], (float)size[1]);
+    glUniform1i(u_kind, WORDS);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (ring > 0) wl_callback_add_listener(wl_surface_frame(surface), &spin_listener, NULL);
+}
+
 static void draw(bool new_picture) {
     if (!configured) return;
     int w = buffer_size(width), h = buffer_size(height);
@@ -329,26 +421,37 @@ static void draw(bool new_picture) {
     float r[4];
     picture_rect(r);
     glViewport(0, 0, w, h);
-    glClearColor(0, 0, 0, see_through && source.corner > 0 ? 0 : 1);
+    glClearColor(0, 0, 0, see_through && source.touch ? 0 : 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    glUniform4fv(u_rect, 1, r);
+    float corner = source.corner * fminf(r[2], r[3]); // no device is wider than high
     glUniform2f(u_view, (float)w, (float)h);
-    glUniform1f(u_corner, source.corner * r[2]);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    if (source.touch) {
+        float edge = (float)buffer_size(EDGE);
+        glUniform4f(u_rect, r[0] - edge, r[1] - edge, r[2] + 2 * edge, r[3] + 2 * edge);
+        glUniform1f(u_corner, corner + edge);
+        glUniform1f(u_dim, 1);
+        glUniform1f(u_grey, 0.2f);
+        glUniform1i(u_kind, EMPTY);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    glUniform4fv(u_rect, 1, r);
+    glUniform1f(u_corner, corner);
+    glUniform1f(u_grey, 0.07f);
     bool nv12 = shown.frame && shown.frame->format == AV_PIX_FMT_DRM_PRIME && ((const AVDRMFrameDescriptor *)shown.frame->data[0])->nb_layers == 2;
-    glUniform1i(u_kind, !shown.frame ? 0 : nv12 ? 1 : 2);
+    glUniform1i(u_kind, !shown.frame ? EMPTY : nv12 ? NV12 : PLANES);
+    glUniform1i(u_turn, (GLint)source.turn);
+    glUniform1f(u_dim, phase == LIVE || !shown.frame ? 1 : 0.2f);
     if (shown.frame) {
         float fw = (float)shown.frame->width, fh = (float)shown.frame->height;
         glUniform2f(u_part, (float)shown.head.width / fw, (float)shown.head.height / fh);
         glUniform2f(u_last, ((float)shown.head.width - 1) / fw, ((float)shown.head.height - 1) / fh);
     }
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (phase != LIVE) draw_message(r);
 
     if (new_picture) {
-        // Tells `mac` that it can give the terminal back.
-        static bool told;
-        if (!told) { told = true; puts("ready"); fflush(stdout); }
         struct feedback *fb = calloc(1, sizeof *fb);
         if (!fb) die("out of memory");
         *fb = (struct feedback){ shown.head.captured, shown.arrived, shown.decoded, clock_ns(), 0 };
@@ -377,10 +480,58 @@ static void draw(bool new_picture) {
 static void tell_size(void) {
     float r[4];
     picture_rect(r);
-    struct size_msg m = { (uint32_t)r[2], (uint32_t)r[3], (uint32_t)buffer_size(width), (uint32_t)buffer_size(height), scale120 };
+    bool lying = source.turn & 1;
+    struct size_msg m = { (uint32_t)r[lying ? 3 : 2], (uint32_t)r[lying ? 2 : 3], (uint32_t)buffer_size(width), (uint32_t)buffer_size(height), scale120 };
     if (!connected || !memcmp(&m, &told, sizeof m) || m.width < 64 || m.height < 64) return;
     told = m;
     link_send(M_SIZE, &m, sizeof m);
+}
+
+// ---------------------------------------------------------------- actions
+
+static int menu_fd = -1;
+
+static void action(const char *what) {
+    if (!strcmp(what, "close")) closing = true;
+    else link_send(M_ACTION, what, strlen(what));
+}
+
+static void try_again(void) {
+    if (phase != ENDED) return;
+    phase = OPENING;
+    say("Connecting to %s…", mac);
+    link_again();
+}
+
+static void open_menu(void) {
+    int fds[2];
+    if (menu_fd >= 0 || pipe2(fds, O_CLOEXEC)) return;
+    start_script("--menu", title, -1, fds[1]);
+    close(fds[1]);
+    menu_fd = fds[0];
+}
+
+static void read_menu(void) {
+    char picked[32];
+    ssize_t n = read(menu_fd, picked, sizeof picked - 1);
+    close(menu_fd);
+    menu_fd = -1;
+    if (n < 2) return; // nothing picked
+    picked[n - 1] = 0; // the newline
+    action(picked);
+}
+
+static void save(const void *image, size_t length) {
+    int fd = memfd_create("screenshot", MFD_CLOEXEC);
+    if (fd < 0) return;
+    for (size_t at = 0; at < length;) {
+        ssize_t n = write(fd, (const char *)image + at, length - at);
+        if (n <= 0) break;
+        at += (size_t)n;
+    }
+    lseek(fd, 0, SEEK_SET);
+    start_script("--save", title, fd, -1);
+    close(fd);
 }
 
 // ---------------------------------------------------------------- pointer
@@ -388,7 +539,7 @@ static void tell_size(void) {
 static struct wl_pointer *pointer;
 static struct wl_surface *cursor_surface;
 static struct wl_cursor_theme *cursor_theme;
-static float px, py; // in the picture, 0 to 1
+static float px, py; // in the picture as the Mac has it, 0 to 1
 static bool inside, pressed, pinching, moved;
 static uint32_t stamp, last_serial, buttons;
 static struct { float dx, dy; int notches_x, notches_y; bool stop; uint32_t source; } axis;
@@ -398,9 +549,25 @@ static void place(wl_fixed_t x, wl_fixed_t y) {
     float r[4];
     picture_rect(r);
     float s = (float)scale120 / 120.0f;
-    px = ((float)wl_fixed_to_double(x) * s - r[0]) / r[2];
-    py = ((float)wl_fixed_to_double(y) * s - r[1]) / r[3];
-    inside = px >= 0 && px <= 1 && py >= 0 && py <= 1;
+    float u = ((float)wl_fixed_to_double(x) * s - r[0]) / r[2];
+    float v = ((float)wl_fixed_to_double(y) * s - r[1]) / r[3];
+    inside = u >= 0 && u <= 1 && v >= 0 && v <= 1;
+    switch (source.turn) {
+    case 1: px = v; py = 1 - u; break;
+    case 2: px = 1 - u; py = 1 - v; break;
+    case 3: px = 1 - v; py = u; break;
+    default: px = u; py = v;
+    }
+}
+
+// The same for a distance.
+static void turn_back(float *dx, float *dy) {
+    float u = *dx, v = *dy;
+    switch (source.turn) {
+    case 1: *dx = v; *dy = -u; break;
+    case 2: *dx = -u; *dy = -v; break;
+    case 3: *dx = -v; *dy = u; break;
+    }
 }
 
 static void send_touch(uint8_t phase) {
@@ -449,7 +616,9 @@ static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial, uint3
     (void)d; (void)p; (void)t;
     last_serial = serial;
     bool down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (phase != LIVE) { if (down && button == BTN_LEFT) try_again(); return; }
     if (source.touch) {
+        if (down && button == BTN_RIGHT) open_menu();
         if (button != BTN_LEFT || (down && !inside)) return;
         if (down) pinching = mods & MOD_ALT;
         else if (!pressed) return;
@@ -492,12 +661,13 @@ static void pointer_frame(void *d, struct wl_pointer *p) {
         picture_rect(r);
         float s = (float)scale120 / 120.0f;
         bool wheel = axis.source == WL_POINTER_AXIS_SOURCE_WHEEL && (axis.notches_x || axis.notches_y);
-        struct scroll_msg m = { ++stamp, px, py, -axis.dx * s / r[2], -axis.dy * s / r[3], axis.stop ? 1 : 0 };
+        float dx = -axis.dx * s / r[2], dy = -axis.dy * s / r[3];
         if (wheel) {
-            m.dx = -(float)axis.notches_x / 120 * WHEEL_STEP;
-            m.dy = -(float)axis.notches_y / 120 * WHEEL_STEP;
-            m.phase = 2;
+            dx = -(float)axis.notches_x / 120 * WHEEL_STEP;
+            dy = -(float)axis.notches_y / 120 * WHEEL_STEP;
         }
+        turn_back(&dx, &dy);
+        struct scroll_msg m = { ++stamp, px, py, dx, dy, wheel ? 2 : axis.stop ? 1 : 0 };
         if (inside || axis.stop) link_send(M_SCROLL, &m, sizeof m);
         memset(&axis, 0, sizeof axis);
         axis.source = WL_POINTER_AXIS_SOURCE_FINGER;
@@ -633,7 +803,6 @@ static void send_key(uint8_t usage, uint8_t with, bool down) {
     struct key_msg m = { ++stamp, usage, with, down };
     link_send(M_KEY, &m, sizeof m);
 }
-static void action(const char *what) { link_send(M_ACTION, what, strlen(what)); }
 
 static void keyboard_keymap(void *d, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size) {
     (void)d; (void)k; (void)format;
@@ -673,6 +842,7 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
         return;
     }
     xkb_keysym_t sym = xkb_state_key_get_one_sym(state, key + 8);
+    if (phase != LIVE) { if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) try_again(); return; }
     bool command = mods & (MOD_CTRL | MOD_CMD);
     if (!command && compose) {
         xkb_compose_state_feed(compose, sym);
@@ -683,9 +853,11 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
         }
     }
     if (command && (mods & MOD_SHIFT) && source.touch) {
-        xkb_keysym_t lower = xkb_keysym_to_lower(sym);
-        if (lower == XKB_KEY_h) { action("home"); return; }
-        if (lower == XKB_KEY_l) { action("lock"); return; }
+        static const struct { xkb_keysym_t key; const char *action; } shortcuts[] = {
+            { XKB_KEY_h, "home" }, { XKB_KEY_l, "lock" }, { XKB_KEY_s, "screenshot" }, { XKB_KEY_Left, "left" }, { XKB_KEY_Right, "right" },
+        };
+        for (unsigned i = 0; i < sizeof shortcuts / sizeof *shortcuts; i++)
+            if (xkb_keysym_to_lower(sym) == shortcuts[i].key) { action(shortcuts[i].action); return; }
     }
     // What Omarchy's universal copy, cut and paste send.
     uint8_t with = (mods & MOD_ALT) | (command ? MOD_CMD : 0);
@@ -806,7 +978,7 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *in
 static void global_gone(void *d, struct wl_registry *r, uint32_t name) { (void)d; (void)r; (void)name; }
 static const struct wl_registry_listener registry_listener = { global, global_gone };
 
-static void open_window(const char *app_id, const char *title) {
+static void open_window(void) {
     display = wl_display_connect(NULL);
     if (!display) die("no Wayland desktop");
     wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
@@ -831,7 +1003,7 @@ static void open_window(const char *app_id, const char *title) {
     xdg_surface_add_listener(xs, &surface_listener, NULL);
     toplevel = xdg_surface_get_toplevel(xs);
     xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
-    xdg_toplevel_set_app_id(toplevel, app_id);
+    xdg_toplevel_set_app_id(toplevel, "omacvm-simulator");
     xdg_toplevel_set_title(toplevel, title);
     if (decorations)
         zxdg_toplevel_decoration_v1_set_mode(zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, toplevel), ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
@@ -841,15 +1013,26 @@ static void open_window(const char *app_id, const char *title) {
 }
 
 static void take_events(void) {
+    static char *reason; // the last thing that the helper said
     struct link_events e;
     link_take(&e);
+    if (e.note) {
+        free(reason);
+        reason = e.note;
+        if (phase == OPENING || phase == LOST) say("%s", reason);
+    }
     if (e.has_hello) {
         source = e.hello;
+        source.turn &= 3;
         connected = stale = true;
+        free(reason);
+        reason = NULL;
+        memset(&told, 0, sizeof told);
         link_ping();
     }
     if (e.title) { xdg_toplevel_set_title(toplevel, e.title); free(e.title); }
     if (e.clipboard) offer_text(e.clipboard);
+    if (e.image) { save(e.image, e.image_length); free(e.image); }
     if (e.has_picture) {
         // The GPU may still read the picture before this one.
         av_frame_free(&before.frame);
@@ -860,10 +1043,33 @@ static void take_events(void) {
         stat_frames += e.frames;
         stat_bytes += e.bytes;
         if (decode_count < 256) decodes[decode_count++] = (double)(shown.decoded - shown.arrived) / 1e6;
+        phase = LIVE;
         draw(true);
     }
-    if (e.bye) { fprintf(stderr, "omacvm-mac-window: %s\n", e.bye); free(e.bye); }
-    if (e.closed) closing = true;
+    if (e.bye) { phase = ENDED; say("%s", e.bye); free(e.bye); }
+    if (e.closed) {
+        connected = false;
+        if (e.status == 255) {
+            phase = LOST;
+            say("%s does not answer. Trying again…", mac);
+            retry_at = clock_ns() + RETRY_NS;
+        } else if (phase != ENDED) {
+            phase = ENDED;
+            say("%s", reason ? reason : "The helper on the Mac stopped.");
+        }
+    }
+}
+
+// Every second.
+static void look_after_link(void) {
+    if (phase == LOST && retry_at && clock_ns() > retry_at) { retry_at = 0; link_again(); }
+    if (!connected) return;
+    if (clock_ns() - link_heard() > SILENCE_NS) {
+        connected = false;
+        phase = LOST;
+        say("%s does not answer. Trying again…", mac);
+        link_drop();
+    } else link_ping();
 }
 
 static void probe(void) {
@@ -879,56 +1085,83 @@ static void probe(void) {
 }
 
 int main(int argc, char **argv) {
-    const char *app_id = "mac-window", *title = "Mac";
     int i = 1;
-    for (; i + 1 < argc && argv[i][0] == '-'; i++) {
-        if (!strcmp(argv[i], "--app-id")) app_id = argv[++i];
-        else if (!strcmp(argv[i], "--title")) title = argv[++i];
-        else if (!strcmp(argv[i], "--phone")) {
-            source = (struct hello){ .width = 1206, .height = 2622, .scale = 3, .corner = 0.14f, .touch = 1 };
-            width = 402;
-            height = 874;
-        } else break;
+    for (; i + 1 < argc && argv[i][0] == '-'; i += 2) {
+        const char *value = argv[i + 1];
+        if (!strcmp(argv[i], "--title")) title = value;
+        else if (!strcmp(argv[i], "--mac")) mac = value;
+        else if (!strcmp(argv[i], "--corner")) source.corner = strtof(value, NULL);
+        else if (!strcmp(argv[i], "--shape") && sscanf(value, "%ux%u@%f", &source.width, &source.height, &source.scale) == 3) continue;
+        else break;
     }
-    if (i >= argc || argv[i][0] == '-') {
-        fputs("usage: omacvm-mac-window [--app-id ID] [--title TITLE] [--phone] COMMAND...\n", stderr);
+    if (i >= argc || argv[i][0] == '-' || !source.width || !source.height || !(source.scale > 0)) {
+        fputs("usage: omacvm-mac-window [--title TITLE] [--shape WIDTHxHEIGHT@SCALE] [--corner PART] [--mac NAME] SCRIPT ARGUMENT...\n", stderr);
         return 2;
     }
+    width = (int)((float)source.width / source.scale) + 2 * MARGIN;
+    height = (int)((float)source.height / source.scale) + 2 * MARGIN;
     const char *stats_file = getenv("MAC_WINDOW_STATS"), *probe_count = getenv("MAC_WINDOW_PROBE");
     if (stats_file) stats = fopen(stats_file, "a");
     if (probe_count) probes_left = atoi(probe_count);
     axis.source = WL_POINTER_AXIS_SOURCE_FINGER;
     t_start = clock_ns();
+    say("Connecting to %s…", mac);
 
-    int events = link_start(argv + i);
-    if (events < 0) die("could not start the connection");
-    open_window(app_id, title);
+    // SCRIPT --connect ARGUMENT...
+    script = argv + i;
+    char **command = calloc((size_t)(argc - i) + 2, sizeof *command);
+    if (!command) die("out of memory");
+    command[0] = script[0];
+    command[1] = "--connect";
+    memcpy(command + 2, script + 1, (size_t)(argc - i - 1) * sizeof *command);
+    int events = link_start(command);
+    if (events < 0) die("there is no HEVC decoder here");
+    open_window();
 
     int second = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     struct itimerspec every = { { 1, 0 }, { 1, 0 } };
     timerfd_settime(second, 0, &every, NULL);
 
+    uint64_t drawn_at = 0;
     while (!closing) {
-        if (stale) draw(false);
+        // A spinner needs no more than 30 pictures a second.
+        uint64_t since = clock_ns() - drawn_at;
+        bool early = phase != LIVE && since < SPIN_NS && drawn_at > resized_at;
+        if (stale && !early) { draw(false); drawn_at = clock_ns(); }
         if (clock_ns() - resized_at >= SETTLE_NS) tell_size();
         probe();
         while (wl_display_prepare_read(display) != 0) wl_display_dispatch_pending(display);
         wl_display_flush(display);
         struct pollfd fds[] = {
-            { wl_display_get_fd(display), POLLIN, 0 }, { events, POLLIN, 0 }, { second, POLLIN, 0 }, { paste_fd, POLLIN, 0 },
+            { wl_display_get_fd(display), POLLIN, 0 }, { events, POLLIN, 0 }, { second, POLLIN, 0 }, { paste_fd, POLLIN, 0 }, { menu_fd, POLLIN, 0 },
         };
-        int wait = clock_ns() - resized_at < SETTLE_NS ? 20 : probes_left ? 5 : -1;
-        if (poll(fds, 4, wait) < 0 && errno != EINTR) break;
+        int wait = clock_ns() - resized_at < SETTLE_NS ? 20 : probes_left ? 5 : stale ? (int)(SPIN_NS / 1000000) : -1;
+        if (poll(fds, 5, wait) < 0 && errno != EINTR) break;
         if (fds[0].revents & POLLIN) wl_display_read_events(display);
         else wl_display_cancel_read(display);
         if (fds[0].revents & (POLLHUP | POLLERR) || wl_display_dispatch_pending(display) < 0) break;
         if (fds[1].revents) take_events();
         if (fds[2].revents) {
             uint64_t n;
-            if (read(second, &n, sizeof n) > 0) { print_stats(); if (connected) link_ping(); }
+            if (read(second, &n, sizeof n) > 0) { print_stats(); look_after_link(); }
         }
         if (fds[3].revents) read_paste();
+        if (fds[4].revents) read_menu();
     }
     print_stats();
+    // The window is gone at once, and the Mac still hears that it was closed.
+    xdg_toplevel_destroy(toplevel);
+    wl_surface_destroy(surface);
+    wl_display_flush(display);
+    if (connected) {
+        link_send(M_ACTION, "close", 5);
+        link_finish();
+        struct pollfd end = { events, POLLIN, 0 };
+        for (bool over = false; !over && poll(&end, 1, 1500) > 0;) {
+            struct link_events e;
+            link_take(&e);
+            over = e.closed;
+        }
+    }
     return 0;
 }

@@ -1,7 +1,8 @@
-// What the VM's window shows: a simulator, an app or the desktop. A source gives
-// pictures and takes input, and `stream` does the rest.
+// What the VM's window shows. A source gives pictures and takes input, and
+// `stream` does the rest.
 import CoreVideo
 import Foundation
+import IOKit.pwr_mgt
 
 struct Hello {
     var width: UInt32 // the picture at its best
@@ -9,13 +10,15 @@ struct Hello {
     var scale: Float32 // pixels per point
     var corner: Float32 // the radius of the picture's corners, as a part of its width
     var touch: UInt32 // 1: a touch screen, 0: a pointer
+    var turn: UInt32 // quarter turns to the right that the window shows the picture with
 }
 
 protocol Source: AnyObject {
     var hello: Hello { get }
     var title: String { get }
-    /// Calls `changed` for a new picture, and `reshaped` when `hello` changed.
-    func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void)
+    /// Calls `changed` for a new picture, `reshaped` when `hello` changed, and
+    /// `gone` with the reason when there is nothing left to show.
+    func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void, gone: @escaping (String) -> Void)
     func picture() -> CVPixelBuffer?
     /// The VM's window has this size, in points.
     func fit(_ window: CGSize)
@@ -26,20 +29,28 @@ protocol Source: AnyObject {
     func type(_ text: Data)
     func copy(_ text: Data)
     func clipboard() -> String?
+    /// The picture as a PNG with every pixel.
+    func screenshot() throws -> Data
 }
 
-func stream(_ source: Source, over wire: Wire) throws {
+/// Returns true once the person closed the window, and false when the
+/// connection or the source is gone.
+func stream(_ source: Source, over wire: Wire) throws -> Bool {
     let streamer = Streamer(wire: wire, picture: source.picture)
     func greet() {
         var hello = source.hello
         withUnsafeBytes(of: &hello) { head in Data(source.title.utf8).withUnsafeBytes { wire.send(.hello, [head, $0]) } }
     }
     greet()
-    source.start(changed: streamer.changed, reshaped: greet)
+    source.start(changed: streamer.changed, reshaped: greet, gone: { reason in
+        wire.send(.bye, reason)
+        exit(0)
+    })
 
     let clipboard = Clipboard(source, wire)
+    let awake = Awake()
 
-    try wire.readAll { type, data in
+    return try wire.readAll { type, data in
         var fields = Fields(data)
         switch type {
         case .size:
@@ -54,6 +65,7 @@ func stream(_ source: Source, over wire: Wire) throws {
         case .ack: streamer.acknowledge(try fields.next(UInt32.self))
         case .refresh: streamer.refresh()
         case .touch, .button, .motion, .scroll, .key:
+            awake.used()
             streamer.input(try fields.next(UInt32.self))
             try source.input(type, &fields)
             // A click may have been the "Copy" of a menu.
@@ -62,12 +74,33 @@ func stream(_ source: Source, over wire: Wire) throws {
         case .text: source.type(data)
         case .clipboard: clipboard.receive(data)
         case .action:
-            let action = String(decoding: data, as: UTF8.self)
-            if action == "copy" { clipboard.send(copied: true) } else { source.press(action) }
+            switch String(decoding: data, as: UTF8.self) {
+            case "close": return false
+            case "copy": clipboard.send(copied: true)
+            case "screenshot":
+                DispatchQueue.global().async {
+                    do { wire.send(.image, try source.screenshot()) } catch { note("no screenshot: \(error)") }
+                }
+            case let action: source.press(action)
+            }
         case .ping:
             var time = now().littleEndian
             data.withUnsafeBytes { ping in withUnsafeBytes(of: &time) { wire.send(.pong, [ping, $0]) } }
         }
+        return true
+    }
+}
+
+/// Keeps the Mac from falling asleep while somebody uses it from the VM. A window
+/// that is only open doesn't.
+private final class Awake {
+    private var last: UInt64 = 0
+    private var assertion = IOPMAssertionID(0)
+
+    func used() {
+        guard last == 0 || now() - last > 30 * NSEC_PER_SEC else { return }
+        last = now()
+        IOPMAssertionDeclareUserActivity("omacvm mac-windows" as CFString, kIOPMUserActiveRemote, &assertion)
     }
 }
 

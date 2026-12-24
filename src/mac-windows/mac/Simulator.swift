@@ -10,9 +10,11 @@ import IOSurface
 
 final class Simulator {
     static let developerDir: String = {
-        let path = (try? shell("/usr/bin/xcode-select", "-p"))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = (try? run("/usr/bin/xcode-select", ["-p"])).map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
         return path ?? "/Applications/Xcode.app/Contents/Developer"
     }()
+    /// Set in a simulator that this helper started, which it also shuts down.
+    private static let ours = "OMACVM"
 
     let udid: String
     let name: String
@@ -24,10 +26,10 @@ final class Simulator {
     private let lock = NSLock()
     private var surface: IOSurfaceRef?
 
-    /// Opens a device that is booted.
+    /// Starts the device when it does not run yet.
     init(udid: String) throws {
         let device = try Self.device(udid)
-        guard device.stateString == "Booted" else { throw WireError("the simulator \(udid) is \(device.stateString ?? "gone")") }
+        try Self.start(device)
         let type = device.deviceType.map { unsafeBitCast($0 as AnyObject, to: MWSimDeviceType.self) }
         guard let io = device.io, let descriptor = Self.screen(of: io) else { throw WireError("the simulator \(udid) has no screen") }
         (self.udid, self.device, self.descriptor) = (udid, device, descriptor)
@@ -37,7 +39,11 @@ final class Simulator {
         surface = Self.surface(descriptor.framebufferSurface)
     }
 
-    func start(changed: @escaping () -> Void) {
+    func start(changed: @escaping () -> Void, gone: @escaping () -> Void) {
+        DispatchQueue.global().async { [device] in
+            while device.stateString == "Booted" { sleep(1) }
+            gone()
+        }
         descriptor.registerScreenCallbacks(with: UUID(), callbackQueue: queue, frameCallback: changed, surfacesChangedCallback: { [weak self] screen, _ in
             guard let self else { return }
             lock.withLock { self.surface = Self.surface(screen) }
@@ -67,11 +73,45 @@ final class Simulator {
         return 0
     }
 
+    /// How its screen is turned now, in quarter turns to the right.
+    var quarters: UInt32 {
+        // UIInterfaceOrientation, and 0 before the first turn.
+        [2: 2, 3: 1, 4: 3][Self.properties(of: descriptor)?.uiOrientation ?? 0] ?? 0
+    }
+
     func input() throws -> SimulatorInput { try SimulatorInput(device: device, points: CGSize(width: size.width / scale, height: size.height / scale)) }
 
     func copy(_ text: Data) { feed(text, to: "/usr/bin/xcrun", "simctl", "pbcopy", udid) }
 
-    func clipboard() -> String? { try? shell("/usr/bin/xcrun", "simctl", "pbpaste", udid) }
+    func clipboard() -> String? { (try? simctl("pbpaste", udid)).map { String(decoding: $0, as: UTF8.self) } }
+
+    /// Every pixel of the screen, turned as the person sees it. simctl leaves out
+    /// the camera, which our own picture has.
+    func screenshot() throws -> Data {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("omacvm-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try simctl("io", udid, "screenshot", "--type=png", file.path)
+        return try Data(contentsOf: file)
+    }
+
+    /// Turns the device, in quarter turns to the right from upright. Its own
+    /// framebuffer stays upright. The layout of the message is from idb.
+    func turn(_ quarters: UInt32) {
+        let port = device.lookup("PurpleWorkspacePort", error: nil)
+        guard port != 0 else { return note("the simulator can't be turned yet") }
+        var message = [UInt32](repeating: 0, count: 28)
+        message[0] = UInt32(MACH_MSG_TYPE_COPY_SEND)
+        message[1] = 108 // bytes
+        message[2] = port
+        message[5] = 0x7B // a GSEvent
+        message[6] = 50 | 0x20000 // the device was turned, says the host
+        message[18] = 4 // bytes that follow
+        message[19] = [1, 4, 2, 3][Int(quarters)] // UIDeviceOrientation
+        let sent = message.withUnsafeMutableBytes {
+            mach_msg($0.baseAddress!.assumingMemoryBound(to: mach_msg_header_t.self), MACH_SEND_MSG | MACH_SEND_TIMEOUT, 108, 0, 0, 1000, 0)
+        }
+        if sent != KERN_SUCCESS { note("could not turn the simulator: \(String(cString: mach_error_string(sent)))") }
+    }
 
     // MARK: Finding devices
 
@@ -89,15 +129,19 @@ final class Simulator {
     }
 
     /// The first screen of the device itself, not a port for an external display.
+    /// An iPhone that folds has two, and this is the outer one.
     private static func screen(of io: Any) -> MWSimDescriptor? {
-        for element in unsafeBitCast(io as AnyObject, to: MWSimDeviceIO.self).ioPorts ?? [] {
+        (unsafeBitCast(io as AnyObject, to: MWSimDeviceIO.self).ioPorts ?? []).compactMap { element -> MWSimDescriptor? in
             let port = unsafeBitCast(element as AnyObject, to: MWSimDeviceIOPort.self)
-            guard let object = port.descriptor as AnyObject?, let wanted = NSProtocolFromString("SimScreen"), object.conforms(to: wanted) else { continue }
+            guard let object = port.descriptor as AnyObject?, let wanted = NSProtocolFromString("SimScreen"), object.conforms(to: wanted) else { return nil }
             let descriptor = unsafeBitCast(object, to: MWSimDescriptor.self)
-            guard let state = descriptor.state as AnyObject?, state.responds(to: NSSelectorFromString("displayClass")) else { continue }
-            if unsafeBitCast(state, to: MWSimDisplayState.self).displayClass == 0 { return descriptor }
-        }
-        return nil
+            guard let state = descriptor.state as AnyObject?, state.responds(to: NSSelectorFromString("displayClass")) else { return nil }
+            return unsafeBitCast(state, to: MWSimDisplayState.self).displayClass == 0 ? descriptor : nil
+        }.min { (properties(of: $0)?.screenID ?? .max) < (properties(of: $1)?.screenID ?? .max) }
+    }
+
+    private static func properties(of descriptor: MWSimDescriptor) -> MWSimScreenProperties? {
+        (descriptor.screenProperties as AnyObject?).map { unsafeBitCast($0, to: MWSimScreenProperties.self) }
     }
 
     private static func surface(_ value: Any?) -> IOSurfaceRef? {
@@ -105,54 +149,125 @@ final class Simulator {
         return unsafeBitCast(value as AnyObject, to: IOSurfaceRef.self)
     }
 
+    /// Boots a device and marks it as ours. One that runs already stays whose it is.
+    private static func start(_ device: MWSimDevice) throws {
+        guard let udid = device.udid?.uuidString else { throw WireError("the simulator is gone") }
+        for _ in 0..<60 where device.stateString == "Shutting Down" { usleep(500_000) }
+        if device.stateString == "Booted" { return }
+        note("Starting \(device.name ?? "the simulator")…")
+        try simctl("boot", udid, setting: ["SIMCTL_CHILD_" + ours: "1"])
+        for _ in 0..<120 where device.stateString != "Booted" { usleep(500_000) }
+        guard device.stateString == "Booted" else { throw WireError("\(device.name ?? "The simulator") does not start") }
+    }
+
+    /// Shuts a device down that this helper started, once nobody has streamed it
+    /// for so long.
+    static func leave(_ udid: String, after seconds: Double) throws {
+        // The connection ends now, and this goes on.
+        setsid()
+        for fd in Int32(0)...2 { close(fd); _ = open("/dev/null", O_RDWR) }
+        let end = Date(timeIntervalSinceNow: seconds)
+        repeat {
+            if watched(udid) { return }
+            if end > .now { sleep(5) }
+        } while end > .now
+        guard try device(udid).stateString == "Booted", (try? simctl("getenv", udid, ours)).map({ $0.first == 0x31 }) == true, !watched(udid) else { return }
+        try simctl("shutdown", udid)
+    }
+
+    private static func watched(_ udid: String) -> Bool {
+        guard let all = try? run("/bin/ps", ["-axww", "-o", "args="]) else { return true }
+        return String(decoding: all, as: UTF8.self).contains("omacvm-mac-window simulator \(udid)")
+    }
+
+    // MARK: The list for the VM
+
     struct Listed: Codable {
-        let udid: String
+        var udid: String? // none: a type that has no simulator yet
         let name: String
-        let state: String
-        let runtime: String
+        let type: String
+        let system: String // such as iOS 27.3
+        let booted: Bool
+        let width: Int
+        let height: Int
+        let scale: Double
     }
 
+    /// The simulators of the Mac, then the types that it has none of. Newest first,
+    /// as Xcode sorts its types.
     static func list() throws -> [Listed] {
-        struct Entry: Codable { let udid: String; let name: String; let state: String }
-        struct Output: Codable { let devices: [String: [Entry]] }
-        let json = try shell("/usr/bin/xcrun", "simctl", "list", "devices", "available", "-j")
-        return try JSONDecoder().decode(Output.self, from: Data(json.utf8)).devices.flatMap { runtime, list in
-            list.map { Listed(udid: $0.udid, name: $0.name, state: $0.state, runtime: runtime.components(separatedBy: ".").last ?? runtime) }
-        }.sorted { ($0.name, $0.udid) < ($1.name, $1.udid) }
+        struct Kind: Decodable { let name: String; let identifier: String; let productFamily: String; let bundlePath: String }
+        struct Runtime: Decodable { let name: String; let identifier: String; let version: String; let isAvailable: Bool; let supportedDeviceTypes: [Kind] }
+        struct Device: Decodable { let udid: String; let name: String; let state: String; let isAvailable: Bool; let deviceTypeIdentifier: String? }
+        struct All: Decodable { let devicetypes: [Kind]; let runtimes: [Runtime]; let devices: [String: [Device]] }
+        let all = try JSONDecoder().decode(All.self, from: simctl("list", "-j"))
+        // An Apple TV and a Vision Pro have no touch screen.
+        let families = ["iPhone", "iPad", "Apple Watch"]
+        let kinds = Dictionary(all.devicetypes.map { ($0.identifier, $0) }) { a, _ in a }
+        let order = Dictionary(all.devicetypes.enumerated().map { ($1.identifier, (families.firstIndex(of: $1.productFamily) ?? 9) * 1000 + $0) }) { a, _ in a }
+        let runtimes = all.runtimes.filter(\.isAvailable).sorted { $0.version.compare($1.version, options: .numeric) == .orderedDescending }
+
+        func listed(_ kind: Kind, _ runtime: Runtime, _ device: Device?) -> Listed? {
+            guard families.contains(kind.productFamily),
+                  let plist = NSDictionary(contentsOfFile: kind.bundlePath + "/Contents/Resources/capabilities.plist"),
+                  let screen = plist.value(forKeyPath: "capabilities.ScreenDimensionsCapability") as? [String: Any],
+                  let width = screen["main-screen-width"] as? Int, let height = screen["main-screen-height"] as? Int,
+                  let scale = screen["main-screen-scale"] as? Double else { return nil }
+            return Listed(udid: device?.udid, name: device?.name ?? kind.name, type: kind.name, system: runtime.name, booted: device?.state == "Booted",
+                          width: width, height: height, scale: scale)
+        }
+        var found: [(at: Int, Listed)] = []
+        var named = Set<String>()
+        for runtime in runtimes {
+            for device in all.devices[runtime.identifier] ?? [] where device.isAvailable {
+                guard let id = device.deviceTypeIdentifier, let kind = kinds[id], let one = listed(kind, runtime, device) else { continue }
+                named.insert(device.name)
+                // Xcode's own simulators are named as their type.
+                found.append((order[id]! + (device.name == kind.name ? 0 : 100_000), one))
+            }
+        }
+        for runtime in runtimes {
+            for kind in runtime.supportedDeviceTypes where named.insert(kind.name).inserted {
+                if let one = listed(kind, runtime, nil) { found.append(((order[kind.identifier] ?? 9000) + 200_000, one)) }
+            }
+        }
+        return found.sorted { $0.at < $1.at }.map(\.1)
     }
 
-    /// The UDID of a booted device: the one with this name or UDID, else one of
-    /// ours of this type. It makes ours when it is missing, so it never touches
-    /// the simulators that Xcode or somebody else set up.
-    static func boot(_ wanted: String) throws -> String {
-        let all = try list()
-        let ours = "OmacVM " + wanted
-        var udid = all.first { $0.udid == wanted }?.udid ?? all.first { $0.name == ours }?.udid
-        if udid == nil, !["iPhone", "iPad", "Apple Watch"].contains(where: wanted.hasPrefix) { udid = all.first { $0.name == wanted }?.udid }
-        if udid == nil { udid = try shell("/usr/bin/xcrun", "simctl", "create", ours, wanted).trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard let udid else { throw WireError("no simulator \"\(wanted)\" on this Mac") }
-        if all.first(where: { $0.udid == udid })?.state != "Booted" { try shell("/usr/bin/xcrun", "simctl", "boot", udid) }
-        return udid
+    static func create(_ type: String) throws -> String {
+        String(decoding: try simctl("create", type, type), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
+}
+
+@discardableResult
+private func simctl(_ arguments: String..., setting: [String: String] = [:]) throws -> Data {
+    try run("/usr/bin/xcrun", ["simctl"] + arguments, setting: setting)
 }
 
 extension Simulator {
     final class Stream: Source {
         private let simulator: Simulator
         private let device: SimulatorInput
-        let hello: Hello
+        private var reshaped: () -> Void = {}
+        private(set) var hello: Hello
         let title: String
 
         init(_ simulator: Simulator) throws {
             self.simulator = simulator
             device = try simulator.input()
             title = simulator.name
+            device.turn = simulator.quarters
             hello = Hello(width: UInt32(simulator.size.width), height: UInt32(simulator.size.height), scale: Float32(simulator.scale),
-                          corner: Float32(simulator.corner), touch: 1)
+                          corner: Float32(simulator.corner), touch: 1, turn: device.turn)
         }
 
-        func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void) { simulator.start(changed: changed) }
+        func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void, gone: @escaping (String) -> Void) {
+            self.reshaped = reshaped
+            simulator.start(changed: changed, gone: { [title] in gone("\(title) was shut down on the Mac.") })
+        }
+
         func picture() -> CVPixelBuffer? { simulator.picture() }
+        func screenshot() throws -> Data { try simulator.screenshot() }
 
         func input(_ type: FromGuest, _ fields: inout Fields) throws {
             switch type {
@@ -172,7 +287,14 @@ extension Simulator {
         }
 
         func fit(_: CGSize) {} // a phone keeps its shape
-        func press(_ action: String) { device.press(action) }
+
+        func press(_ action: String) {
+            guard let turns: UInt32 = ["left": 3, "right": 1][action] else { return device.press(action) }
+            hello.turn = (hello.turn + turns) % 4
+            device.after { [self] in device.turn = hello.turn }
+            simulator.turn(hello.turn)
+            reshaped()
+        }
 
         /// Paste is the only way in for a character without a key.
         func type(_ text: Data) {
@@ -202,6 +324,8 @@ final class SimulatorInput {
     private let button: Button
     private let points: CGSize
     private let queue = DispatchQueue(label: "mac-windows.input", qos: .userInteractive)
+    /// Quarter turns to the right that the person sees it with. Changes in `after`.
+    var turn: UInt32 = 0
     private var held: UInt8 = 0
     private var edge: UInt32 = 0
     private lazy var drag = ScrollDrag(points: points, queue: queue) { [unowned self] point, down in touch(point, nil, down: down, edge: 0) }
@@ -244,7 +368,10 @@ final class SimulatorInput {
             drag.end()
             // A finger that comes from below the screen is the swipe to the Home
             // Screen. The pointer can't start there, so the home bar counts.
-            if phase == 0 { edge = second == nil && y > 0.975 ? 3 : 0 }
+            if phase == 0 {
+                let (below, side): (Double, UInt32) = [(y, 3), (x, 4), (1 - y, 2), (1 - x, 1)][Int(turn)]
+                edge = second == nil && below > 0.975 ? side : 0
+            }
             touch(CGPoint(x: x, y: y), second, down: phase != 2, edge: edge)
         }
     }

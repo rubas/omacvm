@@ -13,6 +13,7 @@ enum ToGuest: UInt8 {
     case clipboard = 3 // UTF-8
     case pong = 4 // the ping's 8 bytes, then this Mac's clock in ns
     case bye = 5 // UTF-8: why the stream ends
+    case image = 6 // a screenshot as a PNG
 }
 
 enum FromGuest: UInt8 {
@@ -28,7 +29,7 @@ enum FromGuest: UInt8 {
     case clipboard = 10 // UTF-8
     case ping = 11 // 8 bytes
     case refresh = 12 // send a key frame
-    case action = 13 // UTF-8: home, lock, copy
+    case action = 13 // UTF-8: home, lock, left, right, copy, screenshot, close
 }
 
 struct WireError: Error, CustomStringConvertible {
@@ -73,6 +74,8 @@ struct Fields {
 final class Wire {
     /// The VM is untrusted: its longest message is a clipboard.
     static let longestMessage = 4 << 20
+    /// The VM pings once a second, so after this it is asleep or gone.
+    private static let silence: Int32 = 15_000 // ms
 
     private let input: Int32
     private let output: Int32
@@ -107,27 +110,31 @@ final class Wire {
         while !rest.isEmpty {
             let n = Darwin.write(output, rest.baseAddress, rest.count)
             if n < 0 && errno == EINTR { continue }
-            // The window is closed or the connection is gone.
-            if n <= 0 { exit(0) }
+            // The connection is gone, as the reader finds out too.
+            if n <= 0 { return }
             rest = UnsafeRawBufferPointer(rebasing: rest[n...])
         }
     }
 
-    /// Hands each message to `handle` until the VM closes the stream.
-    func readAll(_ handle: (FromGuest, Data) throws -> Void) throws {
+    /// Hands each message to `handle` until that returns false. Returns false
+    /// itself when the VM is gone before.
+    func readAll(_ handle: (FromGuest, Data) throws -> Bool) throws -> Bool {
         while let head = try read(8) {
             let length = head.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self))) }
             guard length <= Self.longestMessage else { throw WireError("a message of \(length) bytes is too long") }
-            guard let body = length == 0 ? Data() : try read(length) else { return }
+            guard let body = length == 0 ? Data() : try read(length) else { return false }
             guard let type = FromGuest(rawValue: head[0]) else { throw WireError("unknown message \(head[0])") }
-            try handle(type, body)
+            if try !handle(type, body) { return true }
         }
+        return false
     }
 
     private func read(_ count: Int) throws -> Data? {
         var data = Data(count: count)
         var at = 0
         while at < count {
+            var ready = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
+            if poll(&ready, 1, Self.silence) == 0 { return nil }
             let n = data.withUnsafeMutableBytes { Darwin.read(input, $0.baseAddress! + at, count - at) }
             if n < 0 && errno == EINTR { continue }
             if n < 0 { throw WireError(String(cString: strerror(errno))) }

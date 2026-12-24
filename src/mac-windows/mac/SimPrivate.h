@@ -28,6 +28,7 @@
 @property (nonatomic, readonly, nullable) NSString *stateString;
 @property (nonatomic, readonly, nullable) id deviceType;
 @property (nonatomic, readonly, nullable) id io;
+- (mach_port_t)lookup:(NSString *_Nonnull)service error:(NSError *_Nullable *_Nullable)error;
 - (BOOL)setHardwareKeyboardEnabled:(BOOL)enabled keyboardType:(unsigned char)type error:(NSError *_Nullable *_Nullable)error;
 @end
 
@@ -39,8 +40,14 @@
 @property (nonatomic, readonly, nullable) id descriptor;
 @end
 
+@protocol MWSimScreenProperties <NSObject>
+@property (nonatomic, readonly) unsigned int uiOrientation;
+@property (nonatomic, readonly) unsigned int screenID;
+@end
+
 @protocol MWSimDescriptor <NSObject>
 @property (nonatomic, readonly, nullable) id state;
+@property (nonatomic, readonly, nullable) id screenProperties;
 @property (nonatomic, readonly) CGSize displaySize;
 @property (nonatomic, readonly, nullable) id framebufferSurface;
 // The same with the corners of the screen cut out.

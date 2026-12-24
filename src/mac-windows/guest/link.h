@@ -15,13 +15,22 @@ struct picture {
 struct link_events {
     struct hello hello;
     char *title, *clipboard, *bye;
+    char *note; // the newest line that the command wrote to stderr
     struct picture picture; // the newest; older ones are gone
-    bool has_hello, has_picture, closed;
+    void *image; // a screenshot as a PNG
+    size_t image_length;
+    bool has_hello, has_picture;
+    bool closed; // the command ended, with this status
+    int status;
     unsigned frames, bytes; // since the last call
 };
 
 uint64_t clock_ns(void);
 int link_start(char **command); // returns the fd to poll
+void link_again(void); // starts the command again after it ended
+void link_drop(void); // ends the command
+void link_finish(void); // the same, once it has sent the rest
+uint64_t link_heard(void); // when the Mac last sent something
 void link_take(struct link_events *events);
 void link_send(enum from_guest type, const void *body, size_t length);
 void link_ping(void);

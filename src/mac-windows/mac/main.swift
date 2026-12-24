@@ -1,24 +1,35 @@
-// omacvm-mac-window: shows a simulator or an app of this Mac in a window of the
-// VM. The VM starts it over ssh and talks to it on stdin and stdout.
+// omacvm-mac-window: shows a simulator of this Mac in a window of the VM. The VM
+// starts it over ssh and talks to it on stdin and stdout.
 import Foundation
 
+/// Runs a tool of the Mac and returns what it prints. A failure says why in the
+/// tool's own words.
 @discardableResult
-func shell(_ command: String, _ arguments: String...) throws -> String {
+func run(_ command: String, _ arguments: [String], setting: [String: String] = [:]) throws -> Data {
     let run = Process()
     run.executableURL = URL(fileURLWithPath: command)
     run.arguments = arguments
-    let out = Pipe()
-    run.standardOutput = out
+    run.environment = ProcessInfo.processInfo.environment.merging(setting) { $1 }
     run.standardInput = FileHandle.nullDevice
+    let (out, err) = (Pipe(), Pipe())
+    (run.standardOutput, run.standardError) = (out, err)
     try run.run()
+    // Both at the same time, as a full pipe would stop the tool.
+    var complaint = Data()
+    let reading = DispatchGroup()
+    DispatchQueue.global().async(group: reading) { complaint = err.fileHandleForReading.readDataToEndOfFile() }
     let data = out.fileHandleForReading.readDataToEndOfFile()
+    reading.wait()
     run.waitUntilExit()
-    guard run.terminationStatus == 0 else { throw WireError("\(([command] + arguments).joined(separator: " ")) failed") }
-    return String(decoding: data, as: UTF8.self)
+    guard run.terminationStatus == 0 else {
+        let last = String(decoding: complaint, as: UTF8.self).split(whereSeparator: \.isNewline).last
+        throw WireError(last.map(String.init) ?? "\(([command] + arguments).joined(separator: " ")) failed")
+    }
+    return data
 }
 
-/// Starts this program again with other arguments, on the same stdin and stdout.
-func become(_ arguments: [String]) -> Never {
+/// Starts this program again with other arguments.
+func become(_ arguments: String...) -> Never {
     var argv: [UnsafeMutablePointer<CChar>?] = ([CommandLine.arguments[0]] + arguments).map { strdup($0) }
     argv.append(nil)
     execv(Bundle.main.executablePath ?? CommandLine.arguments[0], argv)
@@ -26,37 +37,30 @@ func become(_ arguments: [String]) -> Never {
     exit(1)
 }
 
-func streamSimulator(_ wanted: String) throws {
-    let udid = try Simulator.boot(wanted)
-    // The UDID in the process list tells whoever cleans up simulators that this
-    // one is in use.
-    if udid != wanted { become(["simulator", udid]) }
-    let wire = Wire()
-    try stream(Simulator.Stream(Simulator(udid: udid)), over: wire)
-}
-
-func streamScreen(_ app: String?, login: String) throws {
-    let wire = Wire()
-    try stream(MacScreen(app: app, login: login), over: wire)
+func streamSimulator(_ udid: String) throws {
+    let simulator = try Simulator(udid: udid)
+    var closed = false
+    do { closed = try stream(Simulator.Stream(simulator), over: Wire()) } catch { note("\(error)") }
+    // A lost connection may come back, and then the apps are still open.
+    become("leave", udid, closed ? "0" : "600")
 }
 
 let usage = """
 omacvm-mac-window simulators            the simulators of this Mac, as JSON
-omacvm-mac-window simulator NAME        stream one, by type, name or UDID, on stdin and stdout
-omacvm-mac-window desktop LOGIN         stream the screen of this Mac
-omacvm-mac-window app LOGIN NAME        open an app and stream its window
-
-LOGIN is a file with the password of this user, for Screen Sharing on the loopback.
+omacvm-mac-window create TYPE           make one, and print its UDID
+omacvm-mac-window simulator UDID        start it, and stream it on stdin and stdout
+omacvm-mac-window leave UDID SECONDS    shut it down unless somebody opens it before
 """
 
 setvbuf(stdout, nil, _IOLBF, 0)
-let arguments = Array(CommandLine.arguments.dropFirst())
+// The VM sends each argument percent-encoded, so no shell on the way reads it.
+let arguments = CommandLine.arguments.dropFirst().map { $0.removingPercentEncoding ?? $0 }
 do {
     switch (arguments.first, arguments.count) {
     case ("simulators", 1): print(String(decoding: try JSONEncoder().encode(Simulator.list()), as: UTF8.self))
+    case ("create", 2): print(try Simulator.create(arguments[1]))
     case ("simulator", 2): try streamSimulator(arguments[1])
-    case ("desktop", 2): try streamScreen(nil, login: arguments[1])
-    case ("app", 3): try streamScreen(arguments[2], login: arguments[1])
+    case ("leave", 3): try Simulator.leave(arguments[1], after: Double(arguments[2]) ?? 0)
     default:
         note(usage)
         exit(2)
@@ -65,4 +69,3 @@ do {
     note("\(error)")
     exit(1)
 }
-exit(0)

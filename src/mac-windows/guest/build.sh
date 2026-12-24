@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds omacvm-mac-window in the VM (gcc, wayland-protocols, ffmpeg, mesa).
+# Builds omacvm-mac-window in the VM (gcc, wayland-protocols, ffmpeg, mesa, pango).
 #   build.sh [OUTDIR]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -16,5 +16,5 @@ for p in stable/xdg-shell/xdg-shell stable/viewporter/viewporter stable/presenta
 done
 # shellcheck disable=SC2046
 cc -O2 -Wall -Wextra -Werror -I"$t" -I"$here" -o "$out/omacvm-mac-window" "$here"/*.c "$t"/*-protocol.c \
-  $(pkg-config --cflags --libs wayland-client wayland-egl wayland-cursor egl glesv2 xkbcommon libavcodec libavutil libdrm) -lm
+  $(pkg-config --cflags --libs wayland-client wayland-egl wayland-cursor egl glesv2 xkbcommon libavcodec libavutil libdrm pangocairo) -lm
 echo "$out/omacvm-mac-window"
