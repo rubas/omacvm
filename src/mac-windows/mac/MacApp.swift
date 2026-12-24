@@ -7,6 +7,7 @@ final class MacApp: Source, @unchecked Sendable {
     private let app: NSRunningApplication
     private let element: AXUIElement
     private let started: Bool // by us, so it quits with its last window
+    private let fitting = DispatchQueue(label: "mac-windows.fit")
     private var desk: Desk?
     private var hands: Hands?
     private var changed: () -> Void = {}, reshaped: () -> Void = {}, gone: (String) -> Void = { _ in }
@@ -102,9 +103,10 @@ final class MacApp: Source, @unchecked Sendable {
         (self.changed, self.reshaped, self.gone) = (changed, reshaped, gone)
     }
 
-    /// The first size makes the display, so that the app starts in the right one.
+    /// The first size makes the display, so that the app starts in the right one. Waiting for
+    /// it on the main thread would keep macOS from telling us that it changed.
     func fit(_ window: CGSize, scale: Double) {
-        DispatchQueue.main.async { [self] in
+        fitting.async { [self] in
             // A pixel of the display is a pixel of the window, which keeps it sharp. The Mac
             // knows only displays with 1 or 2 of them for a point.
             let density: UInt32 = scale < 1.5 ? 1 : 2
@@ -112,11 +114,13 @@ final class MacApp: Source, @unchecked Sendable {
             do {
                 if let desk {
                     guard try desk.resize(size, density) else { return }
-                    arrange(all: true)
+                    DispatchQueue.main.sync { arrange(all: true) }
                 } else {
                     let new = try Desk(size, density)
-                    (desk, hands) = (new, Hands())
-                    follow()
+                    DispatchQueue.main.sync {
+                        (desk, hands) = (new, Hands())
+                        follow()
+                    }
                     new.start(changed: changed, gone: gone)
                 }
                 reshaped()
