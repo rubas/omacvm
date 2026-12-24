@@ -269,7 +269,7 @@ expect "from-mac: the VM's copy says on, the record says nothing: off" off "$(fv
 features_read_env "OMACVM_FEATURE_mac_windows=on"; features_read_record "$T/none"
 expect "from-mac: no record at all: off" off "$(fv mac-windows)"
 mw=$(feature_index mac-windows); TYPE=app
-expect "from-mac: a VM's job can't switch it on" "no: goes on only from the Mac: omacvm enable mac-windows" \
+expect "from-mac: a VM's job can't switch it on" "no: can only be turned on from the Mac with omacvm enable mac-windows" \
   "$(OMACVM_ADMIN_PROMPT=none; feature_available "$mw" && echo yes || echo "no: $REASON")"
 expect "from-mac: the person on the Mac can" yes "$(feature_available "$mw" && echo yes || echo "no: $REASON")"
 echo "bridge=on mac-windows=on" > "$d5/features"

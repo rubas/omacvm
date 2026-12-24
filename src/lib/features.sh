@@ -132,7 +132,7 @@ feature_available() {
   if feature_has_tag "$1" app-only && [[ -n ${TYPE:-} && $TYPE != app ]]; then REASON="OmacVM.app only"; return 1; fi
   # OMACVM_ADMIN_PROMPT=none: a VM asks (its control centre, through the Bridge).
   if feature_has_tag "$1" from-mac && [[ ${OMACVM_ADMIN_PROMPT:-} == none && ${FV[$1]:-off} != on ]]; then
-    REASON="goes on only from the Mac: omacvm enable ${FN[$1]}"; return 1
+    REASON="can only be turned on from the Mac with omacvm enable ${FN[$1]}"; return 1
   fi
   return 0
 }

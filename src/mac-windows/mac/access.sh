@@ -74,7 +74,8 @@ case ${1:-} in
     : "${vm:?KEY}"
     out=${3:?DIR}
     readable
-    xcrun --find simctl >/dev/null 2>&1 || cannot "this Mac has no Xcode, which brings the simulators"
+    # xcode-select first, as xcrun without the Command Line Tools opens a dialog.
+    { xcode-select -p && xcrun --find simctl; } >/dev/null 2>&1 || cannot "this Mac has no Xcode, which brings the simulators"
     # From the ssh server itself, as it makes its keys when somebody connects first.
     host=$(ssh-keyscan -T 5 -t ed25519 127.0.0.1 2>/dev/null | sed -n 's/^127\.0\.0\.1 ssh-ed25519 /ssh-ed25519 /p' | head -n 1) || host=""
     [[ -n $host ]] || cannot "Remote Login is off on this Mac (System Settings, General, Sharing)"

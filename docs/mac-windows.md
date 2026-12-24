@@ -14,8 +14,9 @@ any other Mac with Xcode that the VM reaches with `ssh`.
    Settings > Components > iOS**.
 2. Turn on Remote Login for your user under **System Settings > General >
    Sharing > Remote Login**.
-3. Run `omacvm enable mac-windows --vm NAME` on the Mac, or turn it on in the
-   control centre in Omarchy (`omacvm`).
+3. Run `omacvm enable mac-windows --vm NAME` in a terminal on the Mac. A VM
+   can't give itself this access, so only the Mac can turn it on. The control
+   centre in Omarchy shows the feature and can turn it off.
 4. Shut the VM down and start it again once. You don't need this step on the
    fast network.
 

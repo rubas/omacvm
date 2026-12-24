@@ -13,7 +13,7 @@ if [[ ${1:-} == --only ]]; then
   only=$2
   # A connection from before can still ask after the VM's key is gone.
   if ! grep -qs -- " $only\$" ~/.ssh/authorized_keys; then
-    echo "mac-windows: This VM may not open simulators of this Mac any more." >&2
+    echo "mac-windows: This VM no longer has access to this Mac's simulators." >&2
     exit 1
   fi
   read -ra words <<<"${SSH_ORIGINAL_COMMAND:-}" || true
@@ -36,7 +36,8 @@ digest=$(LC_ALL=C; cat "$here"/*.swift "$here"/*.h "$here/build.sh" | shasum -a 
 mkdir -p ~/Library/Caches/org.omacvm.mac-windows
 cache=$(cd ~/Library/Caches/org.omacvm.mac-windows && pwd -P)
 if [[ ! -x $cache/$digest/omacvm-mac-window ]]; then
-  if ! xcrun --find simctl >/dev/null 2>&1; then
+  # xcode-select first, as xcrun without the Command Line Tools opens a dialog.
+  if ! { xcode-select -p && xcrun --find simctl; } >/dev/null 2>&1; then
     echo "mac-windows: This Mac has no Xcode, which brings the simulators." >&2
     exit 1
   fi

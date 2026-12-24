@@ -14,7 +14,7 @@ mkdir -p "$t"/{bin,home,out,out2,dotfiles} "$t/copy"
 A() { cp -R "$here/../mac" "$t/copy/mac"; local rc=0; "$t/copy/mac/access.sh" "$@" || rc=$?; rm -rf -- "${t:?}/copy/mac"; return $rc; }
 export HOME=$t/home PATH=$t/bin:$PATH
 port=$((20000 + RANDOM % 20000))
-printf '#!/bin/bash\n[[ ! -e "%s/no-xcode" ]]\n' "$t" >"$t/bin/xcrun"
+printf '#!/bin/bash\n[[ ! -e "%s/no-xcode" ]]\n' "$t" | tee "$t/bin/xcrun" >"$t/bin/xcode-select"
 real=$(command -v ssh-keyscan)
 printf '#!/bin/bash\n"%s" -p %s "$@" | sed "s/^\\[127.0.0.1\\]:%s /127.0.0.1 /"; exit "${PIPESTATUS[0]}"\n' "$real" "$port" "$port" >"$t/bin/ssh-keyscan"
 command -v shasum >/dev/null || printf '#!/bin/bash\nexec sha256sum\n' >"$t/bin/shasum"
@@ -95,7 +95,7 @@ for _ in {1..50}; do [[ -s $t/open ]] && break; sleep 0.1; done
 again() { ssh -T -F "$t/out/config" -o ControlPath="$t/shared" -o BatchMode=yes omacvm-this-mac "/bin/bash x/serve 1 simulators" 2>&1; }
 expect "a second window over one connection" "<simulator><A> <simulators>" "$(cat "$t/open") $(again)"
 sed -i.bak '/:omacvm-aa1$/d' "$t/dotfiles/keys"
-expect "a connection from before asks after its key went: refused" "mac-windows: This VM may not open simulators of this Mac any more." "$(again)"
+expect "a connection from before asks after its key went: refused" "mac-windows: This VM no longer has access to this Mac's simulators." "$(again)"
 A on "$vm1" "$t/out"; sed -i.bak "s#/etc/omacvm/mac-windows/#$t/out/#" "$t/out/config"
 
 A off "$vm1"

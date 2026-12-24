@@ -489,8 +489,7 @@ mac_windows_on() {
   rm -rf -- "${dir:?}"
 }
 if (( NAMED )) && ! on mac-windows; then
-  if l=$(app_mac_windows_off "$TYPE" "$VM"); then [[ -z $l ]] || info "Mac windows: $l"
-  else info "Mac windows: the VM's key is still in ~/.ssh/authorized_keys on this Mac"; fi
+  app_mac_windows_off "$TYPE" "$VM" || info "Mac windows: the VM's key is still in ~/.ssh/authorized_keys on this Mac"
 fi
 step copy "OmacVM into the VM"
 log "OmacVM -> $IP:/usr/local/share/omacvm"

@@ -242,6 +242,11 @@ app_links_stale() {
      [[ $3 == off && " $2 " != *" security-key=on "* && ", $l, " == *", USB security key on, "* ]]; then
     out+="${out:+, }the USB security key"
   fi
+  # The Mac's Remote Login for its simulators (mac-windows, off unless named). When it's
+  # missing: app_mac_windows_waits, as the fast network needs no port.
+  if [[ $3 == off && " $2 " != *" mac-windows=on "* && ", $l, " == *", Mac windows on, "* ]]; then
+    out+="${out:+, }Mac windows"
+  fi
   echo "$out"
 }
 
@@ -261,9 +266,6 @@ app_mac_windows_off() {
   "$R/src/mac-windows/mac/access.sh" off "$(vm_key_file "$1" "$2")" || return
   [[ $1 == app ]] && d=$(app_dir "$2") && f=$(cat "$d/features" 2>/dev/null) && [[ " $f " == *" mac-windows=on "* ]] || return 0
   app_features_write "$d" "${f/mac-windows=on/mac-windows=off}" || true
-  if app_running_dir "$d" && ! app_mac_windows_waits "$d" 127.0.0.1; then
-    echo "This Mac's Remote Login stays reachable from the VM until it shuts down."
-  fi
 }
 
 # app_touchid_port DIR: whether this start of the VM has Touch ID's port

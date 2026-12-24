@@ -405,6 +405,8 @@ expect "app: security-key off, port still there this start" "the USB security ke
 expect "app: security-key on with its port: nothing" "" "$(app_links_stale "$V" "security-key=on" on)"
 expect "app: security-key and mac-ime both on, only the key's port: the Mac's input methods" "the Mac's input methods" \
   "$(app_links_stale "$V" "mac-ime=on security-key=on" on)"
+printf '%s\n' "OmacVM: Mac links: Omanotch on, Gestures on, Bridge on, battery on, camera on, Mac windows on" > "$V/logs/qemu.log"
+expect "app: mac-windows off, port still there this start" "Mac windows / " "$(app_links_stale "$V" "mac-windows=off" off) / $(app_links_stale "$V" "mac-windows=on" off)"
 # FullPanel (src/lib/notch.sh): that start has no Omanotch link on purpose.
 printf '%s\n' "OmacVM: Mac links: Omanotch off, Gestures on, Bridge on, battery on, camera on" \
   "OmacVM: notch area: fullpanel (Omanotch off for this start; notch 640.5-829.5, strip 37.0 of 1470x956 points)" > "$V/logs/qemu.log"
