@@ -24,6 +24,10 @@ in more words.
   ("Device Control and Data Access" on macOS 27.2), switched off, and you only turn it on. It asks at
   each start of a VM too while macOS refuses the VM's key tap; the dialog holds no start. A grant
   that works is kept as before, and a further click on Allow… changes nothing.
+- **Music plays on when a recording starts.** Each time a program in the VM started to record, the
+  sound that the VM was playing stopped until the Mac's microphone ran, about half a second with a
+  USB display's. It no longer stops, and a microphone that drops out during a recording is picked up
+  again by itself.
 - **A disk of its own for your home folder** (off by default). `omacvm build --home-gb N` builds a
   VM whose `/home` is a second disk, `data.img`, on xfs; the system stays on btrfs with its update
   snapshots. btrfs copies a block before it changes it and compresses what it writes, which costs
