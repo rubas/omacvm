@@ -408,10 +408,13 @@ undo)
     # journal says undoing first: from here only Undo goes on (a Resume
     # would keep a backup whose EFI vars or disk went back already).
     jset state undoing reason "OmacVM quit or the Mac turned off during Undo. Undo again puts the disk from before the move back." resumable 0
+    # A VM that this Mac took its simulators from since the move doesn't get them back.
+    mw=on; grep -qs 'mac-windows=on' "$VM_DIR/features" || mw=off
     for r in "${RECORDS[@]}"; do
       [[ $r == vm.env ]] && continue
       if [[ -f $B/$r ]]; then cp -p "$B/$r" "$VM_DIR/$r"; else rm -f "$VM_DIR/$r"; fi
     done
+    [[ $mw == on || ! -f $VM_DIR/features ]] || sed -i '' 's/mac-windows=on/mac-windows=off/' "$VM_DIR/features"
     # Only the disk's size of vm.env (CPUs or memory changed since stay).
     gbk=$(sed -n 's/^DISK_GB=//p' "$B/vm.env" 2>/dev/null | head -1)
     if [[ $gbk =~ ^[0-9]+$ ]]; then

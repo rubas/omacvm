@@ -19,7 +19,7 @@ launchctl bootout "gui/$(id -u)/$CLIP" 2>/dev/null || true
 rm -f "$HOME/Library/LaunchAgents/$CLIP.plist" "$HOME/.local/share/omacvm/omacvm-clip-in"
 "$R/omanotch/mac/uninstall.sh"
 # Mac windows: no VM may open this Mac's simulators any more.
-"$R/mac-windows/mac/access.sh" off
+"$R/mac-windows/mac/access.sh" off || exit   # it says why, and the VMs could still get in
 (source "$R/lib/app.sh"; app_vm_dirs | while IFS= read -r d; do app_mac_windows_closed "$d"; done)
 rm -rf "$HOME/Library/Caches/org.omacvm.mac-windows"
 # OmacVM.app's fast network (a system service: macOS asks for the password):

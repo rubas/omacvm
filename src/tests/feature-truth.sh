@@ -185,8 +185,8 @@ block=$(awk '/^feats=\$\{FEATURES:-\}$/ {on = 1} on {print} on && /^done$/ {exit
 av() { ( VM_DIR=$1 FEATURES=$2; args=(); eval "$block"; echo "${args[*]}" ); }
 expect "apply-vm: the setup's choice before the first apply" "--feature bridge=on --feature autologin=on" \
   "$(av "$T/none" "bridge=on autologin=on fast-network=off")"
-printf 'bridge=off autologin=on fast-network=on\n' > "$d2/features"
-expect "apply-vm: the record once it is there, without the fast network" "--feature bridge=off --feature autologin=on" \
+printf 'bridge=off autologin=on fast-network=on mac-windows=on\n' > "$d2/features"
+expect "apply-vm: the record once it is there, without what apply reads itself" "--feature bridge=off --feature autologin=on" \
   "$(av "$d2" "bridge=on autologin=off")"
 
 # ---- the setup's choices of older OmacVM versions (vm.env FEATURES, 2.7 to 3.0.5) ----
