@@ -962,6 +962,17 @@ if [[ $TYPE == app && $(feat omanotch off) == on ]] && (( ! fp_start )); then
     (( rc != 1 )) || bad "Omanotch for OmacVM.app" "too old for the fast network: it does not listen on 192.168.77.1, so this VM's strip stays empty (omacvm update)"
   fi
 fi
+# Mac windows, when they come from this Mac (mac-windows/mac/access.sh).
+FEATURE=mac-windows
+if [[ $(feat mac_windows off) == on && -n ${VM:-} ]]; then
+  if [[ $("$R/src/mac-windows/mac/access.sh" status "$(vm_key_file "$TYPE" "$VM")") != on ]]; then
+    skip "Mac windows (Mac)" "this Mac had no Xcode or no Remote Login at the last omacvm apply: the VM can use another Mac (omacvm-mac use HOST in the VM)"
+  elif ! ssh-keyscan -T 5 -t ed25519 127.0.0.1 2>/dev/null | grep -q .; then
+    bad "Mac windows (Mac)" "Remote Login is off, so the VM can't open this Mac's simulators: System Settings, General, Sharing" human
+  elif [[ $TYPE == app ]] && d=$(app_dir "$VM" 2>/dev/null) && app_mac_windows_waits "$d" "${IP:-}"; then
+    skip "Mac windows (Mac)" "from the VM's next start: shut it down, then start it again" human
+  else ok "Mac windows (Mac)" "the VM may open this Mac's simulators"; fi
+fi
 # Touch ID (ADR 0041), the Mac's side: what a prompt needs here, one line
 # that says what is missing (the VM's side: its own check).
 FEATURE=touch-id
@@ -985,15 +996,6 @@ if [[ $(feat touch_id off) == on ]]; then
   elif [[ $tn == 0 ]]; then
     bad "Touch ID (Mac)" "no fingerprint in this Mac's Touch ID (or no sensor): System Settings › Touch ID & Password; until then the VM asks for the password, unless an Apple Watch approves for this Mac" human
   else ok "Touch ID (Mac)" "the VM's key, OmacVM Bridge$( [[ -n $tn ]] && echo " and $tn fingerprint(s)") ready$tl"; fi
-fi
-# Mac windows, when they come from this Mac (mac-windows/mac/access.sh).
-FEATURE=mac-windows
-if [[ $(feat mac_windows off) == on && -n ${VM:-} ]]; then
-  if [[ $("$R/src/mac-windows/mac/access.sh" status "$(basename "$(vm_key_file "$TYPE" "$VM")")") != on ]]; then
-    skip "Mac windows (Mac)" "this Mac had no Xcode or no Remote Login at the last omacvm apply: the VM can use another Mac (omacvm-mac use HOST in the VM)"
-  elif ! ssh-keyscan -T 5 -t ed25519 127.0.0.1 2>/dev/null | grep -q .; then
-    bad "Mac windows (Mac)" "Remote Login is off, so the VM can't open this Mac's simulators: System Settings, General, Sharing" human
-  else ok "Mac windows (Mac)" "the VM may open this Mac's simulators"; fi
 fi
 FEATURE=omanotch   # the Mac links row below, as before
 # OmacVM.app: what of the Mac this start of the VM may use (the app reads

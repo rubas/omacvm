@@ -249,6 +249,7 @@ extension Simulator {
         private let simulator: Simulator
         private let device: SimulatorInput
         private var reshaped: () -> Void = {}
+        private var kept: String?, typed = 0 // both on the device's queue
         private(set) var hello: Hello
         let title: String
 
@@ -296,16 +297,30 @@ extension Simulator {
             reshaped()
         }
 
-        /// Paste is the only way in for a character without a key.
+        /// Paste is the only way in for a character without a key. What was in the
+        /// clipboard comes back once the person stops typing such characters.
         func type(_ text: Data) {
             device.after { [self] in
+                if kept == nil { kept = simulator.clipboard() ?? "" }
                 simulator.copy(text)
                 device.paste()
+                typed += 1
+                device.after(1) { [self, typed] in
+                    guard typed == self.typed, let kept else { return }
+                    simulator.copy(Data(kept.utf8))
+                    self.kept = nil
+                }
             }
         }
 
-        func copy(_ text: Data) { device.after { self.simulator.copy(text) } }
-        func clipboard() -> String? { simulator.clipboard() }
+        func copy(_ text: Data) {
+            device.after { [self] in
+                kept = nil
+                simulator.copy(text)
+            }
+        }
+
+        func clipboard() -> String? { device.now { kept } ?? simulator.clipboard() }
     }
 }
 
@@ -410,7 +425,11 @@ final class SimulatorInput {
     }
 
     /// Runs after the input so far.
-    func after(_ run: @escaping () -> Void) { queue.async(execute: run) }
+    func after(_ seconds: Double = 0, _ run: @escaping () -> Void) {
+        if seconds == 0 { queue.async(execute: run) } else { queue.asyncAfter(deadline: .now() + seconds, execute: run) }
+    }
+
+    func now<T>(_ get: () -> T) -> T { queue.sync(execute: get) }
 
     // MARK: To the device
 

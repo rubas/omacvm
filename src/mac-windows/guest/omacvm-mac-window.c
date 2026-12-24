@@ -56,6 +56,7 @@
 #define SETTLE_NS 120000000u // a new size has to last this long before the Mac hears of it
 #define SILENCE_NS 4000000000u // the Mac answers a ping every second
 #define RETRY_NS 2000000000u
+#define PATIENCE_NS 180000000000u // a busy Mac takes a minute or two to start a simulator
 #define SPIN_NS 30000000u
 
 static struct wl_display *display;
@@ -94,7 +95,7 @@ static struct picture shown, before;
 // Anything but LIVE has a message over the last picture.
 static enum { OPENING, LIVE, LOST, ENDED } phase;
 static char message[512];
-static uint64_t retry_at;
+static uint64_t retry_at, asked_at; // when it connects again, and when it last did
 
 static const char *title = "Simulator", *mac = "the Mac";
 static char **script; // and its arguments for --connect
@@ -165,7 +166,6 @@ struct feedback { uint64_t captured, arrived, decoded, committed, probe_sent; };
 static int probes_left, probes_done;
 static uint64_t probe_sent, probe_next;
 static uint8_t probe_colour[4];
-static uint32_t probe_stamp;
 
 static void presented(void *data, struct wp_presentation_feedback *f, uint32_t sec_hi, uint32_t sec_lo, uint32_t nsec,
                       uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags) {
@@ -381,7 +381,8 @@ static const struct wl_callback_listener spin_listener = { spin };
 // itself.
 static void draw_message(const float r[4]) {
     static char drawn[sizeof message];
-    static int drawn_room, drawn_ended, size[2];
+    static int drawn_room, size[2];
+    static bool drawn_ended;
     double s = scale120 / 120.0;
     bool ended = phase == ENDED;
     int room = (int)fminf(r[2] * 0.8f, (float)(420 * s));
@@ -451,7 +452,8 @@ static void draw(bool new_picture) {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     if (phase != LIVE) draw_message(r);
 
-    if (new_picture) {
+    if (new_picture) wl_callback_add_listener(wl_surface_frame(surface), &frame_listener, (void *)(uintptr_t)shown.head.sequence);
+    if (new_picture && stats && presentation) {
         struct feedback *fb = calloc(1, sizeof *fb);
         if (!fb) die("out of memory");
         *fb = (struct feedback){ shown.head.captured, shown.arrived, shown.decoded, clock_ns(), 0 };
@@ -469,9 +471,7 @@ static void draw(bool new_picture) {
             if (!probe_sent) memcpy(probe_colour, colour, 4);
         }
         if (!shown.head.changed) fb->captured = 0;
-        if (presentation) wp_presentation_feedback_add_listener(wp_presentation_feedback(presentation, surface), &feedback_listener, fb);
-        else free(fb);
-        wl_callback_add_listener(wl_surface_frame(surface), &frame_listener, (void *)(uintptr_t)shown.head.sequence);
+        wp_presentation_feedback_add_listener(wp_presentation_feedback(presentation, surface), &feedback_listener, fb);
     }
     eglSwapBuffers(egl, egl_surface);
     stale = false;
@@ -496,11 +496,16 @@ static void action(const char *what) {
     else link_send(M_ACTION, what, strlen(what));
 }
 
+static void ask_again(void) {
+    asked_at = clock_ns();
+    link_again();
+}
+
 static void try_again(void) {
     if (phase != ENDED) return;
     phase = OPENING;
     say("Connecting to %s…", mac);
-    link_again();
+    ask_again();
 }
 
 static void open_menu(void) {
@@ -539,18 +544,20 @@ static void save(const void *image, size_t length) {
 static struct wl_pointer *pointer;
 static struct wl_surface *cursor_surface;
 static struct wl_cursor_theme *cursor_theme;
-static float px, py; // in the picture as the Mac has it, 0 to 1
+static wl_fixed_t at_x, at_y; // the pointer in the window
+static float px, py; // the same in the picture as the Mac has it, 0 to 1
 static bool inside, pressed, pinching, moved;
 static uint32_t stamp, last_serial, buttons;
 static struct { float dx, dy; int notches_x, notches_y; bool stop; uint32_t source; } axis;
 static uint8_t mods;
 
-static void place(wl_fixed_t x, wl_fixed_t y) {
+// Before each use, as the picture also moves and turns below a pointer that rests.
+static void aim(void) {
     float r[4];
     picture_rect(r);
     float s = (float)scale120 / 120.0f;
-    float u = ((float)wl_fixed_to_double(x) * s - r[0]) / r[2];
-    float v = ((float)wl_fixed_to_double(y) * s - r[1]) / r[3];
+    float u = ((float)wl_fixed_to_double(at_x) * s - r[0]) / r[2];
+    float v = ((float)wl_fixed_to_double(at_y) * s - r[1]) / r[3];
     inside = u >= 0 && u <= 1 && v >= 0 && v <= 1;
     switch (source.turn) {
     case 1: px = v; py = 1 - u; break;
@@ -599,7 +606,8 @@ static void set_cursor(uint32_t serial) {
 
 static void pointer_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
     (void)d; (void)p; (void)s;
-    place(x, y);
+    at_x = x; at_y = y;
+    aim();
     set_cursor(serial);
 }
 static void pointer_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
@@ -609,7 +617,7 @@ static void pointer_leave(void *d, struct wl_pointer *p, uint32_t serial, struct
 }
 static void pointer_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
     (void)d; (void)p; (void)t;
-    place(x, y);
+    at_x = x; at_y = y;
     moved = true;
 }
 static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t button, uint32_t state) {
@@ -617,6 +625,7 @@ static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial, uint3
     last_serial = serial;
     bool down = state == WL_POINTER_BUTTON_STATE_PRESSED;
     if (phase != LIVE) { if (down && button == BTN_LEFT) try_again(); return; }
+    aim();
     if (source.touch) {
         if (down && button == BTN_RIGHT) open_menu();
         if (button != BTN_LEFT || (down && !inside)) return;
@@ -647,6 +656,7 @@ static void pointer_axis_direction(void *d, struct wl_pointer *p, uint32_t which
 
 static void pointer_frame(void *d, struct wl_pointer *p) {
     (void)d; (void)p;
+    aim();
     if (moved) {
         if (source.touch) {
             if (pressed) { px = fminf(fmaxf(px, 0), 1); py = fminf(fmaxf(py, 0), 1); send_touch(1); }
@@ -709,6 +719,7 @@ static const struct zwp_pointer_gesture_pinch_v1_listener pinch_listener = { pin
 // ---------------------------------------------------------------- clipboard
 
 static char *our_text; // what we offer: the Mac's clipboard
+static char our_type[48]; // says that it is from this window
 static struct wl_data_offer *offer;
 static bool offer_has_text, offer_is_ours;
 static int paste_fd = -1;
@@ -731,7 +742,7 @@ static const struct wl_data_source_listener source_listener = { .target = source
 static void offer_type(void *d, struct wl_data_offer *o, const char *type) {
     (void)d; (void)o;
     if (!strcmp(type, TEXT_TYPE)) offer_has_text = true;
-    if (!strcmp(type, "application/x-omacvm-mac-window")) offer_is_ours = true;
+    if (!strcmp(type, our_type)) offer_is_ours = true;
 }
 static const struct wl_data_offer_listener offer_listener = { .offer = offer_type };
 static void device_offer(void *d, struct wl_data_device *dev, struct wl_data_offer *o) {
@@ -786,7 +797,7 @@ static void offer_text(char *text) {
     wl_data_source_offer(s, TEXT_TYPE);
     wl_data_source_offer(s, "text/plain");
     wl_data_source_offer(s, "UTF8_STRING");
-    wl_data_source_offer(s, "application/x-omacvm-mac-window");
+    wl_data_source_offer(s, our_type);
     wl_data_device_set_selection(data_device, s, last_serial);
 }
 
@@ -878,7 +889,7 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     if (n == 2) { send_key(strokes[0].usage, strokes[0].mods, true); send_key(strokes[0].usage, strokes[0].mods, false); }
     struct stroke last = strokes[n - 1];
     // A key without a character of its own, such as an arrow, takes Shift as it is held.
-    bool character = xkb_keysym_to_utf32(sym) >= 0x20 && sym != XKB_KEY_Delete;
+    bool character = c >= 0x20 && sym != XKB_KEY_Delete;
     send_key(last.usage, (uint8_t)(with | last.mods | (character && !command ? 0 : mods & MOD_SHIFT)), true);
     for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
         if (!held[i].code) { held[i].code = key + 8; held[i].usage = last.usage; break; }
@@ -895,9 +906,9 @@ static void keyboard_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, 
     if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0) m |= MOD_CMD;
     uint8_t before_mods = mac_mods();
     mods = m;
-    // For a click with Shift or Cmd. A phone has none.
+    // For a click with Shift or Cmd, and as no key follows when one is let go.
     m = mac_mods();
-    if (!source.touch && m != before_mods) link_send(M_MODIFIERS, &m, 1);
+    if (m != before_mods) link_send(M_MODIFIERS, &m, 1);
 }
 static void keyboard_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) { (void)d; (void)k; (void)rate; (void)delay; } // the Mac repeats
 static const struct wl_keyboard_listener keyboard_listener = { keyboard_keymap, keyboard_enter, keyboard_leave, keyboard_key, keyboard_modifiers, keyboard_repeat };
@@ -1012,6 +1023,18 @@ static void open_window(void) {
     start_gl();
 }
 
+static void lose(void) {
+    connected = false;
+    phase = LOST;
+    asked_at = clock_ns();
+    say("%s does not answer. Trying again…", mac);
+}
+
+static void give_up(const char *why) {
+    phase = ENDED;
+    say("%s", why);
+}
+
 static void take_events(void) {
     static char *reason; // the last thing that the helper said
     struct link_events e;
@@ -1046,28 +1069,29 @@ static void take_events(void) {
         phase = LIVE;
         draw(true);
     }
-    if (e.bye) { phase = ENDED; say("%s", e.bye); free(e.bye); }
+    if (e.bye) { give_up(e.bye); free(e.bye); }
     if (e.closed) {
         connected = false;
+        if (phase == ENDED) return;
         if (e.status == 255) {
-            phase = LOST;
-            say("%s does not answer. Trying again…", mac);
+            lose();
             retry_at = clock_ns() + RETRY_NS;
-        } else if (phase != ENDED) {
-            phase = ENDED;
-            say("%s", reason ? reason : "The helper on the Mac stopped.");
-        }
+        } else give_up(reason ? reason : "The helper on the Mac stopped.");
     }
 }
 
 // Every second.
 static void look_after_link(void) {
-    if (phase == LOST && retry_at && clock_ns() > retry_at) { retry_at = 0; link_again(); }
-    if (!connected) return;
+    if (phase == LOST && retry_at && clock_ns() > retry_at) { retry_at = 0; ask_again(); }
+    if (!connected) {
+        if (phase != ENDED && !retry_at && clock_ns() - asked_at > PATIENCE_NS) {
+            give_up("The Mac takes too long. It may be very busy.");
+            link_drop();
+        }
+        return;
+    }
     if (clock_ns() - link_heard() > SILENCE_NS) {
-        connected = false;
-        phase = LOST;
-        say("%s does not answer. Trying again…", mac);
+        lose();
         link_drop();
     } else link_ping();
 }
@@ -1078,7 +1102,6 @@ static void probe(void) {
     if (probe_sent && t - probe_sent < 2000000000u) return;
     px = py = 0.5f;
     probe_sent = t;
-    probe_stamp = stamp + 1;
     probe_next = t + 350000000u + (uint64_t)(rand() % 60) * 1000000u;
     if (source.touch) { send_touch(0); send_touch(2); }
     else { send_button(0, true); send_button(0, false); }
@@ -1114,6 +1137,8 @@ int main(int argc, char **argv) {
     command[0] = script[0];
     command[1] = "--connect";
     memcpy(command + 2, script + 1, (size_t)(argc - i - 1) * sizeof *command);
+    asked_at = clock_ns();
+    snprintf(our_type, sizeof our_type, "application/x-omacvm-mac-window-%d", (int)getpid());
     int events = link_start(command);
     if (events < 0) die("there is no HEVC decoder here");
     open_window();

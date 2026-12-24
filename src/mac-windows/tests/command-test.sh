@@ -21,6 +21,7 @@ case $host in
   stranger) echo "user@stranger: Permission denied (publickey)." >&2; exit 255 ;;
   nowhere) echo "ssh: Could not resolve hostname nowhere: Name or service not known" >&2; exit 255 ;;
 esac
+[[ ! -t 0 ]] || read -r _ # as ssh does
 cd "$T/mac" && exec /bin/bash -c "${command//\/usr\/bin\/tar/tar}"
 EOF
 # The helper: answers from a file, and logs what it was asked.
@@ -70,6 +71,8 @@ iPhone 17 iOS 27.3, BBBB
 Dave's iPad; \$(touch /tmp/no) iPadOS 27.3
 iPhone Air iOS 27.3" "$("$M" simulators | tr -s ' ')"
 
+expect "in a terminal it answers too" "3 0" "$(rc=0; script -qec "timeout --foreground -k 1 10 $M simulators" /dev/null </dev/null >"$t/terminal" || rc=$?; echo "$(grep -c iOS "$t/terminal") $rc")"
+
 "$M" open simulator iphone air
 wait_for "$t/windows"
 expect "a type without a device gets one, and the window knows its shape" \
@@ -101,6 +104,7 @@ rm -r "$XDG_CONFIG_HOME/omacvm"; printf 'iPhone 17\tiOS 27.3, BBBB' >"$t/pick"
 "$M" choose simulator
 wait_for "$t/windows"
 expect "from the launcher without a Mac: asks for it, then opens" "studio BBBB-2" "$(awk -F'|' '{ print $8, $(NF - 1) }' "$t/windows")"
+expect "and asks the Mac for its list only once" 1 "$(tail -n 1 "$t/served" | grep -c simulators)"
 
 expect "a name that isn't there" "studio has no simulator \"iPhone 3G\". The list: omacvm-mac simulators" "$(says open simulator "iPhone 3G")"
 touch "$t/broken"
@@ -111,10 +115,14 @@ expect "use this without a way in" "The Mac of this VM does not let it in. It ne
 printf 'Host omacvm-this-mac\n' >"$t/own/config"; : >"$t/ssh-options"
 expect "the VM's own Mac" "The simulators come from the Mac of this VM now." "$(says use this)"
 "$M" simulators >/dev/null
+says use studio >/dev/null; : >"$t/ssh-options"; says use studio >/dev/null
+expect "another Mac again: nothing of that stays" "" "$(grep -E -- '^-F|HostName' "$t/ssh-options" || true)"
+rm "$XDG_CONFIG_HOME/omacvm/mac-windows/host"; "$M" simulators >/dev/null
 expect "it is asked with the VM's own key, over the VM's link" "-F $t/own/config HostName" "$(grep -- '^-F' "$t/ssh-options") $(grep -o HostName "$t/ssh-options")"
 
-echo "-----PNG-----" | OMARCHY_SCREENSHOT_DIR=$t/pictures "$M" --save "iPhone 17 (Dave's)"
-expect "a screenshot goes where Omarchy's go" "iphone-17-dave-s.png" "$(ls "$t/pictures" | sed -E 's/^screenshot-[0-9-]+_[0-9]{2}-[0-9]{2}-[0-9]{2}-//')"
+for _ in 1 2 3; do echo "-----PNG-----" | OMARCHY_SCREENSHOT_DIR=$t/pictures "$M" --save "iPhone 17 (Dave's)"; done
+expect "screenshots go where Omarchy's go, and none replaces another" "3 iphone-17-dave-s" \
+  "$(find "$t/pictures" -name '*.png' | wc -l | tr -d ' ') $(ls "$t/pictures" | sed -E 's/^screenshot-[0-9-]+_[0-9]{2}-[0-9]{2}-[0-9]{2}-//; s/(-2)*\.png$//' | sort -u)"
 rc=0; "$M" nonsense >/dev/null 2>&1 || rc=$?
 expect "something else: the usage" 2 "$rc"
 exit $fail

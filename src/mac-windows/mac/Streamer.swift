@@ -31,6 +31,7 @@ final class Streamer {
     private let wire: Wire
     private let queue = DispatchQueue(label: "mac-windows.stream", qos: .userInteractive)
     private let picture: () -> CVPixelBuffer?
+    private let failed: (String) -> Void
 
     private var size = (width: 0, height: 0)
     /// The VM's decoder works in blocks of 16 pixels and its surfaces hide the real
@@ -49,8 +50,8 @@ final class Streamer {
     private var waiting = false
     private var stamp: UInt32 = 0
 
-    init(wire: Wire, picture: @escaping () -> CVPixelBuffer?) {
-        (self.wire, self.picture) = (wire, picture)
+    init(wire: Wire, picture: @escaping () -> CVPixelBuffer?, failed: @escaping (String) -> Void) {
+        (self.wire, self.picture, self.failed) = (wire, picture, failed)
     }
 
     /// The source has a new picture.
@@ -88,10 +89,7 @@ final class Streamer {
             let new = (width: width & ~1, height: height & ~1)
             guard new != size else { return }
             size = new
-            do { try open() } catch {
-                wire.send(.bye, "\(error)")
-                exit(1)
-            }
+            do { try open() } catch { return failed("\(error)") }
             wantsKey = true
             dirty = true
             pump()

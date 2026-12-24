@@ -337,11 +337,11 @@ EOF
     # Touch ID: off unless named on, but every start has its port (3.0.4):
     # turning it on later needs no restart. The record says both.
     expect "app: Touch ID off unless named on; the port all the same" \
-      "touchid=false record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID off, Touch ID port on, Mac input methods off, USB security key off" \
+      "touchid=false record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID off, Touch ID port on, Mac input methods off, USB security key off, Mac windows off" \
       "$("$T/links" "$T/vm" x | sed 's/.* touchid=/touchid=/')"
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on touch-id=on"
     expect "app: touch-id=on: named in the record, the port as always" \
-      "touchid=true record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID on, Touch ID port on, Mac input methods off, USB security key off" \
+      "touchid=true record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID on, Touch ID port on, Mac input methods off, USB security key off, Mac windows off" \
       "$("$T/links" "$T/vm" x | sed 's/.* touchid=/touchid=/')"
     # mac-ime: its port only when named on (off by default; no port, no socket otherwise).
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on mac-ime=on"
@@ -355,6 +355,10 @@ EOF
       "$("$T/links" "$T/vm" x | grep -o 'USB security key [a-z]*')"
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on security-key=off"
     expect "app: security-key=off: no port" "USB security key off" "$("$T/links" "$T/vm" x | grep -o 'USB security key [a-z]*')"
+    # mac-windows: the Mac's Remote Login only when named on.
+    app_features_write "$T/vm" "bridge=on gestures=off omanotch=off mac-windows=on"
+    expect "app: mac-windows=on: port 22 too" "ports=47831,22 Mac windows on" \
+      "$("$T/links" "$T/vm" x | sed -E 's/^(ports=[^ ]*).*(Mac windows [a-z]*)$/\1 \2/')"
     # drag-drop: its port, share and QEMU's drop socket only when named on (off by default).
     mkdir -p "$T/dnd"
     printf '%s\n' 'import Foundation' 'print(MacLinks.load(folder: URL(fileURLWithPath: CommandLine.arguments[1])).dragDrop)' > "$T/dnd/main.swift"
@@ -412,6 +416,14 @@ expect "app: mac-ime off, an app from before it: nothing" "" "$(app_links_stale 
 expect "app: security-key off, an app from before it: nothing" "" "$(app_links_stale "$V" "security-key=off" off)"
 printf '%s\n' "OmacVM: Mac links: Omanotch on, Gestures on, Bridge on, battery on, camera on" \
   "OmacVM: Mac links: Omanotch off, Gestures on, Bridge off, battery off, camera on" > "$V/logs/qemu.log"
+
+# mac-windows: the app opens the Mac's Remote Login at a start, and the fast network has its own way.
+waits() { ( app_running_dir() { [[ $RUN == 1 ]]; }; app_mac_windows_waits "$V" "$1" && echo waits || echo works ); }
+expect "app: mac-windows turned on while it runs: from the next start" "waits works works" \
+  "$(RUN=1 waits 127.0.0.1:2222) $(RUN=0 waits 127.0.0.1:2222) $(RUN=1 waits 192.168.77.5)"
+echo "OmacVM: Mac links: Omanotch off, Gestures on, Bridge off, battery off, camera on, Mac windows on" >> "$V/logs/qemu.log"
+expect "app: mac-windows on at this start: works" "works" "$(RUN=1 waits 127.0.0.1:2222)"
+sed -i.bak '$d' "$V/logs/qemu.log"
 
 # apply's lines for a running app VM.
 ap=$(awk '/^  # The app reads them only when the VM starts/ {on = 1} on {print} on && /^  fi$/ {exit}' "$R/src/cmd/apply.sh")
