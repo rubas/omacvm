@@ -65,9 +65,9 @@ sed -i.bak "s#/etc/omacvm/mac-windows/#$t/out/#" "$t/out/config"; chmod 600 "$t/
 vm() { ssh -T -F "$t/out/config" -o HostName=127.0.0.1 -o Port="$port" -o BatchMode=yes omacvm-this-mac "$@" 2>&1; }
 # The helper, as if serve had built it.
 cd "$support/mac-windows"
-digest=$(LC_ALL=C; cat ./*.swift ./*.h build.sh | shasum -a 256 | cut -c1-16)
+digest=$(LC_ALL=C; cat ./*.swift ./*.h build.sh Info.plist | shasum -a 256 | cut -c1-16)
 cd "$t"
-helper=$HOME/Library/Caches/org.omacvm.mac-windows/$digest
+helper="$HOME/Library/Caches/org.omacvm.mac-windows/$digest/OmacVM Mac Windows.app/Contents/MacOS"
 mkdir -p "$helper"
 printf '#!/bin/bash\nprintf "<%%s>" "$@"\n[[ $1 != simulator ]] || while read -r _; do :; done\n' >"$helper/omacvm-mac-window"; chmod +x "$helper/omacvm-mac-window"
 expect "the VM runs the helper" "<simulators>" "$(vm "/bin/bash Library/Caches/org.omacvm.mac-windows/source-1/serve 1 simulators")"
@@ -75,7 +75,7 @@ expect "nothing in its words reaches a shell" "<create><\$(id)><;><id><*>" "$(vm
 old="mac-windows: The Mac and the VM have different versions of OmacVM. Update both."
 expect "another version: says so" "$old" "$(vm "/bin/bash x/serve 9 simulators")"
 expect "any other command: nothing runs" "$old $old" "$(vm id) $(vm "cat /etc/passwd")"
-for asked in "leave x inf" "session /tmp/x y" ""; do
+for asked in "leave x inf" "app Safari" "apps" "session /tmp/x y" ""; do
   expect "only what the VM needs, so not [${asked%% *}]" "mac-windows: A VM can't ask its own Mac for that." "$(vm "/bin/bash x/serve 1 $asked")"
 done
 expect "no command: no shell" "$old" "$(vm </dev/null)"
@@ -98,7 +98,7 @@ sed -i.bak '/:omacvm-aa1$/d' "$t/dotfiles/keys"
 expect "a connection from before asks after its key went: refused" "mac-windows: This VM no longer has access to this Mac's simulators." "$(again)"
 A on "$vm1" "$t/out"; sed -i.bak "s#/etc/omacvm/mac-windows/#$t/out/#" "$t/out/config"
 
-rm -rf -- "${helper%/*}" # the window's helper runs on without it
+rm -rf -- "${helper%/"$digest"/*}" # the window's helper runs on without it
 A off "$vm1"
 for _ in {1..50}; do kill -0 "$open" 2>/dev/null || break; sleep 0.1; done
 expect "off: an open window loses its connection" "ended" "$(kill -0 "$open" 2>/dev/null && echo open || echo ended)"
