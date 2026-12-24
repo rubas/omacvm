@@ -9,9 +9,9 @@
 #                   an app's display (desk-test.swift)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
+t=$(mktemp -d)
+trap 'rm -rf -- "${t:?}"' EXIT
 case ${1:-all} in all|vm)
-  t=$(mktemp -d)
-  trap 'rm -rf -- "${t:?}"' EXIT
   "$here/../guest/build.sh" "$t" >/dev/null
   rc=0; "$t/omacvm-mac-window" 2>/dev/null || rc=$?
   [[ $rc == 2 ]] || { echo "FAIL omacvm-mac-window without arguments: exit $rc, wanted 2"; exit 1; }
@@ -26,9 +26,7 @@ esac
 case ${1:-all} in all|mac)
   "$here/access-test.sh"
   if [[ $(uname) == Darwin ]]; then
-    d=$(mktemp -d)
-    trap 'rm -rf -- "${d:?}"' EXIT
-    swiftc -swift-version 5 -import-objc-header "$here/../mac/Private.h" -o "$d/desk-test" "$here/desk-test.swift" "$here/../mac/Desk.swift" "$here/../mac/Wire.swift"
-    "$d/desk-test"
+    swiftc -swift-version 5 -import-objc-header "$here/../mac/Private.h" -o "$t/desk-test" "$here/desk-test.swift" "$here/../mac/Desk.swift" "$here/../mac/Wire.swift"
+    "$t/desk-test"
   fi ;;
 esac
