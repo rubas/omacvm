@@ -2,13 +2,20 @@
 # Runs the helper of this folder, and builds it before when this version has none
 # on this Mac yet. It needs Xcode, which the simulators need anyway.
 #   serve VERSION COMMAND [ARGUMENT...]   from the VM over ssh
-#   serve --only                          the same for the VM's own Mac, as the only
+#   serve --only LINE                     the same for the VM's own Mac, as the only
 #                                         command that its key may run (access.sh)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 version=1 # of the stream, as in guest/omacvm-mac
 
+only=""
 if [[ ${1:-} == --only ]]; then
+  only=$2
+  # A connection from before can still ask after the VM's key is gone.
+  if ! grep -qs -- " $only\$" ~/.ssh/authorized_keys; then
+    echo "mac-windows: This VM no longer has access to this Mac's simulators." >&2
+    exit 1
+  fi
   read -ra words <<<"${SSH_ORIGINAL_COMMAND:-}" || true
   # The VM asks every Mac for ".../serve VERSION COMMAND".
   while (( ${#words[@]} )) && [[ ${words[0]##*/} != serve ]]; do words=(${words[@]+"${words[@]:1}"}); done
@@ -19,13 +26,18 @@ if [[ ${1:-} != "$version" ]]; then
   exit 1
 fi
 shift
+case $only:${1:-} in
+  :*|*:simulators|*:create|*:simulator) ;;
+  *) echo "mac-windows: A VM can't ask its own Mac for that." >&2; exit 1 ;;
+esac
 
 # In C, as the order of the files depends on the language.
 digest=$(LC_ALL=C; cat "$here"/*.swift "$here"/*.h "$here/build.sh" | shasum -a 256 | cut -c1-16)
 mkdir -p ~/Library/Caches/org.omacvm.mac-windows
 cache=$(cd ~/Library/Caches/org.omacvm.mac-windows && pwd -P)
 if [[ ! -x $cache/$digest/omacvm-mac-window ]]; then
-  if ! xcrun --find simctl >/dev/null 2>&1; then
+  # xcode-select first, as xcrun without the Command Line Tools opens a dialog.
+  if ! { xcode-select -p && xcrun --find simctl; } >/dev/null 2>&1; then
     echo "mac-windows: This Mac has no Xcode, which brings the simulators." >&2
     exit 1
   fi

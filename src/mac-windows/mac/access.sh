@@ -22,14 +22,27 @@ if [[ -n $vm ]]; then ours=" $line_of\$"; else ours=" ${line_of}[0-9a-z-]*\$"; f
 has() { grep -qs -- "$ours" "$allowed"; }
 
 # write [LINE]: authorized_keys without our line for the VM, and LINE at its end. The
-# file may be a link to one in the person's dotfiles, which stays one.
+# file may be a link to one in the person's dotfiles, which stays one. The new one has
+# a name of its own, as another VM's apply may write at the same time.
 write() {
-  local to
+  local to new
   to=$(readlink -f "$allowed")
-  (umask 077; grep -v -- "$ours" "$allowed" >"$to.omacvm" || (( $? == 1 )))
-  [[ -z ${1:-} ]] || printf '%s\n' "$1" >>"$to.omacvm"
-  chmod 600 "$to.omacvm"
-  mv -f "$to.omacvm" "$to"
+  new=$(mktemp "$to.XXXXXX")
+  grep -v -- "$ours" "$allowed" >"$new" || (( $? == 1 ))
+  [[ -z ${1:-} ]] || printf '%s\n' "$1" >>"$new"
+  mv -f "$new" "$to"
+}
+
+# hang_up: ends the connections that a simulator uses now, as sshd looks at a key only
+# once. A window that may still open it connects again by itself.
+hang_up() {
+  local pid cache
+  cache=$(cd "$HOME/Library/Caches/org.omacvm.mac-windows" 2>/dev/null && pwd -P) || return 0
+  for pid in $(ps -axww -o pid=,args= | cache=$cache awk 'index($0, ENVIRON["cache"] "/") && /omacvm-mac-window simulator / { print $1 }'); do
+    while pid=$(ps -o ppid= -p "$pid" | tr -d ' ') && (( ${pid:-0} > 1 )); do
+      case $(ps -o args= -p "$pid") in sshd*) kill "$pid" 2>/dev/null || true; break ;; esac
+    done
+  done
 }
 
 readable() { [[ ! -e $allowed || -r $allowed ]] || { echo "$allowed can't be read" >&2; exit 1; }; }
@@ -39,7 +52,10 @@ off() {
   [[ -n $vm ]] || keys=("$HOME/Library/Application Support"/omacvm{,-test}/vm-keys/*.mac-windows)
   # A VM that never had a key has no line either.
   for one in "${keys[@]}"; do [[ ! -e $one ]] || readable; done
-  ! has || write
+  if has; then
+    write
+    hang_up
+  fi
   if [[ -n $vm ]]; then
     rm -f "$key" "$key.pub"
     [[ -n $(ls "$support"/vm-keys/*.mac-windows 2>/dev/null) ]] || rm -rf -- "${support:?}/mac-windows"
@@ -58,7 +74,8 @@ case ${1:-} in
     : "${vm:?KEY}"
     out=${3:?DIR}
     readable
-    xcrun --find simctl >/dev/null 2>&1 || cannot "this Mac has no Xcode, which brings the simulators"
+    # xcode-select first, as xcrun without the Command Line Tools opens a dialog.
+    { xcode-select -p && xcrun --find simctl; } >/dev/null 2>&1 || cannot "this Mac has no Xcode, which brings the simulators"
     # From the ssh server itself, as it makes its keys when somebody connects first.
     host=$(ssh-keyscan -T 5 -t ed25519 127.0.0.1 2>/dev/null | sed -n 's/^127\.0\.0\.1 ssh-ed25519 /ssh-ed25519 /p' | head -n 1) || host=""
     [[ -n $host ]] || cannot "Remote Login is off on this Mac (System Settings, General, Sharing)"
@@ -72,7 +89,7 @@ case ${1:-} in
     rm -rf -- "${support:?}/mac-windows"
     mv "$support/mac-windows.new" "$support/mac-windows"
     [[ -s $key ]] || ssh-keygen -q -t ed25519 -N "" -C "$line_of" -f "$key"
-    line="restrict,from=\"127.0.0.1,::1,192.168.77.*\",command=\"/bin/bash '$support/mac-windows/serve' --only\" $(cut -d' ' -f1,2 "$key.pub") $line_of"
+    line="restrict,from=\"127.0.0.1,::1,192.168.77.*\",command=\"/bin/bash '$support/mac-windows/serve' --only $line_of\" $(cut -d' ' -f1,2 "$key.pub") $line_of"
     if ! grep -qsxF -- "$line" "$allowed"; then
       (umask 077; mkdir -p "${allowed%/*}"; [[ -e $allowed ]] || : >"$allowed")
       write "$line"

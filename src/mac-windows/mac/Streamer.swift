@@ -111,6 +111,7 @@ final class Streamer {
         guard let scaled, VTPixelTransferSessionTransferImage(transfer, from: source, to: scaled) == noErr else { return }
 
         sequence += 1
+        let number = sequence
         var header = FrameHeader(sequence: sequence, stamp: stamp, captured: time, sent: 0, width: UInt32(size.width),
                                  height: UInt32(size.height), key: 0, changed: dirty ? 1 : 0)
         if !dirty { refine -= 1 }
@@ -124,7 +125,7 @@ final class Streamer {
         ) { [self] status, flags, sample in
             guard status == noErr, !flags.contains(.frameDropped), let sample, let unit = accessUnit(sample) else {
                 // The VM never acknowledges a frame that it does not get.
-                queue.async { self.acknowledged += 1; self.dirty = true; self.pump() }
+                queue.async { self.acknowledged = max(self.acknowledged, number); self.dirty = true; self.pump() }
                 return
             }
             header.key = unit.key ? 1 : 0
@@ -135,7 +136,7 @@ final class Streamer {
         }
         if status != noErr {
             note("the encoder refused a frame: \(status)")
-            acknowledged += 1
+            acknowledged = number
         }
         if refine > 0 { later(Self.refineAfter) }
     }

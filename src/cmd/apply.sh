@@ -488,6 +488,9 @@ mac_windows_on() {
   vm_again "the key for this Mac's simulators" vm_mac_windows "$dir" || MW_WHY="their key did not get into the VM"
   rm -rf -- "${dir:?}"
 }
+if (( NAMED )) && ! on mac-windows; then
+  app_mac_windows_off "$TYPE" "$VM" || info "Mac windows: the VM's key is still in ~/.ssh/authorized_keys on this Mac"
+fi
 step copy "OmacVM into the VM"
 log "OmacVM -> $IP:/usr/local/share/omacvm"
 # Unpacked beside the one there; swapped in only once it is all there. The
@@ -725,8 +728,9 @@ if ! guest_install "${FV[@]}" 2>&1 | tee "$GI_LOG"; then
     # A repair of the same version changed only those parts: only they go back.
     GI_ARGS=""; [[ -n $ONLY ]] && GI_ARGS=" --only $ONLY"
     guest_install "${PREV[@]}" || die "the VM side failed, and going back failed too: run omacvm apply --vm \"$VM\" again"
-    # Its part takes the VM's key along when it is switched off.
-    if [[ ${PREV[$(feature_index mac-windows)]} == on ]]; then mac_windows_on; fi
+    # Its part takes the VM's key along when it is switched off. A run that takes this
+    # Mac's simulators away from the VM did so for good.
+    if on mac-windows && [[ ${PREV[$(feature_index mac-windows)]} == on ]]; then mac_windows_on; fi
     if [[ $had != "$now" ]]; then
       echo "omacvm apply: rolled back: ${OMA_FAILED:+$OMA_FAILED; }'$VM' has OmacVM $had and its features again; this Mac keeps OmacVM $now. To go on: turn off or repair what failed, or omacvm apply --vm \"$VM\" again" >&2
     else
@@ -739,8 +743,7 @@ if ! guest_install "${FV[@]}" 2>&1 | tee "$GI_LOG"; then
 fi
 gssh "$IP" "rm -rf $S.old" < /dev/null || true
 # Only now, as a VM that went back to what it had would still need it, or never had it.
-if on mac-windows; then mac_windows_on
-elif (( NAMED )); then mw_access off || info "Mac windows: the VM's key is still in ~/.ssh/authorized_keys on this Mac"; fi
+if on mac-windows; then mac_windows_on; fi
 # What the VM frees goes back to the Mac: fewer update snapshots (once), the
 # cleaner, a trim (guest/disk-space.sh, up to about a minute). Only after
 # the VM side worked, as update snapshots are the way back to a system that

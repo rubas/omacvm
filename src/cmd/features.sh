@@ -252,6 +252,11 @@ else
   done
 fi
 
+# Taken back on the Mac first, as apply needs the VM, which may not answer or not want to.
+take_back() {
+  [[ -n $VM && ${FV[$(feature_index mac-windows)]} == off ]] || return 0
+  case " ${WANT[*]:-} ${changes[*]:-} " in *" mac-windows "*|*" mac-windows=off "*) app_mac_windows_off "$TYPE" "$VM" ;; esac
+}
 # What changes
 changes=(); summary=""
 for ((i = 0; i < ${#FN[@]}; i++)); do
@@ -274,6 +279,7 @@ if (( ${#changes[@]} == 0 )); then
     esac
     exit "$rc"
   fi
+  take_back
   echo "  Nothing to change on '$VM'."
   exit 0
 fi
@@ -282,6 +288,7 @@ printf '\n  On %s:\n%s' "$VM" "$summary"
 if (( ! YES )) && (( interactive )); then
   ask_yn "Apply?" y || exit 1
 fi
+take_back
 # --yes: apply asks nothing either (its control centre question).
 (( YES )) && APPLY_ARGS+=(--yes)
 # Strict for the features it switches, also from a terminal (see the top).

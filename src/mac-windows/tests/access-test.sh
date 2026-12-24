@@ -4,8 +4,8 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 t=$(cd "$(mktemp -d)" && pwd -P)
-sshd=""
-trap '[[ -z $sshd ]] || kill "$sshd"; rm -rf -- "${t:?}"' EXIT
+sshd="" open=""
+trap '[[ -z $sshd ]] || kill "$sshd"; [[ -z $open ]] || kill "$open" 2>/dev/null; rm -rf -- "${t:?}"' EXIT
 fail=0
 expect() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: wanted [$2], got [$3]"; fail=1; fi; }
 
@@ -14,7 +14,7 @@ mkdir -p "$t"/{bin,home,out,out2,dotfiles} "$t/copy"
 A() { cp -R "$here/../mac" "$t/copy/mac"; local rc=0; "$t/copy/mac/access.sh" "$@" || rc=$?; rm -rf -- "${t:?}/copy/mac"; return $rc; }
 export HOME=$t/home PATH=$t/bin:$PATH
 port=$((20000 + RANDOM % 20000))
-printf '#!/bin/bash\n[[ ! -e "%s/no-xcode" ]]\n' "$t" >"$t/bin/xcrun"
+printf '#!/bin/bash\n[[ ! -e "%s/no-xcode" ]]\n' "$t" | tee "$t/bin/xcrun" >"$t/bin/xcode-select"
 real=$(command -v ssh-keyscan)
 printf '#!/bin/bash\n"%s" -p %s "$@" | sed "s/^\\[127.0.0.1\\]:%s /127.0.0.1 /"; exit "${PIPESTATUS[0]}"\n' "$real" "$port" "$port" >"$t/bin/ssh-keyscan"
 command -v shasum >/dev/null || printf '#!/bin/bash\nexec sha256sum\n' >"$t/bin/shasum"
@@ -69,12 +69,15 @@ digest=$(LC_ALL=C; cat ./*.swift ./*.h build.sh | shasum -a 256 | cut -c1-16)
 cd "$t"
 helper=$HOME/Library/Caches/org.omacvm.mac-windows/$digest
 mkdir -p "$helper"
-printf '#!/bin/bash\nprintf "<%%s>" "$@"\n' >"$helper/omacvm-mac-window"; chmod +x "$helper/omacvm-mac-window"
+printf '#!/bin/bash\nprintf "<%%s>" "$@"\n[[ $1 != simulator ]] || while read -r _; do :; done\n' >"$helper/omacvm-mac-window"; chmod +x "$helper/omacvm-mac-window"
 expect "the VM runs the helper" "<simulators>" "$(vm "/bin/bash Library/Caches/org.omacvm.mac-windows/source-1/serve 1 simulators")"
 expect "nothing in its words reaches a shell" "<create><\$(id)><;><id><*>" "$(vm '/bin/bash x/serve 1 create $(id) ; id *')"
 old="mac-windows: The Mac and the VM have different versions of OmacVM. Update both."
 expect "another version: says so" "$old" "$(vm "/bin/bash x/serve 9 simulators")"
 expect "any other command: nothing runs" "$old $old" "$(vm id) $(vm "cat /etc/passwd")"
+for asked in "leave x inf" "session /tmp/x y" ""; do
+  expect "only what the VM needs, so not [${asked%% *}]" "mac-windows: A VM can't ask its own Mac for that." "$(vm "/bin/bash x/serve 1 $asked")"
+done
 expect "no command: no shell" "$old" "$(vm </dev/null)"
 expect "no files" "no" "$(sftp -F "$t/out/config" -o HostName=127.0.0.1 -o Port="$port" -b - omacvm-this-mac <<<ls >/dev/null 2>&1 && echo yes || echo no)"
 forward=$(vm -o ExitOnForwardFailure=yes -R 0:127.0.0.1:1 "/bin/bash x/serve 1 simulators" || true)
@@ -85,7 +88,20 @@ echo "omacvm-this-mac $(cut -d' ' -f1,2 "$t/other.pub")" >"$t/out/known_hosts"
 expect "never another Mac in its place" "yes" "$([[ $(vm "/bin/bash x/serve 1 simulators") == *"verification failed"* ]] && echo yes || echo no)"
 cp "$t/known_hosts" "$t/out/known_hosts"
 
+# A window that is open, and a connection that can start more without its key.
+mkfifo "$t/hold"; exec 7<>"$t/hold"
+vm -o ControlMaster=yes -o ControlPath="$t/shared" "/bin/bash x/serve 1 simulator A" <"$t/hold" >"$t/open" & open=$!
+for _ in {1..50}; do [[ -s $t/open ]] && break; sleep 0.1; done
+again() { ssh -T -F "$t/out/config" -o ControlPath="$t/shared" -o BatchMode=yes omacvm-this-mac "/bin/bash x/serve 1 simulators" 2>&1; }
+expect "a second window over one connection" "<simulator><A> <simulators>" "$(cat "$t/open") $(again)"
+sed -i.bak '/:omacvm-aa1$/d' "$t/dotfiles/keys"
+expect "a connection from before asks after its key went: refused" "mac-windows: This VM no longer has access to this Mac's simulators." "$(again)"
+A on "$vm1" "$t/out"; sed -i.bak "s#/etc/omacvm/mac-windows/#$t/out/#" "$t/out/config"
+
 A off "$vm1"
+for _ in {1..50}; do kill -0 "$open" 2>/dev/null || break; sleep 0.1; done
+expect "off: an open window loses its connection" "ended" "$(kill -0 "$open" 2>/dev/null && echo open || echo ended)"
+exec 7>&-
 expect "off: only this VM's line goes" "2 0 1 1" "$(grep -c '^ssh-' "$t/dotfiles/keys") $(grep -c ':omacvm-aa1$' "$t/dotfiles/keys" || true) $(grep -c ':omacvm-bb2$' "$t/dotfiles/keys") $(grep -c ':omacvm-test-aa1$' "$t/dotfiles/keys")"
 expect "and its key is refused" "yes" "$([[ $(vm id) == *"Permission denied"* ]] && echo yes || echo no)"
 touch "$t/no-xcode"; rc=0; why=$(A on "$vm2" "$t/out2" 2>&1) || rc=$?

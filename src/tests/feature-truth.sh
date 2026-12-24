@@ -261,6 +261,28 @@ printf '[Theme]\nCurrent=omarchy\n' > "$root/etc/sddm.conf.d/10-theme.conf"
 expect "others: only the foreign autologin file" "$root/etc/sddm.conf.d/20-autologin.conf" \
   "$(SDDM_ROOT=$root; source "$R/src/guest/autologin.sh"; sddm_autologin_others)"
 
+# ---- mac-windows: the VM gets a key to this Mac, so only the Mac switches it on ----
+d5=$T/vm5; mkdir -p "$d5"
+echo "bridge=on" > "$d5/features"
+features_read_env "OMACVM_FEATURE_mac_windows=on"; features_read_record "$d5"
+expect "from-mac: the VM's copy says on, the record says nothing: off" off "$(fv mac-windows)"
+features_read_env "OMACVM_FEATURE_mac_windows=on"; features_read_record "$T/none"
+expect "from-mac: no record at all: off" off "$(fv mac-windows)"
+mw=$(feature_index mac-windows); TYPE=app
+expect "from-mac: a VM's job can't switch it on" "no: can only be turned on from the Mac with omacvm enable mac-windows" \
+  "$(OMACVM_ADMIN_PROMPT=none; feature_available "$mw" && echo yes || echo "no: $REASON")"
+expect "from-mac: the person on the Mac can" yes "$(feature_available "$mw" && echo yes || echo "no: $REASON")"
+echo "bridge=on mac-windows=on" > "$d5/features"
+features_read_env ""; features_read_record "$d5"
+expect "from-mac: on in the record, the VM's control centre shows it as it is" "on yes" \
+  "$(fv mac-windows) $(OMACVM_ADMIN_PROMPT=none; feature_available "$mw" && echo yes || echo no)"
+keys="$T/home/Library/Application Support/omacvm/vm-keys"; mkdir -p "$keys" "$T/home/.ssh"
+touch "$keys/x.mac-windows"
+printf 'ssh-ed25519 AAAAmine me@home\nrestrict ssh-ed25519 AAAAvm omacvm-mac-windows:omacvm-x\n' > "$T/home/.ssh/authorized_keys"
+expect "from-mac: off on the Mac alone: the key and the record" "ssh-ed25519 AAAAmine me@home / bridge=on mac-windows=off" \
+  "$(HOME=$T/home; vm_key_file() { echo "$keys/x"; }; app_dir() { echo "$d5"; }; app_running_dir() { return 1; }
+     app_mac_windows_off app VM; echo "$(cat "$HOME/.ssh/authorized_keys") / $(cat "$d5/features")")"
+
 # ---- words, never a bare "slow" ----
 expect "slow hint in words" yes "$( [[ $(feature_slow_hint) == *"over an hour"* ]] && echo yes)"
 expect "slow hint only while off" yes \
