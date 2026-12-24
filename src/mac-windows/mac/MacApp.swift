@@ -170,6 +170,8 @@ final class MacApp: Source, @unchecked Sendable {
     }
 
     private func follow() {
+        // An app that hangs must not hold us up for long.
+        AXUIElementSetMessagingTimeout(element, 1)
         let callback: AXObserverCallback = { _, _, _, me in Unmanaged<MacApp>.fromOpaque(me!).takeUnretainedValue().arrange(all: false) }
         if AXObserverCreate(app.processIdentifier, callback, &observer) == .success, let observer {
             for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] {
@@ -225,7 +227,7 @@ final class MacApp: Source, @unchecked Sendable {
         if type == .key {
             let (usage, modifiers, down) = (try fields.next(UInt32.self), try fields.next(UInt8.self), try fields.next(UInt8.self) != 0)
             return hands.run { [self] in
-                front()
+                if down { front() }
                 hands.key(usage, modifiers, down: down)
             }
         }

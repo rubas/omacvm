@@ -864,8 +864,24 @@ static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial, stru
     (void)d; (void)k; (void)s; (void)keys;
     last_serial = serial;
 }
+// The key that is still down. A simulator repeats it by itself. An app would need the Mac
+// to do it, which can't know when a slow connection holds back that the key went up.
+static struct { uint32_t code; uint8_t usage, with; } again;
+static int again_fd = -1;
+static int32_t repeat_rate = 25, repeat_delay = 600; // times a second, milliseconds
+
+static void repeat(uint32_t code, uint8_t usage, uint8_t with) {
+    again.code = code; again.usage = usage; again.with = with;
+    struct itimerspec times = { 0 };
+    if (code && repeat_rate > 0) {
+        times.it_value = (struct timespec){ repeat_delay / 1000, repeat_delay % 1000 * 1000000L + 1 };
+        times.it_interval = (struct timespec){ repeat_rate == 1, repeat_rate == 1 ? 0 : 1000000000L / repeat_rate };
+    }
+    timerfd_settime(again_fd, 0, &times, NULL);
+}
 static void keyboard_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
     (void)d; (void)k; (void)serial; (void)s;
+    repeat(0, 0, 0);
     for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
         if (held[i].code) { send_key(held[i].usage, 0, false); held[i].code = 0; }
     uint8_t none = 0;
@@ -877,6 +893,7 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     last_serial = serial;
     if (!state) return;
     if (pressed_state != WL_KEYBOARD_KEY_STATE_PRESSED) {
+        if (again.code == key + 8) repeat(0, 0, 0);
         for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
             if (held[i].code == key + 8) { send_key(held[i].usage, 0, false); held[i].code = 0; uint8_t m = mac_mods(); link_send(M_MODIFIERS, &m, 1); }
         return;
@@ -923,7 +940,9 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     struct stroke last = strokes[n - 1];
     // A key without a character of its own, such as an arrow, takes Shift as it is held.
     bool character = c >= 0x20 && sym != XKB_KEY_Delete;
-    send_key(last.usage, (uint8_t)(with | last.mods | (character && !command ? 0 : mods & MOD_SHIFT)), true);
+    uint8_t all = (uint8_t)(with | last.mods | (character && !command ? 0 : mods & MOD_SHIFT));
+    send_key(last.usage, all, true);
+    if (!source.touch && xkb_keymap_key_repeats(keymap, key + 8)) repeat(key + 8, last.usage, all);
     for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
         if (!held[i].code) { held[i].code = key + 8; held[i].usage = last.usage; break; }
     if (with == MOD_CMD && (last.usage == 0x06 || last.usage == 0x1B)) action("copy");
@@ -943,7 +962,7 @@ static void keyboard_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, 
     m = mac_mods();
     if (m != before_mods) link_send(M_MODIFIERS, &m, 1);
 }
-static void keyboard_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) { (void)d; (void)k; (void)rate; (void)delay; } // the Mac repeats
+static void keyboard_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) { (void)d; (void)k; repeat_rate = rate; repeat_delay = delay; }
 static const struct wl_keyboard_listener keyboard_listener = { keyboard_keymap, keyboard_enter, keyboard_leave, keyboard_key, keyboard_modifiers, keyboard_repeat };
 
 // The last mouse or keyboard can go, and another one come.
@@ -1180,6 +1199,7 @@ int main(int argc, char **argv) {
     snprintf(our_type, sizeof our_type, "application/x-omacvm-mac-window-%d", (int)getpid());
     int events = link_start(command);
     if (events < 0) die("there is no HEVC decoder here");
+    again_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     open_window();
 
     int second = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
@@ -1197,10 +1217,10 @@ int main(int argc, char **argv) {
         while (wl_display_prepare_read(display) != 0) wl_display_dispatch_pending(display);
         wl_display_flush(display);
         struct pollfd fds[] = {
-            { wl_display_get_fd(display), POLLIN, 0 }, { events, POLLIN, 0 }, { second, POLLIN, 0 }, { paste_fd, POLLIN, 0 }, { menu_fd, POLLIN, 0 },
+            { wl_display_get_fd(display), POLLIN, 0 }, { events, POLLIN, 0 }, { second, POLLIN, 0 }, { paste_fd, POLLIN, 0 }, { menu_fd, POLLIN, 0 }, { again_fd, POLLIN, 0 },
         };
         int wait = clock_ns() - resized_at < SETTLE_NS ? 20 : probes_left ? 5 : stale ? (int)(SPIN_NS / 1000000) : -1;
-        if (poll(fds, 5, wait) < 0 && errno != EINTR) break;
+        if (poll(fds, 6, wait) < 0 && errno != EINTR) break;
         if (fds[0].revents & POLLIN) wl_display_read_events(display);
         else wl_display_cancel_read(display);
         if (fds[0].revents & (POLLHUP | POLLERR) || wl_display_dispatch_pending(display) < 0) break;
@@ -1211,6 +1231,10 @@ int main(int argc, char **argv) {
         }
         if (fds[3].revents) read_paste();
         if (fds[4].revents) read_menu();
+        if (fds[5].revents) {
+            uint64_t n;
+            if (read(again_fd, &n, sizeof n) > 0 && phase == LIVE) send_key(again.usage, again.with, true);
+        }
     }
     print_stats();
     // The window is gone at once, and the Mac still hears that it was closed.

@@ -10,12 +10,10 @@ final class Hands {
     private let queue = DispatchQueue(label: "mac-windows.hands", qos: .userInteractive)
     private let source = CGEventSource(stateID: .combinedSessionState)
     private let layout: [String: (code: CGKeyCode, shift: Bool)]
-    private let repeatAfter = NSEvent.keyRepeatDelay, repeatEvery = NSEvent.keyRepeatInterval
     private var buttons: Set<UInt8> = []
     private var clicks = (count: Int64(0), at: CGPoint.zero, time: UInt64(0), button: UInt8(0))
     private var held: UInt8 = 0
     private var keys: [UInt32: CGEvent] = [:]
-    private var repeating: DispatchSourceTimer?
     private var scrolling = false
 
     /// On the main thread, which macOS wants for the keyboard's layout.
@@ -91,15 +89,19 @@ final class Hands {
         }
     }
 
-    /// `usage` is the key of a US keyboard that types the character.
+    /// `usage` is the key of a US keyboard that types the character. Pressed again while it is
+    /// down, it repeats, as macOS does that only for a real keyboard.
     func key(_ usage: UInt32, _ modifiers: UInt8, down: Bool) {
         if !down {
             guard let event = keys.removeValue(forKey: usage) else { return }
-            if keys.isEmpty { repeating = nil }
             event.type = .keyUp
             event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
             event.post(tap: .cgSessionEventTap)
             return
+        }
+        if let event = keys[usage] {
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            return event.post(tap: .cgSessionEventTap)
         }
         hold(modifiers)
         var event: CGEvent?
@@ -110,16 +112,6 @@ final class Hands {
         guard let event else { return }
         event.post(tap: .cgSessionEventTap)
         keys[usage] = event
-        // macOS repeats only the keys of a real keyboard.
-        guard repeatEvery > 0 else { return }
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + repeatAfter, repeating: repeatEvery)
-        timer.setEventHandler {
-            event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
-            event.post(tap: .cgSessionEventTap)
-        }
-        timer.resume()
-        repeating = timer
     }
 
     func type(_ text: String) {
