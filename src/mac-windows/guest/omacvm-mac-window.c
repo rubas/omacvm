@@ -1114,7 +1114,9 @@ static void take_events(void) {
         source.turn &= 3;
         // The Mac let go of everything when it lost the connection.
         if (!connected) { pressed = false; buttons = 0; }
-        connected = stale = true;
+        connected = true;
+        // Until its picture comes, the one from before would be drawn in the wrong shape.
+        if (phase != LIVE) stale = true;
         free(reason);
         reason = NULL;
         memset(&told, 0, sizeof told);

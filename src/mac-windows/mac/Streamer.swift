@@ -92,8 +92,8 @@ final class Streamer {
         }
     }
 
-    /// The source has another size.
-    func reshaped() { queue.async(execute: fit) }
+    /// The source has another size. The VM asks for its picture anew when it hears that.
+    func reshaped() { queue.async { self.size = (0, 0) } }
 
     private func fit() {
         // Never more pixels than the source has.
@@ -109,7 +109,7 @@ final class Streamer {
     }
 
     private func pump() {
-        guard let session, let pool, let transfer else { return }
+        guard let session, let pool, let transfer, size.width > 0 else { return }
         guard dirty || refine > 0, sequence - acknowledged < Self.mostInFlight else { return }
         let time = now()
         let pause = dirty ? Self.interval : Self.refineAfter

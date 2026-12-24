@@ -4,8 +4,8 @@ import AppKit
 import ScreenCaptureKit
 
 final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
-    /// macOS gives nothing smaller 2 pixels for a point. The VM's window shows it smaller.
-    private static let least = (long: 800.0, short: 540.0)
+    /// macOS makes nothing smaller with 1 or 2 pixels for a point. The VM's window shows it smaller.
+    private static let least = [(long: 640.0, short: 480.0), (long: 800.0, short: 540.0)]
     private static let most = CGSize(width: 3840, height: 2400)
     private static let vendor: UInt32 = 0x4F4D
 
@@ -16,8 +16,8 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private let queue = DispatchQueue(label: "mac-windows.desk", qos: .userInteractive)
     private let lock = NSLock()
-    private var newest: CVPixelBuffer?
-    private var changed: () -> Void = {}
+    private var newest: CVPixelBuffer? // in the size from above
+    private var changed: () -> Void = {}, reshaped: () -> Void = {}
     private var gone: (String) -> Void = { _ in }
 
     var id: CGDirectDisplayID { display.displayID }
@@ -31,14 +31,15 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     init(_ size: CGSize, _ density: UInt32) throws {
-        (self.size, self.density) = (Self.fitting(size), density)
+        (self.size, self.density) = (Self.fitting(size, density), density)
         standIn = try Self.standInForScreen()
         display = try Self.make("OmacVM", product: 1, self.size, density)
         super.init()
     }
 
     /// In the shape of the window, so that it fills it.
-    private static func fitting(_ size: CGSize) -> CGSize {
+    private static func fitting(_ size: CGSize, _ density: UInt32) -> CGSize {
+        let least = least[Int(density) - 1]
         let grow = max(1, least.long / max(size.width, size.height), least.short / min(size.width, size.height))
         return CGSize(width: min((size.width * grow).rounded(.up), most.width), height: min((size.height * grow).rounded(.up), most.height))
     }
@@ -88,14 +89,18 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
         return try make("Desktop", product: 2, CGDisplayBounds(CGMainDisplayID()).size, 1)
     }
 
+    /// The picture follows with `show`.
     func resize(_ new: CGSize, _ density: UInt32) throws -> Bool {
-        let new = Self.fitting(new)
+        let new = Self.fitting(new, density)
         guard new != size || density != self.density else { return false }
         // First, so that the way back is a change too when this fails.
-        (size, self.density) = (new, density)
+        lock.withLock { (size, self.density, newest) = (new, density, nil) }
         try Self.set(display, new, density)
-        stream?.updateConfiguration(configuration) { if let error = $0 { note("the picture kept its size: \(error.localizedDescription)") } }
         return true
+    }
+
+    func show() {
+        stream?.updateConfiguration(configuration) { [self] in if let error = $0 { gone("No picture from the Mac: \(error.localizedDescription)") } }
     }
 
     // MARK: The picture
@@ -111,8 +116,9 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
         return configuration
     }
 
-    func start(changed: @escaping () -> Void, gone: @escaping (String) -> Void) {
-        (self.changed, self.gone) = (changed, gone)
+    /// Calls `reshaped` before the first picture in another size.
+    func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void, gone: @escaping (String) -> Void) {
+        (self.changed, self.reshaped, self.gone) = (changed, reshaped, gone)
         Task { @MainActor in
             do {
                 // The display takes a moment to get into the list.
@@ -135,7 +141,14 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of _: SCStreamOutputType) {
         // A frame without a picture says that nothing changed.
         guard let buffer = sample.imageBuffer else { return }
-        lock.withLock { newest = buffer }
+        // Until `show`, macOS draws the new display into a picture of the old size.
+        let first = lock.withLock { () -> Bool? in
+            guard CVPixelBufferGetWidth(buffer) == Int(size.width) * Int(density), CVPixelBufferGetHeight(buffer) == Int(size.height) * Int(density) else { return nil }
+            defer { newest = buffer }
+            return newest == nil
+        }
+        guard let first else { return }
+        if first { reshaped() }
         changed()
     }
 

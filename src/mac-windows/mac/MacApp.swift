@@ -16,7 +16,7 @@ final class MacApp: Source, @unchecked Sendable {
     private var watch: Timer?
     private var hadWindows = false, empty = 0
     private var asked = (size: CGSize.zero, density: UInt32(2)) // by the VM's window. For `fitting`
-    private var needs: [AXUIElement: CGSize] = [:] // of windows that don't get as small as the VM's
+    private var needs: [AXUIElement: CGSize] = [:] // of windows that don't get as small as the VM's, and of all sheets
     private var menuBar: CGFloat = 0 // its height, or 0 when it hides itself. For the hands
 
     // MARK: Which app
@@ -121,27 +121,38 @@ final class MacApp: Source, @unchecked Sendable {
     }
 
     private func refit() {
-        do {
-            if let desk {
-                // The rest of a window that needs more would be out of reach.
-                let needs = DispatchQueue.main.sync { Array(self.needs.values) }
-                let grow = needs.reduce(1) { max($0, $1.width / asked.size.width, $1.height / asked.size.height) }
-                guard try desk.resize(CGSize(width: asked.size.width * grow, height: asked.size.height * grow), asked.density) else { return }
-                DispatchQueue.main.sync { arrange(windows() ?? []) }
-            } else {
+        guard let desk else {
+            do {
                 let new = try Desk(asked.size, asked.density)
                 DispatchQueue.main.sync {
                     (desk, hands) = (new, Hands())
                     follow()
                 }
-                new.start(changed: changed, gone: gone)
-            }
-            reshaped()
-        } catch {
-            // The window still shows the size from before.
-            guard desk != nil else { return gone("\(error)") }
-            note("\(error)")
+                new.start(changed: changed, reshaped: reshaped, gone: gone)
+            } catch { gone("\(error)") }
+            return
         }
+        let needs = DispatchQueue.main.sync { Array(self.needs.values) }
+        let grow = needs.reduce(1) { max($0, $1.width / asked.size.width, $1.height / asked.size.height) }
+        do {
+            guard try resize(desk, CGSize(width: asked.size.width * grow, height: asked.size.height * grow)) else { return }
+            DispatchQueue.main.sync { arrange(windows() ?? []) }
+        } catch { note("\(error)") } // The window shows the display in its size from before.
+        desk.show()
+    }
+
+    /// macOS puts a pointer that a smaller display leaves outside on its lower edge, and there
+    /// it brings the Dock. So it waits at the top and then goes back to its place.
+    private func resize(_ desk: Desk, _ size: CGSize) throws -> Bool {
+        let before = desk.frame, at = CGEvent(source: nil)?.location ?? .zero
+        guard before.contains(at) else { return try desk.resize(size, asked.density) }
+        CGWarpMouseCursorPosition(CGPoint(x: before.midX, y: before.minY + 100))
+        defer {
+            let after = desk.frame
+            let back = CGPoint(x: after.minX + (at.x - before.minX) / before.width * after.width, y: after.minY + (at.y - before.minY) / before.height * after.height)
+            hands?.run { [self] in hands?.move(back) }
+        }
+        return try desk.resize(size, asked.density)
     }
 
     func picture() -> CVPixelBuffer? { desk?.picture() }
@@ -174,15 +185,19 @@ final class MacApp: Source, @unchecked Sendable {
             if spare.width > 1 || spare.height > 1 {
                 move(window, to: CGPoint(x: room.minX + max(0, spare.width / 2).rounded(), y: room.minY + max(0, spare.height / 2).rounded()))
             }
-            // Only once for each side, as a window could always want more than there is.
-            let before = needs[window] ?? .zero
-            let need = CGSize(width: before.width == 0 && spare.width < -1 ? left.width : before.width,
-                              height: before.height == 0 && spare.height < -1 ? left.height + height : before.height)
-            if need != before {
-                needs[window] = need
-                fitting.async { self.refit() }
-            }
+            measure(window)
         }
+    }
+
+    /// The display grows for a window that is larger, as its rest would be out of reach.
+    private func measure(_ window: AXUIElement) {
+        guard let desk else { return }
+        let room = desk.room, size = place(of: window).size, before = needs[window] ?? .zero
+        let need = CGSize(width: size.width > room.width + 1 ? size.width : before.width,
+                          height: size.height > room.height + 1 ? size.height + room.minY - desk.frame.minY : before.height)
+        guard need != before else { return }
+        needs[window] = need
+        fitting.async { self.refit() }
     }
 
     private func attribute(_ window: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -207,6 +222,7 @@ final class MacApp: Source, @unchecked Sendable {
         AXUIElementSetMessagingTimeout(element, 1)
         let callback: AXObserverCallback = { _, window, name, me in
             let me = Unmanaged<MacApp>.fromOpaque(me!).takeUnretainedValue(), place = me.place(of: window)
+            if name as String == kAXSheetCreatedNotification { return me.needs[window] = .zero }
             // One from the Dock comes back on the display that it was on.
             let new = name as String == kAXWindowCreatedNotification
             guard new || me.desk?.frame.contains(CGPoint(x: place.midX, y: place.midY)) == false else { return }
@@ -215,7 +231,7 @@ final class MacApp: Source, @unchecked Sendable {
             if new { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { me.arrange([window]) } }
         }
         if AXObserverCreate(app.processIdentifier, callback, &observer) == .success, let observer {
-            for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] {
+            for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXSheetCreatedNotification] {
                 AXObserverAddNotification(observer, element, name as CFString, Unmanaged.passUnretained(self).toOpaque())
             }
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
@@ -227,11 +243,13 @@ final class MacApp: Source, @unchecked Sendable {
             if app.isTerminated { return gone("") }
             if screenIsLocked() { return gone(screenIsLockedNote) }
             guard let windows = windows() else { return }
-            let left = needs.filter { windows.contains($0.key) }
+            let left = needs.filter { !place(of: $0.key).isNull }
             if left.count != needs.count {
                 needs = left
                 fitting.async { self.refit() }
             }
+            // One for saving grows when the person wants to see the folders.
+            for sheet in needs.keys where attribute(sheet, kAXRoleAttribute) as? String == kAXSheetRole { measure(sheet) }
             if !windows.isEmpty {
                 if !hadWindows { arrange(windows) }
                 (hadWindows, empty) = (true, 0)
