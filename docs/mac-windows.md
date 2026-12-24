@@ -71,40 +71,61 @@ screen must not be locked. A Mac without a monitor works.
 
 Once per Mac, the first app you open needs two permissions on that Mac's own
 screen. They let **OmacVM Mac Windows** see that Mac's screen and use its
-pointer and keyboard. macOS stores these permissions for the whole Mac, not per
-user. Any program in any user account on that Mac could use them through OmacVM
-Mac Windows. Grant both under **System Settings > Privacy & Security**.
+pointer and keyboard. Grant both under **System Settings > Privacy & Security**.
 
 1. Switch on OmacVM Mac Windows in "Screen & System Audio Recording". One
    switch covers all apps.
 2. Let it control apps. On macOS 27.3 or newer, open "System & App Protection
    Override" and pick one of two options for OmacVM Mac Windows. "Override
-   System Protections" allows every app. "Choose Apps" allows only the apps you
-   add there and set to "Always". On macOS 27 before 27.3, switch on OmacVM Mac
-   Windows in "Device Control and Data Access". Before macOS 27, use
-   "Accessibility". Both older lists use one switch for every app.
+   System Protections" allows every app. Confirm the five points macOS shows,
+   click "Allow System & App Protection Override" and enter the Mac's password.
+   "Choose Apps" allows only the apps you add there and set to "Always". There
+   is no switch from "Choose Apps" to "Override System Protections" later.
+   Remove OmacVM Mac Windows from the list with "-", add
+   `~/Library/Caches/org.omacvm.mac-windows/OmacVM Mac Windows.app` again with
+   "+" and pick the other option. The app is usually in the list already after
+   the first try, so you only need "+" after a removal. On macOS 27 before
+   27.3, switch on OmacVM Mac Windows in "Device Control and Data Access".
+   Before macOS 27, use "Accessibility". Both older lists use one switch for
+   every app.
 
-We recommend "Override System Protections". Everything works with it. With
-"Choose Apps", clicks, keys, scrolling, menus, copy and paste work in the apps
-you add. But macOS draws its dialogs for opening and saving files in another
-program and ignores clicks and keys from OmacVM there. From Omarchy, you can't
-save a new document or answer whether to keep it. A window gets stuck at the
-first save prompt because those dialogs work only at the Mac itself. It's fine
-for apps like a browser but bad for apps that save files.
+Everything works with "Override System Protections". We recommend it on a
+separate Mac that only builds or tests. macOS itself says such an app can read,
+change, delete and export all data, including data in other user accounts. It
+can see hidden photos, browse as you on websites and see everything that is
+typed. It can also control the Mac, its apps and settings. macOS stores both
+permissions for the whole Mac and ties them to the helper app, not to who
+starts it. Any program in any user account on that Mac can use them through
+OmacVM Mac Windows. So on a Mac with private data or other users, "Choose Apps"
+or no Mac apps at all is the safer pick.
 
-At first start, macOS also asks in a dialog whether OmacVM Mac Windows may
-"bypass the system private window picker". Click Allow. Then open the app in
-Omarchy again. That dialog can come back about once a month. You can take the
-permissions back in the same two lists when you no longer need them. Simulators
-need none of this.
+With "Choose Apps", clicks, keys, scrolling, menus, copy and paste work in the
+apps you add. But macOS draws its dialogs for opening and saving files in
+another program and ignores clicks and keys from OmacVM there. From Omarchy,
+you can't save a new document or answer whether to keep it. A window gets stuck
+at the first save prompt because those dialogs work only at the Mac itself.
+It's fine for apps like a browser but bad for apps that save files.
 
-The app gets a display of its own on the Mac that exists only in memory, at
-the exact size and sharpness of the window in Omarchy. The Mac's menu bar is
-at the top of the window and the app's windows fill the rest. When you resize
-the window in Omarchy, they follow. Nothing on the Mac covers the app. Click,
-right-click, scroll and type as usual. Ctrl works as Cmd, so Ctrl+C, Ctrl+V,
-Ctrl+S and Ctrl+T work as in Omarchy. Ctrl+Tab and Ctrl+Space stay Control on
-the Mac. Text you copy goes both ways.
+At first start, macOS also shows a dialog inside the app's window in Omarchy
+asking whether OmacVM Mac Windows may "bypass the system private window
+picker". Click Allow right there and the app goes on by itself. That dialog can
+come back about once a month. Other questions that macOS asks about the app
+show up in the window in Omarchy too. Whoever controls the VM can answer them.
+
+To take the permissions back, select OmacVM Mac Windows in the same two lists
+and remove it with "-". Deleting the folder in `~/Library/Caches` does not take
+them back. Simulators need none of this.
+
+The app gets a display of its own on the Mac that exists only in memory, at the
+exact size and sharpness of the window in Omarchy. A window smaller than about
+800 x 540 points shows the app a bit smaller so everything still fits. The same
+happens when a window is narrower than a dialog of the app needs, such as Open
+or Save in half a screen. The Mac's menu bar is at the top of the window and
+the app's windows fill the rest. When you resize the window in Omarchy, they
+follow. Nothing on the Mac covers the app. Click, right-click, scroll and type
+as usual. Ctrl works as Cmd, so Ctrl+C, Ctrl+V, Ctrl+S and Ctrl+T work as in
+Omarchy. Ctrl+Tab and Ctrl+Space stay Control on the Mac. Text you copy goes
+both ways.
 
 ## Good to know
 
@@ -119,8 +140,8 @@ the Mac. Text you copy goes both ways.
 - Open and Save dialogs ignore your clicks and keys when you use "Choose Apps"
   because macOS draws them in another program. From Omarchy, you can't save a
   new document or answer whether to keep it. Answer the dialog at the Mac
-  itself or switch OmacVM Mac Windows to "Override System Protections" in
-  "System & App Protection Override".
+  itself. To change to "Override System Protections", remove OmacVM Mac Windows
+  from "System & App Protection Override" and add it again.
 - When the connection breaks, the window says so and tries again on its own.
   The simulator waits 10 minutes with its apps open. A Mac app stays open on
   the Mac.
@@ -132,6 +153,8 @@ the Mac. Text you copy goes both ways.
 - A Mac has one pointer and one keyboard. While you click and type in a Mac
   app's window, the pointer moves and keys type for anyone at that Mac too.
   The Mac shows its recording indicator while an app is open.
+- While a Mac app starts or when you close its last window, you can see the
+  desktop picture of the other Mac for a moment.
 - If Xcode's Device Hub already had a simulator before you opened it here,
   iOS 27.3 takes no clicks or keys from Omarchy. The window says so. Shut the
   simulator down in Device Hub and open it again in Omarchy.
@@ -155,9 +178,11 @@ the Mac. Text you copy goes both ways.
   notebooks without a login. OmacVM normally keeps those away from a VM.
 - For another Mac, `omacvm-mac` uses your own `ssh` login with all of its
   rights.
-- Tested with Xcode 27.3 on macOS 27.3. Simulators use parts of Xcode that
-  Apple doesn't document. Mac apps do the same with macOS for the display in
-  memory. A new Xcode or macOS version can break them.
+- We tested simulators with Xcode 27.3 on macOS 27.3. For Mac apps, we tested
+  TextEdit, Safari and Xcode on macOS 27.3. On macOS 15, we tested TextEdit and
+  Safari. Simulators use parts of Xcode that Apple doesn't document. Mac apps
+  do the same with macOS for the display in memory. A new Xcode or macOS
+  version can break them.
 
 ## When it does not work
 
