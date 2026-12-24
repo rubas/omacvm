@@ -220,7 +220,15 @@ final class MacApp: Source, @unchecked Sendable {
             guard window[kCGWindowOwnerPID] as? pid_t == active, let desk, let frame = CGRect(dictionaryRepresentation: window[kCGWindowBounds] as! CFDictionary) else { return false }
             return desk.frame.intersects(frame)
         }
-        return isHere || AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
+        guard !isHere else { return true }
+        AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        // It comes to the front a moment later, and until then the other one gets the keys.
+        let deadline = now() + NSEC_PER_SEC / 2
+        while attribute(element, kAXFrontmostAttribute) as? Bool != true {
+            if now() > deadline { return false }
+            usleep(5000)
+        }
+        return true
     }
 
     /// Closes its windows. One with something to save asks, and then stays with its
@@ -257,7 +265,8 @@ final class MacApp: Source, @unchecked Sendable {
         case .button:
             let (button, down) = (try fields.next(UInt8.self), try fields.next(UInt8.self) != 0)
             hands.run { [self] in
-                if chosen, button == 0, down { openMenu(CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)) }
+                // The menu bar is the one of the app in front.
+                if down, front(), chosen, button == 0 { openMenu(CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)) }
                 hands.press(button, down: down, at)
             }
         case .scroll:
@@ -298,7 +307,11 @@ final class MacApp: Source, @unchecked Sendable {
         NSPasteboard.general.setString(String(decoding: text, as: UTF8.self), forType: .string)
     }
 
-    func clipboard() -> String? { NSPasteboard.general.string(forType: .string) }
+    /// Not a password, as Omarchy keeps what it gets in a history.
+    func clipboard() -> String? {
+        let board = NSPasteboard.general
+        return board.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true ? nil : board.string(forType: .string)
+    }
 
     func screenshot() throws -> Data {
         guard let picture = picture() else { throw WireError("there is no picture yet") }

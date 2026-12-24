@@ -71,8 +71,9 @@ screen must not be locked. A Mac without a monitor works.
 
 Once per Mac, the first app you open needs two permissions on that Mac's own
 screen. They let **OmacVM Mac Windows** see that Mac's screen and use its
-pointer and keyboard. Any program running there as the same user could use them
-through it. Grant both under **System Settings > Privacy & Security**.
+pointer and keyboard. macOS stores these permissions for the whole Mac, not per
+user. Any program in any user account on that Mac could use them through OmacVM
+Mac Windows. Grant both under **System Settings > Privacy & Security**.
 
 1. Switch on OmacVM Mac Windows in "Screen & System Audio Recording". One
    switch covers all apps.

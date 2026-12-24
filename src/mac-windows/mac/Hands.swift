@@ -12,6 +12,7 @@ final class Hands {
     private let layout: [String: (code: CGKeyCode, shift: Bool)]
     private var buttons: Set<UInt8> = []
     private var clicks = (count: Int64(0), at: CGPoint.zero, time: UInt64(0), button: UInt8(0))
+    private var pointer = CGPoint.zero
     private var held: UInt8 = 0
     private var keys: [UInt32: CGEvent] = [:]
     private var scrolling = false
@@ -43,6 +44,7 @@ final class Hands {
     private static let names: [CGMouseButton] = [.left, .right, .center]
 
     private func mouse(_ type: CGEventType, _ at: CGPoint, _ button: CGMouseButton) {
+        pointer = at
         guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: button) else { return }
         if type != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: clicks.count) }
         event.flags = flags
@@ -142,7 +144,8 @@ final class Hands {
         queue.sync {
             for usage in Array(keys.keys) { key(usage, 0, down: false) }
             hold(0)
-            for button in buttons { press(button, down: false, clicks.at) }
+            for button in buttons { press(button, down: false, pointer) }
+            if scrolling { scroll(.zero, phase: 1, pointer) }
         }
     }
 

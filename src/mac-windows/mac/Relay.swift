@@ -34,7 +34,7 @@ func becomeApp(_ arguments: String...) throws -> Never {
     try? FileManager.default.removeItem(atPath: place)
     // Nothing comes, and it ends with the app.
     var byte = UInt8(0)
-    while read(app, &byte, 1) > 0 || errno == EINTR {}
+    while read(app, &byte, 1) < 0 && errno == EINTR {}
     exit(0)
 }
 

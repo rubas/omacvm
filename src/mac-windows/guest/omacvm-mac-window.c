@@ -649,7 +649,7 @@ static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial, uint3
         send_touch(down ? 0 : 2);
         return;
     }
-    if (button > BTN_MIDDLE) return;
+    if (button < BTN_LEFT || button > BTN_MIDDLE) return;
     uint8_t which = (uint8_t)(button - BTN_LEFT);
     if (down ? !inside : !(buttons & 1u << which)) return;
     asked_to_close = false;
@@ -1112,6 +1112,8 @@ static void take_events(void) {
     if (e.has_hello) {
         source = e.hello;
         source.turn &= 3;
+        // The Mac let go of everything when it lost the connection.
+        if (!connected) { pressed = false; buttons = 0; }
         connected = stale = true;
         free(reason);
         reason = NULL;
@@ -1257,7 +1259,7 @@ int main(int argc, char **argv) {
     wl_surface_destroy(surface);
     wl_display_flush(display);
     if (connected) {
-        link_send(M_ACTION, "close", 5);
+        if (!asked_to_close) link_send(M_ACTION, "close", 5);
         link_finish();
         struct pollfd end = { events, POLLIN, 0 };
         for (bool over = false; !over && poll(&end, 1, 1500) > 0;) {
