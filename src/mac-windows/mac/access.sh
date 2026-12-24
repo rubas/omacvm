@@ -38,7 +38,8 @@ write() {
 # simulator connects again by itself.
 hang_up() {
   local pid cache
-  cache=$(cd "$HOME/Library/Caches/org.omacvm.mac-windows" 2>/dev/null && pwd -P) || return 0
+  # Its helpers run on when somebody deletes the folder.
+  cache=$(cd "$HOME/Library/Caches" 2>/dev/null && pwd -P)/org.omacvm.mac-windows || return 0
   for pid in $(ps -axww -o pid=,args= | cache=$cache line=$line_of LC_ALL=C awk '
       index($0, ENVIRON["cache"] "/") && /omacvm-mac-window simulator / || index($0, "serve --only " ENVIRON["line"]) { print $1 }'); do
     while pid=$(ps -o ppid= -p "$pid" | tr -d ' ') && (( ${pid:-0} > 1 )); do

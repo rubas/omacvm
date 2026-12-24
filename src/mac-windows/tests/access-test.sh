@@ -98,6 +98,7 @@ sed -i.bak '/:omacvm-aa1$/d' "$t/dotfiles/keys"
 expect "a connection from before asks after its key went: refused" "mac-windows: This VM no longer has access to this Mac's simulators." "$(again)"
 A on "$vm1" "$t/out"; sed -i.bak "s#/etc/omacvm/mac-windows/#$t/out/#" "$t/out/config"
 
+rm -rf -- "${helper%/*}" # the window's helper runs on without it
 A off "$vm1"
 for _ in {1..50}; do kill -0 "$open" 2>/dev/null || break; sleep 0.1; done
 expect "off: an open window loses its connection" "ended" "$(kill -0 "$open" 2>/dev/null && echo open || echo ended)"
