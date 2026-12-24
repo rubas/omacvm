@@ -91,11 +91,14 @@ final class Simulator {
 
     /// While Xcode 27's Device Hub is open, simctl reports success and changes
     /// nothing. devicectl works then, but older versions of Xcode lack it.
-    func copy(_ text: Data) {
+    /// Returns whether the text is there, as one that still starts takes none.
+    @discardableResult
+    func copy(_ text: Data) -> Bool {
+        let there = { [self] in clipboard() == String(decoding: text, as: UTF8.self) }
         feed(text, to: "/usr/bin/xcrun", "simctl", "pbcopy", udid)
-        if clipboard() != String(decoding: text, as: UTF8.self) {
-            feed(text, to: "/usr/bin/xcrun", "devicectl", "device", "pasteboard", "copy", "--quiet", "--device", udid)
-        }
+        if there() { return true }
+        feed(text, to: "/usr/bin/xcrun", "devicectl", "device", "pasteboard", "copy", "--quiet", "--device", udid)
+        return there()
     }
 
     func clipboard() -> String? { (try? simctl("pbpaste", udid)).map { String(decoding: $0, as: UTF8.self) } }
@@ -266,7 +269,7 @@ extension Simulator {
         private let simulator: Simulator
         private let device: SimulatorInput
         private var reshaped: () -> Void = {}, gone: (String) -> Void = { _ in }
-        private var kept: String?, typed = 0 // both on the device's queue
+        private var kept: String?, typed = 0, held: Data? // the VM's clipboard. All on the device's queue
         private(set) var hello: Hello
         let title: String
 
@@ -311,7 +314,9 @@ extension Simulator {
             }
         }
 
-        func fit(_: CGSize) {} // a phone keeps its shape
+        func fit(_: CGSize, scale _: Double) {} // a phone keeps its shape
+
+        func close() -> Bool { true }
 
         func press(_ action: String) {
             guard let turns: UInt32 = ["left": 3, "right": 1][action] else { return device.press(action) }
@@ -340,12 +345,17 @@ extension Simulator {
             self.kept = nil
         }
 
+        /// Comes each time the window gets the keyboard. The same text again would replace a
+        /// picture that the person copied in the simulator.
         func copy(_ text: Data) {
             device.after { [self] in
+                guard held != text else { return }
                 kept = nil
-                simulator.copy(text)
+                held = simulator.copy(text) ? text : nil
             }
         }
+
+        func gave(_ text: String) { device.after { [self] in held = Data(text.utf8) } }
 
         func clipboard() -> String? { device.now { kept } ?? simulator.clipboard() }
     }

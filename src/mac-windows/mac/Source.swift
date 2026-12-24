@@ -20,15 +20,20 @@ protocol Source: AnyObject {
     /// `gone` with the reason when there is nothing left to show.
     func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void, gone: @escaping (String) -> Void)
     func picture() -> CVPixelBuffer?
-    /// The VM's window has this size, in points.
-    func fit(_ window: CGSize)
+    /// The VM's window has this many pixels, and its desktop this many for one point.
+    func fit(_ window: CGSize, scale: Double)
     /// A touch, a click, a scroll or a key.
     func input(_ type: FromGuest, _ fields: inout Fields) throws
     func press(_ action: String)
+    /// The person closed the window. Returns whether the source is done with it, and
+    /// otherwise `gone` comes later.
+    func close() -> Bool
     /// Characters that no key of a US keyboard types.
     func type(_ text: Data)
     func copy(_ text: Data)
     func clipboard() -> String?
+    /// The VM's clipboard holds this text of the source now.
+    func gave(_ text: String)
     /// The picture as a PNG with every pixel.
     func screenshot() throws -> Data
 }
@@ -40,13 +45,16 @@ func stream(_ source: Source, over wire: Wire, ended: @escaping () -> Never) thr
         wire.send(.bye, reason)
         ended()
     }
-    let streamer = Streamer(wire: wire, picture: source.picture, failed: end)
+    let streamer = Streamer(source, over: wire, failed: end)
     func greet() {
         var hello = source.hello
         withUnsafeBytes(of: &hello) { head in Data(source.title.utf8).withUnsafeBytes { wire.send(.hello, [head, $0]) } }
     }
     greet()
-    source.start(changed: streamer.changed, reshaped: greet, gone: end)
+    source.start(changed: streamer.changed, reshaped: {
+        greet()
+        streamer.reshaped()
+    }, gone: end)
 
     let clipboard = Clipboard(source, wire)
     let awake = Awake()
@@ -57,12 +65,9 @@ func stream(_ source: Source, over wire: Wire, ended: @escaping () -> Never) thr
         case .size:
             let (width, height) = (Int(try fields.next(UInt32.self)), Int(try fields.next(UInt32.self)))
             guard (64...8192).contains(width), (64...8192).contains(height) else { throw WireError("no window is \(width)x\(height)") }
-            let window = (Double(try fields.next(UInt32.self)), Double(try fields.next(UInt32.self)), max(Double(try fields.next(UInt32.self)), 120) / 120)
-            source.fit(CGSize(width: window.0 / window.2, height: window.1 / window.2))
-            // Never more pixels than the source has.
-            let best = source.hello
-            let fit = min(1, Double(best.width) / Double(width), Double(best.height) / Double(height))
-            streamer.resize(width: Int(Double(width) * fit), height: Int(Double(height) * fit))
+            source.fit(CGSize(width: Double(try fields.next(UInt32.self)), height: Double(try fields.next(UInt32.self))),
+                       scale: Double(try fields.next(UInt32.self)) / 120)
+            streamer.resize(width: width, height: height)
         case .ack: streamer.acknowledge(try fields.next(UInt32.self))
         case .refresh: streamer.refresh()
         case .touch, .button, .motion, .scroll, .key:
@@ -76,7 +81,7 @@ func stream(_ source: Source, over wire: Wire, ended: @escaping () -> Never) thr
         case .clipboard: clipboard.receive(data)
         case .action:
             switch String(decoding: data, as: UTF8.self) {
-            case "close": return false
+            case "close": if source.close() { return false }
             case "copy": clipboard.send(copied: true)
             case "screenshot":
                 DispatchQueue.global().async {
@@ -138,6 +143,7 @@ private final class Clipboard: @unchecked Sendable {
             if text == known, times > 1 { return look(for: mine, after: delay, times: times - 1, copied) }
             if text == known, !copied { return }
             known = text
+            source.gave(text)
             wire.send(.clipboard, text)
         }
     }
