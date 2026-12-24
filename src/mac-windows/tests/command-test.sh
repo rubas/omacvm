@@ -31,6 +31,7 @@ echo "$*" >>"$T/served"
 case $2 in
   simulators) if [[ -e $T/broken ]]; then echo "mac-windows: This Mac has no Xcode, which brings the simulators." >&2; exit 1; fi; cat "$T/list" ;;
   create) echo NEW-UDID ;;
+  apps) echo '[{"id":"com.apple.Safari","name":"Safari"},{"id":"com.example.it","name":"Dave'"'"'s App; $(touch /tmp/no)"}]' ;;
 esac
 EOF
 cat >"$t/list" <<'EOF'
@@ -55,15 +56,15 @@ expect() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: wanted 
 says() { rm -f "$t/notes"; "$M" "$@" >/dev/null 2>&1 || true; cat "$t/notes" 2>/dev/null || true; }
 wait_for() { for _ in {1..50}; do [[ -s $1 ]] && return; sleep 0.05; done; }
 
-expect "no Mac: says how to name one" "No Mac is set up for simulators. Run omacvm-mac use HOST to pick one." "$(says open simulator)"
+expect "no Mac: says how to name one" "No Mac is set up yet. Run omacvm-mac use HOST to pick one." "$(says open simulator)"
 expect "no answer: says why that may be" "asleep does not answer. It may be asleep, or its Remote Login is off." "$(says use asleep)"
 expect "a login that is refused" "stranger does not let this VM in. Check that this works in a terminal: ssh stranger" "$(says use stranger)"
 expect "a name that ssh does not know" "There is no Mac called nowhere. Check ~/.ssh/config, or name another one: omacvm-mac use HOST" "$(says use nowhere)"
 expect "a Mac that did not answer is not kept" "" "$(ls "$XDG_CONFIG_HOME/omacvm/mac-windows" 2>/dev/null)"
-expect "the first use copies the helper over" "Preparing studio for the simulators…
-Using simulators from studio." "$(says use studio)"
+expect "the first use copies the helper over" "Preparing studio. This can take up to a minute.
+Using studio for Mac windows." "$(says use studio)"
 expect "the copy is complete" "serve" "$(ls "$t/mac/Library/Caches/org.omacvm.mac-windows/"source-*)"
-expect "a second use doesn't copy" "Using simulators from studio." "$(says use studio)"
+expect "a second use doesn't copy" "Using studio for Mac windows." "$(says use studio)"
 expect "ssh never asks and never waits long" "1" "$(grep -c 'BatchMode=yes' <(sort -u "$t/ssh-options"))"
 
 expect "the list: name, system, and what tells twins apart" "iPhone 17 iOS 27.3, running, AAAA
@@ -76,7 +77,7 @@ expect "in a terminal it answers too" "3 0" "$(rc=0; script -qec "timeout --fore
 "$M" open simulator iphone air
 wait_for "$t/windows"
 expect "a type without a device gets one, and the window knows its shape" \
-  "--title|iPhone Air|--shape|1260x2736@3|--corner|0.14|--mac|studio|$(readlink -f "$M")|NEW-UDID|" "$(cat "$t/windows")"
+  "--title|iPhone Air|--shape|1260x2736@3|--corner|0.14|--touch|1|--mac|studio|$(readlink -f "$M")|studio|simulator|NEW-UDID|" "$(cat "$t/windows")"
 expect "what the Mac gets is safe for a shell" "1 create iPhone%20Air" "$(grep create "$t/served")"
 
 rm "$t/windows"; printf 'AAAA-1\n' >"$XDG_STATE_HOME/omacvm/mac-windows-last"
@@ -85,7 +86,7 @@ wait_for "$t/windows"
 expect "without a name: the last one" "AAAA-1" "$(tail -n 1 "$t/windows" | awk -F'|' '{ print $(NF - 1) }')"
 
 # A second window for the same simulator: a process that has its UDID, and Hyprland that knows it.
-bash -c 'exec -a "window AAAA-1 " sleep 60' & other=$!
+bash -c 'exec -a "window studio simulator AAAA-1 " sleep 60' & other=$!
 printf '[{"class":"omacvm-simulator","pid":%s,"address":"0xabc"}]' "$other" >"$t/clients"
 rm "$t/windows"
 "$M" open simulator AAAA-1; sleep 0.3
@@ -103,7 +104,7 @@ expect "nothing chosen: no window" "none" "$(cat "$t/windows" 2>/dev/null || ech
 rm -r "$XDG_CONFIG_HOME/omacvm"; printf 'iPhone 17\tiOS 27.3, BBBB' >"$t/pick"
 "$M" choose simulator
 wait_for "$t/windows"
-expect "from the launcher without a Mac: asks for it, then opens" "studio BBBB-2" "$(awk -F'|' '{ print $8, $(NF - 1) }' "$t/windows")"
+expect "from the launcher without a Mac: asks for it, then opens" "studio BBBB-2" "$(awk -F'|' '{ print $10, $(NF - 1) }' "$t/windows")"
 expect "and asks the Mac for its list only once" 1 "$(tail -n 1 "$t/served" | grep -c simulators)"
 
 expect "a name that isn't there" "studio has no simulator \"iPhone 3G\". Run omacvm-mac simulators to see the list." "$(says open simulator "iPhone 3G")"
@@ -111,9 +112,29 @@ touch "$t/broken"
 expect "what the helper says reaches the person" "studio: This Mac has no Xcode, which brings the simulators." "$(says simulators)"
 rm "$t/broken"
 
+# The apps of the Mac, beside its simulators.
+expect "the apps: only their names" "Safari
+Dave's App; \$(touch /tmp/no)" "$("$M" apps | sed 's/ *$//')"
+rm -f "$t/windows"; "$M" open app safari; wait_for "$t/windows"
+expect "an app: the whole window, with a pointer" "--title|Safari|--shape|2560x1600@2|--corner|0|--touch|0|--mac|studio|$(readlink -f "$M")|studio|app|com.apple.Safari|" "$(cat "$t/windows")"
+rm "$t/windows"; "$M" open app; wait_for "$t/windows"
+expect "without a name: the last app, and the last simulator stays" "com.apple.Safari BBBB-2" \
+  "$(awk -F'|' '{ print $(NF - 1) }' "$t/windows") $(cat "$XDG_STATE_HOME/omacvm/mac-windows-last")"
+printf 'Dave'"'"'s App; $(touch /tmp/no)' >"$t/pick"; rm "$t/windows"
+"$M" choose app; wait_for "$t/windows"
+expect "an app from the menu" "com.example.it" "$(awk -F'|' '{ print $(NF - 1) }' "$t/windows")"
+bash -c 'exec -a "window mini app com.apple.Safari " sleep 60' & other=$!
+printf '[{"class":"omacvm-mac-app","pid":%s,"address":"0xdef"}]' "$other" >"$t/clients"; rm "$t/windows"
+"$M" open app safari; wait_for "$t/windows"
+expect "the same app of another Mac is another window" "studio" "$(awk -F'|' '{ print $(NF - 3) }' "$t/windows")"
+kill "$other"; echo '[]' >"$t/clients"
+expect "a window connects to its own Mac again" "ssh: connect to host asleep port 22: Connection timed out" "$("$M" --connect asleep app com.apple.Safari 2>&1 || true)"
+expect "an app that isn't there" "studio has no app \"Pages\". Run omacvm-mac apps to see the list." "$(says open app Pages)"
+
 expect "use this without a way in" "This VM's Mac is not set up for simulators. Make sure Xcode is installed and Remote Login is on. Then run omacvm apply on the Mac." "$(says use this)"
 printf 'Host omacvm-this-mac\n' >"$t/own/config"; : >"$t/ssh-options"
 expect "the VM's own Mac" "Using simulators from this VM's Mac." "$(says use this)"
+expect "the apps of the VM's own Mac stay there" "Apps on the Mac running this VM stay there. Run omacvm-mac use HOST to pick another Mac." "$(says open app Safari)"
 "$M" simulators >/dev/null
 says use studio >/dev/null; : >"$t/ssh-options"; says use studio >/dev/null
 expect "another Mac again: nothing of that stays" "" "$(grep -E -- '^-F|HostName' "$t/ssh-options" || true)"

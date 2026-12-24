@@ -53,7 +53,7 @@ confirm):
 
    Switched on after the build (`omacvm enable NAME`, the app's VM window or
    the control centre): the fast network, the Mac's input methods, drag and
-   drop, a Mac's iPhone simulators, OmacVM's own Mesa, Mission Control (four fingers up spread out
+   drop, a Mac's iPhone simulators and another Mac's apps, OmacVM's own Mesa, Mission Control (four fingers up spread out
    the windows; Omarchy 4.5) and Fewer animations (borders change colour at
    once, for less power).
 

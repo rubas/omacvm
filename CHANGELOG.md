@@ -11,6 +11,13 @@ in more words.
   clipboard, screenshots and rotation work in the window. There is no sound yet. On the Mac, turn on
   Remote Login and run `omacvm enable mac-windows`. Then restart the VM once unless you use the fast
   network ([docs/mac-windows.md](docs/mac-windows.md)).
+- **Apps of another Mac as windows in Omarchy** (experimental, off by default). Open apps of another
+  Mac such as Safari or TextEdit as regular windows in Omarchy, each on a display in memory at the
+  window's size and sharpness. Click, right-click, scroll, type with Ctrl as Cmd and copy text both
+  ways. There is no sound or file drag and drop. That Mac needs macOS 14 or newer, the Command Line
+  Tools, an unlocked login at its screen and two one-time permissions in System Settings. Run
+  `omacvm enable mac-windows` on the VM's Mac and `omacvm-mac use HOST` in Omarchy
+  ([docs/mac-windows.md](docs/mac-windows.md)).
 - **USB security key** (experimental, off by default): passkeys and two-factor sign-ins in the VM
   with a YubiKey, SoloKey or Titan plugged into the Mac. The key stays with macOS until an app in the
   VM uses it and goes back right after. **Sharing & Devices > USB security key**, or
