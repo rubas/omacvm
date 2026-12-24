@@ -471,22 +471,20 @@ fi
 # only run their helper (mac-windows/mac/access.sh). Not possible here: the VM can
 # still use another Mac, and nothing of this is an error.
 MW_WHY=""
-if (( NAMED )); then
-  mw_access=$R/src/mac-windows/mac/access.sh; mw_id=$(basename "$(vm_key_file "$TYPE" "$VM")")
-  if (( TOKEN )) && on mac-windows; then
-    (( ! NEWKEY )) || "$mw_access" off "$mw_id"
-    mw=$(mktemp -d -t omacvm-mac-windows)
-    mw_rc=0; MW_WHY=$("$mw_access" on "$mw_id" "$mw" 2>&1) || mw_rc=$?
-    vm_mac_windows() {   # root's, for the desktop user to read; without a config, nothing stays there
-      COPYFILE_DISABLE=1 tar --no-xattrs -C "$mw" -cf - . |
-        gssh "$IP" "set -e; d=/etc/omacvm/mac-windows; g=\$(id -g '$U')
-          install -d -m755 /etc/omacvm; rm -rf \$d; install -d -m700 \$d
-          tar --no-same-owner --no-overwrite-dir -C \$d -xf -
-          if [ -s \$d/config ]; then chown \"root:\$g\" \$d \$d/*; chmod 640 \$d/*; chmod 750 \$d; else rm -rf \$d; fi"
-    }
-    vm_again "the key for this Mac's simulators" vm_mac_windows || { rm -rf -- "${mw:?}"; vm_die "The key for this Mac's simulators"; }
-    rm -rf -- "${mw:?}"
-  else "$mw_access" off "$mw_id"; fi   # the VM's copy goes in mac-windows/guest/install.sh
+mw_access() { "$R/src/mac-windows/mac/access.sh" "$1" "$(vm_key_file "$TYPE" "$VM")" "${@:2}"; }
+if (( TOKEN && NAMED )) && on mac-windows; then
+  (( ! NEWKEY )) || mw_access off
+  mw=$(mktemp -d -t omacvm-mac-windows)
+  MW_WHY=$(mw_access on "$mw" 2>&1) || MW_WHY=${MW_WHY:-the key for them could not be made}
+  vm_mac_windows() {   # root's, for the desktop user to read; without a config, nothing stays there
+    COPYFILE_DISABLE=1 tar --no-xattrs -C "$mw" -cf - . |
+      gssh "$IP" "set -e; d=/etc/omacvm/mac-windows; g=\$(id -g '$U')
+        install -d -m755 /etc/omacvm; rm -rf \$d; install -d -m700 \$d
+        tar --no-same-owner --no-overwrite-dir -C \$d -xf -
+        if [ -s \$d/config ]; then chown \"root:\$g\" \$d \$d/*; chmod 640 \$d/*; chmod 750 \$d; else rm -rf \$d; fi"
+  }
+  vm_again "the key for this Mac's simulators" vm_mac_windows || { rm -rf -- "${mw:?}"; vm_die "The key for this Mac's simulators"; }
+  rm -rf -- "${mw:?}"
 fi
 step copy "OmacVM into the VM"
 log "OmacVM -> $IP:/usr/local/share/omacvm"
@@ -716,6 +714,7 @@ what_failed() {
 }
 if ! guest_install "${FV[@]}" 2>&1 | tee "$GI_LOG"; then
   what_failed
+  if (( NAMED )) && [[ ${PREV[$(feature_index mac-windows)]} != on ]]; then mw_access off; fi
   if (( TRANSACTION )) && [[ -n $had ]] && gssh "$IP" "test -d $S.old" < /dev/null; then
     step rollback "back to what '$VM' had"
     log "the VM side failed: back to the OmacVM and the features '$VM' had"
@@ -736,6 +735,8 @@ if ! guest_install "${FV[@]}" 2>&1 | tee "$GI_LOG"; then
   die "the VM side failed${OMA_FAILED:+: $OMA_FAILED}"
 fi
 gssh "$IP" "rm -rf $S.old" < /dev/null || true
+# The Mac's side only now, as a VM that goes back to what it had needs it. The VM's went with its part.
+if (( NAMED )) && ! on mac-windows; then mw_access off; fi
 # What the VM frees goes back to the Mac: fewer update snapshots (once), the
 # cleaner, a trim (guest/disk-space.sh, up to about a minute). Only after
 # the VM side worked, as update snapshots are the way back to a system that
@@ -880,7 +881,10 @@ if on touch-id && [[ ${PREV[$(feature_index touch-id)]} != on ]] && (( TOKEN && 
   done < <(tail -n +2 <<<"$tid")
 fi
 if on mac-windows && [[ ${PREV[$(feature_index mac-windows)]} != on ]]; then
-  if (( NAMED && TOKEN )) && [[ -z $MW_WHY ]]; then info "Mac windows are ready: iPhone Simulator in Omarchy's app launcher"
+  if (( NAMED && TOKEN )) && [[ -z $MW_WHY ]]; then
+    if [[ $TYPE == app ]] && d=$(app_dir "$VM" 2>/dev/null) && app_mac_windows_waits "$d" "$IP"; then
+      info "Mac windows: on. Restart the VM once to finish (shut it down, then start it again)"
+    else info "Mac windows are ready: iPhone Simulator in Omarchy's app launcher"; fi
   else info "Mac windows: ${MW_WHY:-this Mac was not set up for it}. Name a Mac with Xcode in the VM: omacvm-mac use HOST"; fi
 fi
 log "done$( [[ -n $had && $had != "$now" ]] && echo " (OmacVM $had -> $now)"): kernel, memory and keyboard changes apply after a reboot of the VM"

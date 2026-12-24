@@ -11,6 +11,7 @@
 #   app_links_stale DIR FEATURES on|off  links that differ from this start of the VM
 #                       (not Omanotch's on a FullPanel start: src/lib/notch.sh)
 #   app_touchid_port DIR                 this start of the VM has Touch ID's port
+#   app_mac_windows_waits DIR IP         mac-windows works from the VM's next start
 #   app_ip NAME         127.0.0.1:PORT while it runs (fast network: its vmnet address,
 #                       from the MAC the running QEMU has: app_vm_mac)
 #   app_any_fast_network  one of the VMs has the fast network on (from its next start)
@@ -241,6 +242,14 @@ app_links_stale() {
     out+="${out:+, }the USB security key"
   fi
   echo "$out"
+}
+
+# app_mac_windows_waits DIR IP: whether the VM reaches the simulators of its own Mac
+# (mac-windows) only from its next start, when the app opens the Mac's Remote Login to
+# it ("Mac windows on"). The fast network reaches the Mac without that.
+app_mac_windows_waits() {
+  [[ $2 == 127.0.0.1* ]] && app_running_dir "$1" || return 1
+  [[ ", $(sed -n 's/^OmacVM: Mac links: //p' "$1/logs/qemu.log" 2>/dev/null | tail -1), " != *", Mac windows on, "* ]]
 }
 
 # app_touchid_port DIR: whether this start of the VM has Touch ID's port
