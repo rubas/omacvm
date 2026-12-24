@@ -864,6 +864,7 @@ static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial, stru
     (void)d; (void)k; (void)s; (void)keys;
     last_serial = serial;
 }
+
 // The key that is still down. A simulator repeats it by itself. An app would need the Mac
 // to do it, which can't know when a slow connection holds back that the key went up.
 static struct { uint32_t code; uint8_t usage, with; } again;
@@ -879,6 +880,7 @@ static void repeat(uint32_t code, uint8_t usage, uint8_t with) {
     }
     timerfd_settime(again_fd, 0, &times, NULL);
 }
+
 static void keyboard_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
     (void)d; (void)k; (void)serial; (void)s;
     repeat(0, 0, 0);
@@ -900,6 +902,7 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     }
     xkb_keysym_t sym = xkb_state_key_get_one_sym(state, key + 8);
     asked_to_close = false;
+    if (xkb_keymap_key_repeats(keymap, key + 8)) repeat(0, 0, 0); // of the key before
     if (phase != LIVE) { if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) try_again(); return; }
     bool command = mods & (MOD_CTRL | MOD_CMD);
     if (!command && compose) {
