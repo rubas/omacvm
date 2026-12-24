@@ -6,7 +6,8 @@ import ScreenCaptureKit
 final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
     /// macOS makes nothing smaller with 1 or 2 pixels for a point. The VM's window shows it smaller.
     private static let least = [(long: 640.0, short: 480.0), (long: 800.0, short: 540.0)]
-    private static let most = CGSize(width: 3840, height: 2400)
+    /// In pixels. macOS makes no display that is 7680 wide.
+    private static let most = CGSize(width: 7678, height: 4800)
     private static let vendor: UInt32 = 0x4F4D
 
     private(set) var size: CGSize // points
@@ -38,10 +39,11 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     /// In the shape of the window, so that it fills it.
-    private static func fitting(_ size: CGSize, _ density: UInt32) -> CGSize {
+    static func fitting(_ size: CGSize, _ density: UInt32) -> CGSize {
         let least = least[Int(density) - 1]
         let grow = max(1, least.long / max(size.width, size.height), least.short / min(size.width, size.height))
-        return CGSize(width: min((size.width * grow).rounded(.up), most.width), height: min((size.height * grow).rounded(.up), most.height))
+        let (width, height) = (most.width / Double(density), most.height / Double(density))
+        return CGSize(width: min((size.width * grow).rounded(.up), width), height: min((size.height * grow).rounded(.up), height))
     }
 
     private static func make(_ name: String, product: UInt32, _ size: CGSize, _ density: UInt32) throws -> CGVirtualDisplay {
@@ -49,7 +51,7 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
         descriptor.queue = .main
         descriptor.name = name
         (descriptor.vendorID, descriptor.productID, descriptor.serialNum) = (vendor, product, UInt32(getpid()))
-        (descriptor.maxPixelsWide, descriptor.maxPixelsHigh) = (UInt32(most.width) * 2, UInt32(most.height) * 2)
+        (descriptor.maxPixelsWide, descriptor.maxPixelsHigh) = (UInt32(most.width), UInt32(most.height))
         descriptor.sizeInMillimeters = CGSize(width: size.width * 0.23, height: size.height * 0.23)
         guard let display = CGVirtualDisplay(descriptor: descriptor) else { throw WireError("macOS makes no display for the app") }
         try set(display, size, density)
