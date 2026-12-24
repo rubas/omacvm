@@ -46,6 +46,8 @@ func streamSimulator(_ udid: String) throws {
 }
 
 let usage = """
+omacvm-mac-window apps                  the apps of this Mac, as JSON
+omacvm-mac-window app NAME              open one, and stream it on stdin and stdout
 omacvm-mac-window simulators            the simulators of this Mac, as JSON
 omacvm-mac-window create TYPE           make one, and print its UDID
 omacvm-mac-window simulator UDID        start it, and stream it on stdin and stdout
@@ -57,6 +59,11 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let arguments = CommandLine.arguments.dropFirst().map { $0.removingPercentEncoding ?? $0 }
 do {
     switch (arguments.first, arguments.count) {
+    case ("apps", 1): print(String(decoding: try JSONEncoder().encode(MacApp.list()), as: UTF8.self))
+    case ("app", 2): try becomeApp(arguments[1])
+    case ("session", 3):
+        try takeConnection(arguments[1])
+        streamApp(arguments[2])
     case ("simulators", 1): print(String(decoding: try JSONEncoder().encode(Simulator.list()), as: UTF8.self))
     case ("create", 2): print(try Simulator.create(arguments[1]))
     case ("simulator", 2): try streamSimulator(arguments[1])
