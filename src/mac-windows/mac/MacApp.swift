@@ -132,14 +132,19 @@ final class MacApp: Source, @unchecked Sendable {
 
     // MARK: Its windows
 
-    private func windows() -> [AXUIElement] { attribute(element, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
+    /// nil while the app is too busy to answer.
+    private func windows() -> [AXUIElement]? {
+        var windows: CFTypeRef?
+        let answer = AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &windows)
+        return answer == .cannotComplete ? nil : windows as? [AXUIElement] ?? []
+    }
 
     /// Fills the display with each window that isn't there yet, or with all of them. A
     /// dialog and a window with a fixed size go to the middle.
     private func arrange(all: Bool) {
         guard let desk else { return }
         let room = desk.room
-        for window in windows() where all || !room.contains(place(of: window)) {
+        for window in windows() ?? [] where all || !room.contains(place(of: window)) {
             move(window, to: room.origin)
             if attribute(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole {
                 var size = room.size
@@ -185,8 +190,7 @@ final class MacApp: Source, @unchecked Sendable {
         // An app that starts slowly has no windows to watch yet, and none tells us when its last one closes.
         watch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [self] _ in
             if app.isTerminated { return gone("") }
-            // An app that is too busy to answer may still have some.
-            guard let windows = attribute(element, kAXWindowsAttribute) as? [AXUIElement] else { return }
+            guard let windows = windows() else { return }
             if !windows.isEmpty {
                 if !hadWindows { arrange(all: true) }
                 (hadWindows, empty) = (true, 0)
@@ -210,7 +214,7 @@ final class MacApp: Source, @unchecked Sendable {
     func close() -> Bool {
         DispatchQueue.main.async { [self] in
             front()
-            for window in windows() {
+            for window in windows() ?? [] {
                 if let button = attribute(window, kAXCloseButtonAttribute) { AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) }
             }
         }
