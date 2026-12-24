@@ -194,7 +194,12 @@ BRIDGE=$(feat bridge); GESTURES=$(feat gestures); GLIDE=$(feat scroll_momentum "
 # OmacVM.app's fast network: its fast-network file is the switch (the app's
 # button and omacvm enable/disable both set it).
 FAST_NET=$(feat fast_network off)
-if [[ $TYPE == app ]] && d=$(app_dir "$VM" 2>/dev/null); then [[ -s $d/fast-network ]] && FAST_NET=on || FAST_NET=off; fi
+# Who may open this Mac's simulators is in the Mac's record only.
+MAC_WINDOWS=off
+if [[ $TYPE == app ]] && d=$(app_dir "$VM" 2>/dev/null); then
+  [[ -s $d/fast-network ]] && FAST_NET=on || FAST_NET=off
+  ! app_mac_windows_on "$d" || MAC_WINDOWS=on
+fi
 
 # OmacVM's record of the features against the VM as it is (src/lib/features.sh):
 # what was switched outside OmacVM (the app's Fast network button, an SDDM
@@ -964,7 +969,7 @@ if [[ $TYPE == app && $(feat omanotch off) == on ]] && (( ! fp_start )); then
 fi
 # Mac windows, when they come from this Mac (mac-windows/mac/access.sh).
 FEATURE=mac-windows
-if [[ $(feat mac_windows off) == on && -n ${VM:-} ]]; then
+if [[ $MAC_WINDOWS == on ]]; then
   if [[ $("$R/src/mac-windows/mac/access.sh" status "$(vm_key_file "$TYPE" "$VM")") != on ]]; then
     skip "Mac windows (Mac)" "this Mac had no Xcode or no Remote Login at the last omacvm apply: the VM can use another Mac (omacvm-mac use HOST in the VM)"
   elif ! ssh-keyscan -T 5 -t ed25519 127.0.0.1 2>/dev/null | grep -q .; then
@@ -1006,7 +1011,7 @@ FEATURE=omanotch   # the Mac links row below, as before
 links_features() {
   local k
   for k in omanotch gestures bridge battery camera; do printf '%s=%s ' "$k" "$(feat "$k" on)"; done
-  printf 'mac-ime=%s security-key=%s mac-windows=%s' "$(feat mac_ime off)" "$(feat security_key off)" "$(feat mac_windows off)"
+  printf 'mac-ime=%s security-key=%s mac-windows=%s' "$(feat mac_ime off)" "$(feat security_key off)" "$MAC_WINDOWS"
 }
 if [[ $TYPE == app ]] && d=$(app_dir "$VM" 2>/dev/null); then
   l=$(sed -n 's/^OmacVM: Mac links: //p' "$d/logs/qemu.log" 2>/dev/null | tail -1)

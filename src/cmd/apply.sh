@@ -733,9 +733,10 @@ if ! guest_install "${FV[@]}" 2>&1 | tee "$GI_LOG"; then
     KNOWN=$(gssh "$IP" "grep -v '^#' $S/features.tsv | cut -f1" < /dev/null) || KNOWN=""
     # A repair of the same version changed only those parts: only they go back.
     GI_ARGS=""; [[ -n $ONLY ]] && GI_ARGS=" --only $ONLY"
+    # Taken back for good, also when that is what failed.
+    on mac-windows || PREV[$(feature_index mac-windows)]=off
     guest_install "${PREV[@]}" || die "the VM side failed, and going back failed too: run omacvm apply --vm \"$VM\" again"
-    # Its part takes the VM's key along when it is switched off. A run that takes this
-    # Mac's simulators away from the VM did so for good.
+    # Its part takes the VM's key along when it is switched off.
     if on mac-windows && [[ ${PREV[$(feature_index mac-windows)]} == on ]]; then mac_windows_on; fi
     if [[ $had != "$now" ]]; then
       echo "omacvm apply: rolled back: ${OMA_FAILED:+$OMA_FAILED; }'$VM' has OmacVM $had and its features again; this Mac keeps OmacVM $now. To go on: turn off or repair what failed, or omacvm apply --vm \"$VM\" again" >&2

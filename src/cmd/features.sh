@@ -134,6 +134,8 @@ if [[ -n $version ]] && version_lt "$(cat "$R/src/VERSION")" "$version"; then
   fi
 fi
 features_read_env "$probe"
+# Off on the Mac already, but a run that failed left it in the VM.
+[[ $MODE != disable || " ${WANT[*]} " != *" mac-windows "* || ${FV[$(feature_index mac-windows)]} != on ]] || MW_WAS=on
 DRIFT=(); FIXED=""
 rd=""; [[ $TYPE == app && -n $VM ]] && { rd=$(app_dir "$VM" 2>/dev/null) || rd=""; }
 FEATURES_VM_DIR=$rd   # feature_available: the VM's Omarchy (its omarchy record)
