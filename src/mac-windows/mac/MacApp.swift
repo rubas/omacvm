@@ -133,7 +133,6 @@ final class MacApp: Source, @unchecked Sendable {
     // MARK: Its windows
 
     private func windows() -> [AXUIElement] { attribute(element, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
-
     /// Fills the display with each window that isn't there yet, or with all of them. A
     /// dialog and a window with a fixed size go to the middle.
     private func arrange(all: Bool) {
@@ -183,7 +182,9 @@ final class MacApp: Source, @unchecked Sendable {
         // An app that starts slowly has no windows to watch yet, and none tells us when its last one closes.
         watch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [self] _ in
             if app.isTerminated { return gone("") }
-            if !windows().isEmpty {
+            // An app that is too busy to answer may still have some.
+            guard let windows = attribute(element, kAXWindowsAttribute) as? [AXUIElement] else { return }
+            if !windows.isEmpty {
                 if !hadWindows { arrange(all: true) }
                 (hadWindows, empty) = (true, 0)
             } else if hadWindows {
