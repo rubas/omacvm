@@ -125,8 +125,10 @@ the Mac. Text you copy goes both ways.
   The simulator waits 10 minutes with its apps open. A Mac app stays open on
   the Mac.
 - There is no sound yet. The clipboard carries text only, not pictures or
-  files. For Mac apps, there is no file drag and drop and the pointer keeps
-  Omarchy's shape.
+  files. Passwords copied in a Mac app that marks them as passwords, like a
+  password manager, do not come to Omarchy because it keeps a clipboard
+  history. Passwords copied in Omarchy still go to the Mac. For Mac apps, there
+  is no file drag and drop and the pointer keeps Omarchy's shape.
 - A Mac has one pointer and one keyboard. While you click and type in a Mac
   app's window, the pointer moves and keys type for anyone at that Mac too.
   The Mac shows its recording indicator while an app is open.
