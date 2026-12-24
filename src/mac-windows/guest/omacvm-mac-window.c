@@ -625,6 +625,8 @@ static void pointer_enter(void *d, struct wl_pointer *p, uint32_t serial, struct
 static void pointer_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
     (void)d; (void)p; (void)serial; (void)s;
     if (pressed && source.touch) { px = fminf(fmaxf(px, 0), 1); py = fminf(fmaxf(py, 0), 1); send_touch(2); pressed = false; }
+    for (uint8_t i = 0; i < 3; i++) if (buttons & 1u << i) send_button(i, false);
+    buttons = 0;
     inside = false;
 }
 static void pointer_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
@@ -649,6 +651,7 @@ static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial, uint3
     }
     if (button > BTN_MIDDLE) return;
     uint8_t which = (uint8_t)(button - BTN_LEFT);
+    if (down ? !inside : !(buttons & 1u << which)) return;
     asked_to_close = false;
     buttons = down ? buttons | 1u << which : buttons & ~(1u << which);
     send_button(which, down);
@@ -867,12 +870,13 @@ static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial, stru
 
 // The key that is still down. A simulator repeats it by itself. An app would need the Mac
 // to do it, which can't know when a slow connection holds back that the key went up.
-static struct { uint32_t code; uint8_t usage, with; } again;
+static struct { uint32_t code; uint8_t usage, with; char text[8]; } again; // a key, or a text of its own
 static int again_fd = -1;
 static int32_t repeat_rate = 25, repeat_delay = 600; // times a second, milliseconds
 
-static void repeat(uint32_t code, uint8_t usage, uint8_t with) {
+static void repeat(uint32_t code, uint8_t usage, uint8_t with, const char *text) {
     again.code = code; again.usage = usage; again.with = with;
+    snprintf(again.text, sizeof again.text, "%s", text);
     struct itimerspec times = { 0 };
     if (code && repeat_rate > 0) {
         times.it_value = (struct timespec){ repeat_delay / 1000, repeat_delay % 1000 * 1000000L + 1 };
@@ -880,10 +884,11 @@ static void repeat(uint32_t code, uint8_t usage, uint8_t with) {
     }
     timerfd_settime(again_fd, 0, &times, NULL);
 }
+static void stop_repeat(void) { repeat(0, 0, 0, ""); }
 
 static void keyboard_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
     (void)d; (void)k; (void)serial; (void)s;
-    repeat(0, 0, 0);
+    stop_repeat();
     for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
         if (held[i].code) { send_key(held[i].usage, 0, false); held[i].code = 0; }
     uint8_t none = 0;
@@ -895,14 +900,16 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     last_serial = serial;
     if (!state) return;
     if (pressed_state != WL_KEYBOARD_KEY_STATE_PRESSED) {
-        if (again.code == key + 8) repeat(0, 0, 0);
+        if (again.code == key + 8) stop_repeat();
         for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
             if (held[i].code == key + 8) { send_key(held[i].usage, 0, false); held[i].code = 0; uint8_t m = mac_mods(); link_send(M_MODIFIERS, &m, 1); }
         return;
     }
     xkb_keysym_t sym = xkb_state_key_get_one_sym(state, key + 8);
-    asked_to_close = false;
-    if (xkb_keymap_key_repeats(keymap, key + 8)) repeat(0, 0, 0); // of the key before
+    // Not for the Super of a second Super+W.
+    if (sym < XKB_KEY_Shift_L || sym > XKB_KEY_Hyper_R) asked_to_close = false;
+    bool repeats = !source.touch && xkb_keymap_key_repeats(keymap, key + 8);
+    if (repeats) stop_repeat(); // of the key before
     if (phase != LIVE) { if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) try_again(); return; }
     bool command = mods & (MOD_CTRL | MOD_CMD);
     if (!command && compose) {
@@ -936,16 +943,19 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     if (!n) {
         char utf8[8];
         int length = c >= 0x80 ? xkb_keysym_to_utf8(sym, utf8, sizeof utf8) : 0;
-        if (length > 1) link_send(M_TEXT, utf8, (size_t)length - 1);
+        if (length > 1) {
+            link_send(M_TEXT, utf8, (size_t)length - 1);
+            if (repeats) repeat(key + 8, 0, 0, utf8);
+        }
         return;
     }
     if (n == 2) { send_key(strokes[0].usage, strokes[0].mods, true); send_key(strokes[0].usage, strokes[0].mods, false); }
     struct stroke last = strokes[n - 1];
-    // A key without a character of its own, such as an arrow, takes Shift as it is held.
-    bool character = c >= 0x20 && sym != XKB_KEY_Delete;
-    uint8_t all = (uint8_t)(with | last.mods | (character && !command ? 0 : mods & MOD_SHIFT));
-    send_key(last.usage, all, true);
-    if (!source.touch && xkb_keymap_key_repeats(keymap, key + 8)) repeat(key + 8, last.usage, all);
+    // A key without a character of its own, such as an arrow, takes Shift as it is held. In
+    // the others it is already, as another layout may need it for another character.
+    with = (uint8_t)(with | last.mods | (c > 0x20 && sym != XKB_KEY_Delete ? 0 : mods & MOD_SHIFT));
+    send_key(last.usage, with, true);
+    if (repeats) repeat(key + 8, last.usage, with, "");
     for (unsigned i = 0; i < sizeof held / sizeof *held; i++)
         if (!held[i].code) { held[i].code = key + 8; held[i].usage = last.usage; break; }
     if (with == MOD_CMD && (last.usage == 0x06 || last.usage == 0x1B)) action("copy");
@@ -963,7 +973,7 @@ static void keyboard_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, 
     mods = m;
     // For a click with Shift or Cmd, and as no key follows when one is let go.
     m = mac_mods();
-    if (m != before_mods) link_send(M_MODIFIERS, &m, 1);
+    if (m != before_mods) { stop_repeat(); link_send(M_MODIFIERS, &m, 1); }
 }
 static void keyboard_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) { (void)d; (void)k; repeat_rate = rate; repeat_delay = delay; }
 static const struct wl_keyboard_listener keyboard_listener = { keyboard_keymap, keyboard_enter, keyboard_leave, keyboard_key, keyboard_modifiers, keyboard_repeat };
@@ -1236,7 +1246,9 @@ int main(int argc, char **argv) {
         if (fds[4].revents) read_menu();
         if (fds[5].revents) {
             uint64_t n;
-            if (read(again_fd, &n, sizeof n) > 0 && phase == LIVE) send_key(again.usage, again.with, true);
+            if (read(again_fd, &n, sizeof n) <= 0 || phase != LIVE) continue;
+            if (*again.text) link_send(M_TEXT, again.text, strlen(again.text));
+            else send_key(again.usage, again.with, true);
         }
     }
     print_stats();

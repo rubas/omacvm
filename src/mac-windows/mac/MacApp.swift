@@ -57,8 +57,8 @@ final class MacApp: Source, @unchecked Sendable {
     }
 
     /// What the person at this Mac still has to allow, or nil.
-    static func missing(for name: String) throws -> String? {
-        let app = try find(name), title = app.deletingPathExtension().lastPathComponent
+    static func missing(for app: URL) -> String? {
+        let title = app.deletingPathExtension().lastPathComponent
         var steps: [String] = []
         if !CGPreflightScreenCaptureAccess() { steps.append("Switch on OmacVM Mac Windows in \"Screen & System Audio Recording\".") }
         if !controls(app) {
@@ -75,8 +75,7 @@ final class MacApp: Source, @unchecked Sendable {
     }
 
     @MainActor
-    static func open(_ name: String) async throws -> MacApp {
-        let url = try find(name)
+    static func open(_ url: URL) async throws -> MacApp {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle(url: url)?.bundleIdentifier ?? "").first
         let how = NSWorkspace.OpenConfiguration()
         how.activates = true
@@ -274,11 +273,12 @@ final class MacApp: Source, @unchecked Sendable {
     private let chosen = !CGPreflightPostEventAccess()
 
     private func openMenu(_ at: CGPoint) {
-        guard let bar = attribute(element, kAXMenuBarAttribute).map({ $0 as! AXUIElement }), at.y < place(of: bar).height,
-              let menu = (attribute(bar, kAXChildrenAttribute) as? [AXUIElement])?.first(where: {
-                  let title = place(of: $0).offsetBy(dx: -place(of: bar).minX, dy: 0)
-                  return title.minX <= at.x && at.x < title.maxX
-              }) else { return }
+        guard let bar = attribute(element, kAXMenuBarAttribute).map({ $0 as! AXUIElement }) else { return }
+        let area = place(of: bar), x = area.minX + at.x
+        guard at.y < area.height, let menu = (attribute(bar, kAXChildrenAttribute) as? [AXUIElement])?.first(where: {
+            let title = place(of: $0)
+            return title.minX <= x && x < title.maxX
+        }) else { return }
         // The app answers only when the menu closes again.
         AXUIElementSetMessagingTimeout(menu, 0.1)
         AXUIElementPerformAction(menu, kAXPressAction as CFString)

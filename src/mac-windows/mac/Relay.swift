@@ -63,16 +63,16 @@ func streamApp(_ name: String) -> Never {
     }
     NSApplication.shared.setActivationPolicy(.accessory)
     if screenIsLocked() { end(screenIsLockedNote) }
-    do {
-        if let missing = try MacApp.missing(for: name) {
-            // macOS takes our wish down only while the app runs.
-            sleep(2)
-            end(missing)
-        }
-    } catch { end("\(error)") }
+    let url: URL
+    do { url = try MacApp.find(name) } catch { end("\(error)") }
+    if let missing = MacApp.missing(for: url) {
+        // macOS takes our wish down only while the app runs.
+        sleep(2)
+        end(missing)
+    }
     Task { @MainActor in
         do {
-            let app = try await MacApp.open(name)
+            let app = try await MacApp.open(url)
             Thread.detachNewThread {
                 do { _ = try stream(app, over: wire, ended: { app.release(); exit(0) }) } catch { note("\(error)") }
                 app.release()

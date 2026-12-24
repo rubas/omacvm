@@ -155,8 +155,11 @@ final class Hands {
         return keys
     }()
 
+    private static let plain = Array("abcdefghijklmnopqrstuvwxyz1234567890     -=[]\\#;'`,./")
+    private static let shifted = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()     _+{}|~:\"~<>?")
+
     private static func character(_ usage: UInt32, shift: Bool) -> String? {
-        let keys = Array(shift ? "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()     _+{}|~:\"~<>?" : "abcdefghijklmnopqrstuvwxyz1234567890     -=[]\\#;'`,./")
+        let keys = shift ? shifted : plain
         guard usage >= 4, usage - 4 < keys.count, keys[Int(usage - 4)] != " " else { return nil }
         return String(keys[Int(usage - 4)])
     }
@@ -169,7 +172,7 @@ final class Hands {
         data.withUnsafeBytes { bytes in
             let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress!
             for shift in [false, true] {
-                for code in CGKeyCode(0)..<0x33 where keys.count < 256 {
+                for code in CGKeyCode(0)..<0x33 {
                     var (dead, length, units) = (UInt32(0), 0, [UniChar](repeating: 0, count: 4))
                     let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), shift ? UInt32(shiftKey >> 8) : 0, UInt32(LMGetKbdType()),
                                                 OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, units.count, &length, &units)

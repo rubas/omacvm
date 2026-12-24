@@ -8,7 +8,6 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
     private static let least = CGSize(width: 640, height: 420)
     private static let most = CGSize(width: 3840, height: 2400)
     private static let vendor: UInt32 = 0x4F4D
-    private enum Kind: UInt32 { case app = 1, standIn = 2 }
 
     private(set) var size: CGSize // points
     private(set) var density: UInt32 // pixels for each, 1 or 2
@@ -34,7 +33,7 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
     init(_ size: CGSize, _ density: UInt32) throws {
         (self.size, self.density) = (Self.fitting(size), density)
         standIn = try Self.standInForScreen()
-        display = try Self.make(.app, "OmacVM", self.size, density)
+        display = try Self.make("OmacVM", product: 1, self.size, density)
         super.init()
     }
 
@@ -42,11 +41,11 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
         CGSize(width: min(max(size.width.rounded(), least.width), most.width), height: min(max(size.height.rounded(), least.height), most.height))
     }
 
-    private static func make(_ kind: Kind, _ name: String, _ size: CGSize, _ density: UInt32) throws -> CGVirtualDisplay {
+    private static func make(_ name: String, product: UInt32, _ size: CGSize, _ density: UInt32) throws -> CGVirtualDisplay {
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.queue = .main
         descriptor.name = name
-        (descriptor.vendorID, descriptor.productID, descriptor.serialNum) = (vendor, kind.rawValue, UInt32(getpid()))
+        (descriptor.vendorID, descriptor.productID, descriptor.serialNum) = (vendor, product, UInt32(getpid()))
         (descriptor.maxPixelsWide, descriptor.maxPixelsHigh) = (UInt32(most.width) * 2, UInt32(most.height) * 2)
         descriptor.sizeInMillimeters = CGSize(width: size.width * 0.23, height: size.height * 0.23)
         guard let display = CGVirtualDisplay(descriptor: descriptor) else { throw WireError("macOS makes no display for the app") }
@@ -68,15 +67,13 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     /// A Mac without a screen shows its desktop on one that it makes up, and drops
-    /// that one as soon as it has another. This keeps the desktop where it is.
+    /// that one as soon as it has another. This keeps the desktop out of our window. Each
+    /// window brings its own, as the one of another window goes with it.
     private static func standInForScreen() throws -> CGVirtualDisplay? {
         var (ids, count) = ([CGDirectDisplayID](repeating: 0, count: 16), UInt32(0))
         CGGetOnlineDisplayList(16, &ids, &count)
-        let real = ids.prefix(Int(count)).contains { id in
-            CGDisplayVendorNumber(id) == vendor ? CGDisplayModelNumber(id) == Kind.standIn.rawValue : CGDisplayScreenSize(id) != .zero
-        }
-        if real { return nil }
-        return try make(.standIn, "Desktop", CGDisplayBounds(CGMainDisplayID()).size, 1)
+        if ids.prefix(Int(count)).contains(where: { CGDisplayVendorNumber($0) != vendor && CGDisplayScreenSize($0) != .zero }) { return nil }
+        return try make("Desktop", product: 2, CGDisplayBounds(CGMainDisplayID()).size, 1)
     }
 
     func resize(_ new: CGSize, _ density: UInt32) throws -> Bool {
@@ -116,6 +113,8 @@ final class Desk: NSObject, SCStreamOutput, SCStreamDelegate {
                 try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
                 try await stream.startCapture()
                 self.stream = stream
+                // The window may have another size by now.
+                try await stream.updateConfiguration(configuration)
             } catch { gone("No picture from the Mac: \(error.localizedDescription)") }
         }
     }

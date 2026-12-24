@@ -80,6 +80,7 @@ final class Wire: @unchecked Sendable {
     private let input: Int32
     private let output: Int32
     private let lock = NSLock()
+    private var gone = false
 
     /// Takes stdout away from everything else in this process, as a stray
     /// print of a framework would break the stream.
@@ -87,6 +88,7 @@ final class Wire: @unchecked Sendable {
         input = 0
         output = dup(1)
         dup2(2, 1)
+        _ = fcntl(output, F_SETFL, fcntl(output, F_GETFL) | O_NONBLOCK)
         signal(SIGPIPE, SIG_IGN)
     }
 
@@ -107,9 +109,15 @@ final class Wire: @unchecked Sendable {
 
     private func write(_ bytes: UnsafeRawBufferPointer) {
         var rest = bytes
-        while !rest.isEmpty {
+        while !rest.isEmpty, !gone {
             let n = Darwin.write(output, rest.baseAddress, rest.count)
             if n < 0 && errno == EINTR { continue }
+            if n < 0 && errno == EAGAIN {
+                // The reader answers pings and must not wait here for a VM that is asleep.
+                var ready = pollfd(fd: output, events: Int16(POLLOUT), revents: 0)
+                gone = poll(&ready, 1, Self.silence) == 0
+                continue
+            }
             // The connection is gone, as the reader finds out too.
             if n <= 0 { return }
             rest = UnsafeRawBufferPointer(rebasing: rest[n...])
@@ -136,7 +144,8 @@ final class Wire: @unchecked Sendable {
             var ready = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
             if poll(&ready, 1, Self.silence) == 0 { return nil }
             let n = data.withUnsafeMutableBytes { Darwin.read(input, $0.baseAddress! + at, count - at) }
-            if n < 0 && errno == EINTR { continue }
+            // sshd may give us one socket for both ways, which doesn't wait then either.
+            if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
             if n < 0 { throw WireError(String(cString: strerror(errno))) }
             if n == 0 { return nil }
             at += n

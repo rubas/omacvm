@@ -86,7 +86,7 @@ wait_for "$t/windows"
 expect "without a name: the last one" "AAAA-1" "$(tail -n 1 "$t/windows" | awk -F'|' '{ print $(NF - 1) }')"
 
 # A second window for the same simulator: a process that has its UDID, and Hyprland that knows it.
-bash -c 'exec -a "window AAAA-1 " sleep 60' & other=$!
+bash -c 'exec -a "window studio simulator AAAA-1 " sleep 60' & other=$!
 printf '[{"class":"omacvm-simulator","pid":%s,"address":"0xabc"}]' "$other" >"$t/clients"
 rm "$t/windows"
 "$M" open simulator AAAA-1; sleep 0.3
@@ -123,6 +123,12 @@ expect "without a name: the last app, and the last simulator stays" "com.apple.S
 printf 'Dave'"'"'s App; $(touch /tmp/no)' >"$t/pick"; rm "$t/windows"
 "$M" choose app; wait_for "$t/windows"
 expect "an app from the menu" "com.example.it" "$(awk -F'|' '{ print $(NF - 1) }' "$t/windows")"
+bash -c 'exec -a "window mini app com.apple.Safari " sleep 60' & other=$!
+printf '[{"class":"omacvm-mac-app","pid":%s,"address":"0xdef"}]' "$other" >"$t/clients"; rm "$t/windows"
+"$M" open app safari; wait_for "$t/windows"
+expect "the same app of another Mac is another window" "studio" "$(awk -F'|' '{ print $(NF - 3) }' "$t/windows")"
+kill "$other"; echo '[]' >"$t/clients"
+expect "a window connects to its own Mac again" "ssh: connect to host asleep port 22: Connection timed out" "$("$M" --connect asleep app com.apple.Safari 2>&1 || true)"
 expect "an app that isn't there" "studio has no app \"Pages\". Run omacvm-mac apps to see the list." "$(says open app Pages)"
 
 expect "use this without a way in" "This VM's Mac is not set up for simulators. Make sure Xcode is installed and Remote Login is on. Then run omacvm apply on the Mac." "$(says use this)"
