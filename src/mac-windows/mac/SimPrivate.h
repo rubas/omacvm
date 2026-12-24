@@ -28,6 +28,8 @@
 @property (nonatomic, readonly, nullable) NSString *stateString;
 @property (nonatomic, readonly, nullable) id deviceType;
 @property (nonatomic, readonly, nullable) id io;
+- (BOOL)darwinNotificationGetState:(uint64_t *_Nonnull)state name:(NSString *_Nonnull)name error:(NSError *_Nullable *_Nullable)error;
+- (BOOL)darwinNotificationSetState:(uint64_t)state name:(NSString *_Nonnull)name error:(NSError *_Nullable *_Nullable)error;
 - (mach_port_t)lookup:(NSString *_Nonnull)service error:(NSError *_Nullable *_Nullable)error;
 - (BOOL)setHardwareKeyboardEnabled:(BOOL)enabled keyboardType:(unsigned char)type error:(NSError *_Nullable *_Nullable)error;
 @end
