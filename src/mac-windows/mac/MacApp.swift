@@ -14,7 +14,7 @@ final class MacApp: Source, @unchecked Sendable {
     private var observer: AXObserver?
     private var watch: Timer?
     private var hadWindows = false, empty = 0
-    private var menuBar: CGFloat = 0 // where it ends, for the hands
+    private var menuBar: CGFloat = 0 // its height, or 0 when it hides itself. For the hands
 
     // MARK: Which app
 
@@ -148,8 +148,8 @@ final class MacApp: Source, @unchecked Sendable {
     /// dialog or a list of suggestions stays where the app puts it, when that is here.
     private func arrange(_ windows: [AXUIElement]) {
         guard let desk else { return }
-        let room = desk.room, below = room.minY
-        hands?.run { [self] in menuBar = below }
+        let room = desk.room, height = room.minY - desk.frame.minY
+        hands?.run { [self] in menuBar = height }
         for window in windows {
             let fills = attribute(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
             guard fills || !room.contains(place(of: window)) else { continue }
@@ -224,16 +224,16 @@ final class MacApp: Source, @unchecked Sendable {
 
     /// Keys and the menu bar belong to the app in front, so this puts the one there that the
     /// person sees. That is ours, or one that ours opened on its display, such as the browser
-    /// for a link. Returns nil when another one would get the keys.
+    /// for a link, or the one of a dialog there. Returns nil when another one would get the keys.
     private func front() -> AXUIElement? {
         if app.isActive { return element }
         let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
         let seen = onScreen.lazy.compactMap { [desk] window -> NSRunningApplication? in
-            guard window[kCGWindowLayer] as? Int == 0, let frame = CGRect(dictionaryRepresentation: window[kCGWindowBounds] as! CFDictionary),
+            guard let layer = window[kCGWindowLayer] as? Int, let frame = CGRect(dictionaryRepresentation: window[kCGWindowBounds] as! CFDictionary),
                   desk?.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) == true,
-                  let owner = NSRunningApplication(processIdentifier: window[kCGWindowOwnerPID] as! pid_t), owner.activationPolicy == .regular
-            else { return nil }
-            return owner
+                  let owner = NSRunningApplication(processIdentifier: window[kCGWindowOwnerPID] as! pid_t) else { return nil }
+            // 24 and 25 are the menu bar and its icons.
+            return layer == 0 && owner.activationPolicy == .regular || owner.isActive && ![24, 25].contains(layer) ? owner : nil
         }.first ?? app
         if seen == app { return raise(element) ? element : nil }
         guard let url = seen.bundleURL, Self.controls(url) else { return nil }
@@ -290,9 +290,10 @@ final class MacApp: Source, @unchecked Sendable {
             let (button, down) = (try fields.next(UInt8.self), try fields.next(UInt8.self) != 0)
             hands.run { [self] in
                 // Elsewhere a click brings its app to the front by itself.
-                if down, at.y < menuBar {
+                let within = CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)
+                if down, within.y < max(menuBar, 24) {
                     guard let app = front() else { return }
-                    if chosen, button == 0 { openMenu(of: app, CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)) }
+                    if chosen, button == 0, within.y < menuBar { openMenu(of: app, within) }
                 }
                 hands.press(button, down: down, at)
             }
@@ -349,10 +350,10 @@ final class MacApp: Source, @unchecked Sendable {
     /// Not a password, as Omarchy keeps what it gets in a history.
     func clipboard() -> String? {
         let board = NSPasteboard.general
-        guard board.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) != true, let text = board.string(forType: .string) else { return nil }
-        put(text, on: last)
-        return text
+        return board.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true ? nil : board.string(forType: .string)
     }
+
+    func gave(_ text: String) { put(text, on: last) }
 
     func screenshot() throws -> Data {
         guard let picture = picture() else { throw WireError("there is no picture yet") }

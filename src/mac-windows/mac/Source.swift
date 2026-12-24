@@ -32,9 +32,13 @@ protocol Source: AnyObject {
     func type(_ text: Data)
     func copy(_ text: Data)
     func clipboard() -> String?
+    /// The VM's clipboard holds this text of the source now.
+    func gave(_ text: String)
     /// The picture as a PNG with every pixel.
     func screenshot() throws -> Data
 }
+
+extension Source { func gave(_: String) {} }
 
 /// Returns true once the person closed the window, and false when the connection
 /// is gone. When there is no picture any more, it says why and calls `ended`.
@@ -141,6 +145,7 @@ private final class Clipboard: @unchecked Sendable {
             if text == known, times > 1 { return look(for: mine, after: delay, times: times - 1, copied) }
             if text == known, !copied { return }
             known = text
+            source.gave(text)
             wire.send(.clipboard, text)
         }
     }
