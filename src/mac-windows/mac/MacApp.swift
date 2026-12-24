@@ -189,8 +189,11 @@ final class MacApp: Source, @unchecked Sendable {
         let callback: AXObserverCallback = { _, window, name, me in
             let me = Unmanaged<MacApp>.fromOpaque(me!).takeUnretainedValue(), place = me.place(of: window)
             // One from the Dock comes back on the display that it was on.
-            guard name as String == kAXWindowCreatedNotification || me.desk?.frame.contains(CGPoint(x: place.midX, y: place.midY)) == false else { return }
+            let new = name as String == kAXWindowCreatedNotification
+            guard new || me.desk?.frame.contains(CGPoint(x: place.midX, y: place.midY)) == false else { return }
             me.arrange([window])
+            // On macOS 27, one that still opens takes its own size again afterwards.
+            if new { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { me.arrange([window]) } }
         }
         if AXObserverCreate(app.processIdentifier, callback, &observer) == .success, let observer {
             for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] {
@@ -247,6 +250,8 @@ final class MacApp: Source, @unchecked Sendable {
             if now() > deadline { return false }
             usleep(5000)
         }
+        // Until then, macOS 27 still opens the menus of the one before.
+        usleep(150_000)
         return true
     }
 
