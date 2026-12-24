@@ -1,11 +1,14 @@
 // The pointer and the keyboard of an app's display. The Mac has only one of each, so
 // they move for everybody who uses this Mac at the same time.
+//
+// The events enter at the session, as a Mac that lets us control only chosen apps
+// (macOS 27.3) refuses them at the HID system. It then hands them to those apps alone.
 import AppKit
 import Carbon.HIToolbox
 
 final class Hands {
     private let queue = DispatchQueue(label: "mac-windows.hands", qos: .userInteractive)
-    private let source = CGEventSource(stateID: .hidSystemState)
+    private let source = CGEventSource(stateID: .combinedSessionState)
     private let layout: [String: (code: CGKeyCode, shift: Bool)]
     private let repeatAfter = NSEvent.keyRepeatDelay, repeatEvery = NSEvent.keyRepeatInterval
     private var buttons: Set<UInt8> = []
@@ -45,7 +48,7 @@ final class Hands {
         guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: button) else { return }
         if type != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: clicks.count) }
         event.flags = flags
-        event.post(tap: .cghidEventTap)
+        event.post(tap: .cgSessionEventTap)
     }
 
     /// By this many points. `phase` as in the message: 0 moves, 1 the fingers left, 2 a
@@ -64,7 +67,7 @@ final class Hands {
             scrolling = phase == 0
         }
         event.flags = flags
-        event.post(tap: .cghidEventTap)
+        event.post(tap: .cgSessionEventTap)
     }
 
     // MARK: Keys
@@ -84,7 +87,7 @@ final class Hands {
             held ^= bit
             let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: held & bit != 0)
             event?.flags = flags
-            event?.post(tap: .cghidEventTap)
+            event?.post(tap: .cgSessionEventTap)
         }
     }
 
@@ -95,7 +98,7 @@ final class Hands {
             if keys.isEmpty { repeating = nil }
             event.type = .keyUp
             event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
-            event.post(tap: .cghidEventTap)
+            event.post(tap: .cgSessionEventTap)
             return
         }
         hold(modifiers)
@@ -105,7 +108,7 @@ final class Hands {
             event?.flags = flags
         } else if let character = Self.character(usage, shift: modifiers & 1 != 0) { event = typing(character) }
         guard let event else { return }
-        event.post(tap: .cghidEventTap)
+        event.post(tap: .cgSessionEventTap)
         keys[usage] = event
         // macOS repeats only the keys of a real keyboard.
         guard repeatEvery > 0 else { return }
@@ -113,7 +116,7 @@ final class Hands {
         timer.schedule(deadline: .now() + repeatAfter, repeating: repeatEvery)
         timer.setEventHandler {
             event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
-            event.post(tap: .cghidEventTap)
+            event.post(tap: .cgSessionEventTap)
         }
         timer.resume()
         repeating = timer
@@ -122,9 +125,9 @@ final class Hands {
     func type(_ text: String) {
         for character in text {
             guard let event = typing(String(character)) else { continue }
-            event.post(tap: .cghidEventTap)
+            event.post(tap: .cgSessionEventTap)
             event.type = .keyUp
-            event.post(tap: .cghidEventTap)
+            event.post(tap: .cgSessionEventTap)
         }
     }
 
@@ -134,8 +137,11 @@ final class Hands {
         let key = layout[text]
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: key?.code ?? 0, keyDown: true) else { return nil }
         event.flags = key?.shift == true ? flags.union(.maskShift) : key != nil && held & ~1 == 0 ? flags.subtracting(.maskShift) : flags
-        let units = Array(text.utf16)
-        event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        // An event with a text of its own is no shortcut for an app.
+        if key == nil || held & ~1 == 0 {
+            let units = Array(text.utf16)
+            event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        }
         return event
     }
 

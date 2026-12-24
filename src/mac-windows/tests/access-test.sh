@@ -78,6 +78,14 @@ expect "any other command: nothing runs" "$old $old" "$(vm id) $(vm "cat /etc/pa
 for asked in "leave x inf" "app Safari" "apps" "session /tmp/x y" ""; do
   expect "only what the VM needs, so not [${asked%% *}]" "mac-windows: A VM can't ask its own Mac for that." "$(vm "/bin/bash x/serve 1 $asked")"
 done
+# An app's window for a VM on another Mac. macOS keeps an answer with the app's path.
+place="$HOME/Library/Caches/org.omacvm.mac-windows/OmacVM Mac Windows.app/Contents/MacOS/omacvm-mac-window"
+serve() { bash "$support/mac-windows/serve" 1 app "Text Edit" 2>&1; }
+expect "an app's window" "<app><Text Edit>" "$(serve)"
+expect "it runs from its own place" yes "$(cmp -s "$helper/omacvm-mac-window" "$place" && echo yes)"
+echo "# newer" >>"$helper/omacvm-mac-window"
+expect "a newer one takes the same place" "<app><Text Edit> yes" "$(serve) $(cmp -s "$helper/omacvm-mac-window" "$place" && echo yes)"
+expect "and nothing is left over" "" "$(ls "$HOME/Library/Caches/org.omacvm.mac-windows" | grep '^new\.')"
 expect "no command: no shell" "$old" "$(vm </dev/null)"
 expect "no files" "no" "$(sftp -F "$t/out/config" -o HostName=127.0.0.1 -o Port="$port" -b - omacvm-this-mac <<<ls >/dev/null 2>&1 && echo yes || echo no)"
 forward=$(vm -o ExitOnForwardFailure=yes -R 0:127.0.0.1:1 "/bin/bash x/serve 1 simulators" || true)

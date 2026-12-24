@@ -60,13 +60,13 @@ func streamApp(_ name: String) -> Never {
     NSApplication.shared.setActivationPolicy(.accessory)
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     if session?["CGSSessionScreenIsLocked"] as? Bool == true { end("The Mac's screen is locked. Unlock it, then try again.") }
-    let missing = MacApp.missing()
-    if !missing.isEmpty {
-        MacApp.ask()
-        // macOS takes the wish down only while the app runs.
-        sleep(2)
-        end("The Mac needs permission once. On its screen, open System Settings > Privacy & Security and switch on OmacVM Mac Windows in \(missing.joined(separator: " and in ")). Then try again.")
-    }
+    do {
+        if let missing = try MacApp.missing(for: name) {
+            // macOS takes our wish down only while the app runs.
+            sleep(2)
+            end(missing)
+        }
+    } catch { end("\(error)") }
     Task { @MainActor in
         do {
             let app = try await MacApp.open(name)

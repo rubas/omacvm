@@ -44,20 +44,32 @@ final class MacApp: Source, @unchecked Sendable {
 
     // MARK: Opening
 
-    /// What this Mac still has to allow, in the words of its System Settings.
-    static func missing() -> [String] {
-        var lists: [String] = []
-        if !CGPreflightScreenCaptureAccess() { lists.append("Screen & System Audio Recording") }
-        if !AXIsProcessTrusted() {
-            lists.append(ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? "Device Control and Data Access" : "Accessibility")
-        }
-        return lists
+    /// The option of macOS 27.3 that asks for one app, as a person can allow only some of
+    /// them there. Looked up, as an older Xcode doesn't know it.
+    private static let target = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "kAXTrustedCheckOptionTargetBundleIdentifier")
+        .map { $0.load(as: CFString.self) }
+
+    private static func controls(_ app: URL, ask: Bool = false) -> Bool {
+        var options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as CFString: ask as CFTypeRef]
+        if let target, let id = Bundle(url: app)?.bundleIdentifier { options[target] = id as CFString }
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
     }
 
-    /// Puts this app into the lists, switched off. macOS asks the person at the Mac.
-    static func ask() {
+    /// What the person at this Mac still has to allow, or nil.
+    static func missing(for name: String) throws -> String? {
+        let app = try find(name), title = app.deletingPathExtension().lastPathComponent
+        var steps: [String] = []
+        if !CGPreflightScreenCaptureAccess() { steps.append("Switch on OmacVM Mac Windows in Screen & System Audio Recording.") }
+        if !controls(app) {
+            steps.append(target != nil ? "In System & App Protection Override, add \(title) to the apps of OmacVM Mac Windows."
+                : "Switch on OmacVM Mac Windows in \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? "Device Control and Data Access" : "Accessibility").")
+        }
+        guard !steps.isEmpty else { return nil }
+        // Puts us into the lists. macOS shows its dialogs for that, so only the first time,
+        // and not for each app that this Mac doesn't let us control.
         if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
-        if !AXIsProcessTrusted() { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) }
+        if !AXIsProcessTrusted() { _ = controls(app, ask: true) }
+        return "The Mac doesn't allow \(title) here yet. On its screen, open System Settings > Privacy & Security. \(steps.joined(separator: " ")) Then try again."
     }
 
     @MainActor
@@ -223,13 +235,31 @@ final class MacApp: Source, @unchecked Sendable {
         case .motion: hands.run { hands.move(at) }
         case .button:
             let (button, down) = (try fields.next(UInt8.self), try fields.next(UInt8.self) != 0)
-            hands.run { hands.press(button, down: down, at) }
+            hands.run { [self] in
+                if chosen, button == 0, down { openMenu(CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)) }
+                hands.press(button, down: down, at)
+            }
         case .scroll:
             let by = CGVector(dx: try fields.distance() * frame.width, dy: try fields.distance() * frame.height)
             let phase = try fields.next(UInt8.self)
             hands.run { hands.scroll(by, phase: phase, at) }
         default: break // a Mac has no touch screen
         }
+    }
+
+    /// This Mac lets us control only the apps that a person chose. The menu bar isn't one of
+    /// them, so macOS keeps our clicks from it, and the app has to open the menu itself.
+    private let chosen = !CGPreflightPostEventAccess()
+
+    private func openMenu(_ at: CGPoint) {
+        guard let bar = attribute(element, kAXMenuBarAttribute).map({ $0 as! AXUIElement }), at.y < place(of: bar).height,
+              let menu = (attribute(bar, kAXChildrenAttribute) as? [AXUIElement])?.first(where: {
+                  let title = place(of: $0).offsetBy(dx: -place(of: bar).minX, dy: 0)
+                  return title.minX <= at.x && at.x < title.maxX
+              }) else { return }
+        // The app answers only when the menu closes again.
+        AXUIElementSetMessagingTimeout(menu, 0.1)
+        AXUIElementPerformAction(menu, kAXPressAction as CFString)
     }
 
     func type(_ text: Data) {

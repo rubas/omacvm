@@ -56,5 +56,18 @@ if [[ ! -x $helper ]]; then
   find "$cache" -mindepth 1 -maxdepth 1 -mtime +30 -exec rm -rf -- {} +
 fi
 touch "$cache/$digest"
+if [[ $1 == app ]]; then
+  # macOS keeps the answer to one of its questions with the app's path, so an app's
+  # window always starts from the same one.
+  app="$cache/OmacVM Mac Windows.app"
+  if ! cmp -s "$helper" "$app/Contents/MacOS/omacvm-mac-window"; then
+    new=$(mktemp -d "$cache/new.XXXXXX")
+    cp -R "$cache/$digest/OmacVM Mac Windows.app" "$new"
+    rm -rf -- "${app:?}"
+    mv "$new/OmacVM Mac Windows.app" "$app"
+    rmdir "$new"
+  fi
+  helper="$app/Contents/MacOS/omacvm-mac-window"
+fi
 case $here in "$cache"/*) touch "$here" ;; esac
 exec "$helper" "$@"
