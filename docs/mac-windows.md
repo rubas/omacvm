@@ -69,15 +69,33 @@ the last one first. In a terminal, `omacvm-mac open app Safari` opens Safari,
 The user that `ssh` logs in as must be logged in at that Mac's screen and the
 screen must not be locked. A Mac without a monitor works.
 
-Once per Mac, the first app you open asks for two permissions on that Mac's
-own screen. They let the helper see that Mac's screen and use its pointer and
-keyboard. Any program running there as the same user could use them through
-the helper. Under **System Settings > Privacy & Security**, switch on
-**OmacVM Mac Windows** in "Screen & System Audio Recording" and in "Device
-Control and Data Access" ("Accessibility" before macOS 27). Then open the app
-again. Switch them off in the same two lists when you no longer need them.
-macOS may ask once more whether it may record the screen. It can ask again
-about once a month. Simulators need none of this.
+Once per Mac, the first app you open needs two permissions on that Mac's own
+screen. They let **OmacVM Mac Windows** see that Mac's screen and use its
+pointer and keyboard. Any program running there as the same user could use them
+through it. Grant both under **System Settings > Privacy & Security**.
+
+1. Switch on OmacVM Mac Windows in "Screen & System Audio Recording". One
+   switch covers all apps.
+2. Let it control apps. On macOS 27.3 or newer, open "System & App Protection
+   Override" and pick one of two options for OmacVM Mac Windows. "Override
+   System Protections" allows every app. "Choose Apps" allows only the apps you
+   add there and set to "Always". On macOS 27 before 27.3, switch on OmacVM Mac
+   Windows in "Device Control and Data Access". Before macOS 27, use
+   "Accessibility". Both older lists use one switch for every app.
+
+We recommend "Override System Protections". Everything works with it. With
+"Choose Apps", clicks, keys, scrolling, menus, copy and paste work in the apps
+you add. But macOS draws its dialogs for opening and saving files in another
+program and ignores clicks and keys from OmacVM there. From Omarchy, you can't
+save a new document or answer whether to keep it. A window gets stuck at the
+first save prompt because those dialogs work only at the Mac itself. It's fine
+for apps like a browser but bad for apps that save files.
+
+At first start, macOS also asks in a dialog whether OmacVM Mac Windows may
+"bypass the system private window picker". Click Allow. Then open the app in
+Omarchy again. That dialog can come back about once a month. You can take the
+permissions back in the same two lists when you no longer need them. Simulators
+need none of this.
 
 The app gets a display of its own on the Mac that exists only in memory, at
 the exact size and sharpness of the window in Omarchy. The Mac's menu bar is
@@ -97,6 +115,11 @@ the Mac. Text you copy goes both ways.
   a second time without an answer leaves the app open on the Mac. When the
   app's last window closes, the window in Omarchy goes too. An app that wasn't
   running before quits.
+- Open and Save dialogs ignore your clicks and keys when you use "Choose Apps"
+  because macOS draws them in another program. From Omarchy, you can't save a
+  new document or answer whether to keep it. Answer the dialog at the Mac
+  itself or switch OmacVM Mac Windows to "Override System Protections" in
+  "System & App Protection Override".
 - When the connection breaks, the window says so and tries again on its own.
   The simulator waits 10 minutes with its apps open. A Mac app stays open on
   the Mac.

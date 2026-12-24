@@ -60,10 +60,11 @@ final class MacApp: Source, @unchecked Sendable {
     static func missing(for name: String) throws -> String? {
         let app = try find(name), title = app.deletingPathExtension().lastPathComponent
         var steps: [String] = []
-        if !CGPreflightScreenCaptureAccess() { steps.append("Switch on OmacVM Mac Windows in Screen & System Audio Recording.") }
+        if !CGPreflightScreenCaptureAccess() { steps.append("Switch on OmacVM Mac Windows in \"Screen & System Audio Recording\".") }
         if !controls(app) {
-            steps.append(target != nil ? "In System & App Protection Override, add \(title) to the apps of OmacVM Mac Windows."
-                : "Switch on OmacVM Mac Windows in \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? "Device Control and Data Access" : "Accessibility").")
+            steps.append(target != nil
+                ? "In \"System & App Protection Override\", set OmacVM Mac Windows to \"Override System Protections\" to allow every app. To allow only \(title), add it under \"Choose Apps\" and set it to \"Always\"."
+                : "Switch on OmacVM Mac Windows in \"\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? "Device Control and Data Access" : "Accessibility")\".")
         }
         guard !steps.isEmpty else { return nil }
         // Puts us into the lists. macOS shows its dialogs for that, so only the first time,
