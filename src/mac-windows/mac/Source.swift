@@ -153,6 +153,7 @@ func feed(_ text: Data, to command: String, _ arguments: String...) {
     run.arguments = arguments
     let pipe = Pipe()
     run.standardInput = pipe
+    run.standardOutput = FileHandle.nullDevice // ours is the connection to the VM
     guard (try? run.run()) != nil else { return }
     try? pipe.fileHandleForWriting.write(contentsOf: text)
     try? pipe.fileHandleForWriting.close()

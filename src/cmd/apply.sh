@@ -468,24 +468,26 @@ else
   if on touch-id; then log "Touch ID: not set up (it needs the VM by name and the Bridge token: not --ip, not --no-token)"; fi
 fi
 # Mac windows: this Mac's own simulators for the VM, over ssh with a key that can
-# only run their helper (mac-windows/mac/access.sh). Not possible here: the VM can
-# still use another Mac, and nothing of this is an error.
+# only run their helper (mac-windows/mac/access.sh). The VM can still use another Mac
+# without it, so nothing here ends apply.
 MW_WHY=""
 mw_access() { "$R/src/mac-windows/mac/access.sh" "$1" "$(vm_key_file "$TYPE" "$VM")" "${@:2}"; }
-if (( TOKEN && NAMED )) && on mac-windows; then
-  (( ! NEWKEY )) || mw_access off
-  mw=$(mktemp -d -t omacvm-mac-windows)
-  MW_WHY=$(mw_access on "$mw" 2>&1) || MW_WHY=${MW_WHY:-the key for them could not be made}
-  vm_mac_windows() {   # root's, for the desktop user to read; without a config, nothing stays there
-    COPYFILE_DISABLE=1 tar --no-xattrs -C "$mw" -cf - . |
-      gssh "$IP" "set -e; d=/etc/omacvm/mac-windows; g=\$(id -g '$U')
-        install -d -m755 /etc/omacvm; rm -rf \$d; install -d -m700 \$d
-        tar --no-same-owner --no-overwrite-dir -C \$d -xf -
-        if [ -s \$d/config ]; then chown \"root:\$g\" \$d \$d/*; chmod 640 \$d/*; chmod 750 \$d; else rm -rf \$d; fi"
-  }
-  vm_again "the key for this Mac's simulators" vm_mac_windows || { rm -rf -- "${mw:?}"; vm_die "The key for this Mac's simulators"; }
-  rm -rf -- "${mw:?}"
-fi
+vm_mac_windows() {   # DIR: root's, for the desktop user to read; without a config, nothing stays there
+  COPYFILE_DISABLE=1 tar --no-xattrs -C "$1" -cf - . |
+    gssh "$IP" "set -e; d=/etc/omacvm/mac-windows; g=\$(id -g '$U')
+      install -d -m755 /etc/omacvm; rm -rf \$d; install -d -m700 \$d
+      tar --no-same-owner --no-overwrite-dir -C \$d -xf -
+      if [ -s \$d/config ]; then chown \"root:\$g\" \$d \$d/*; chmod 640 \$d/*; chmod 750 \$d; else rm -rf \$d; fi"
+}
+mac_windows_on() {
+  local dir
+  (( TOKEN && NAMED )) || return 0
+  if (( NEWKEY )); then mw_access off || true; fi
+  dir=$(mktemp -d -t omacvm-mac-windows)
+  MW_WHY=$(mw_access on "$dir" 2>&1) || MW_WHY=${MW_WHY:-the key for them could not be made}
+  vm_again "the key for this Mac's simulators" vm_mac_windows "$dir" || MW_WHY="their key did not get into the VM"
+  rm -rf -- "${dir:?}"
+}
 step copy "OmacVM into the VM"
 log "OmacVM -> $IP:/usr/local/share/omacvm"
 # Unpacked beside the one there; swapped in only once it is all there. The
@@ -714,7 +716,6 @@ what_failed() {
 }
 if ! guest_install "${FV[@]}" 2>&1 | tee "$GI_LOG"; then
   what_failed
-  if (( NAMED )) && [[ ${PREV[$(feature_index mac-windows)]} != on ]]; then mw_access off; fi
   if (( TRANSACTION )) && [[ -n $had ]] && gssh "$IP" "test -d $S.old" < /dev/null; then
     step rollback "back to what '$VM' had"
     log "the VM side failed: back to the OmacVM and the features '$VM' had"
@@ -724,6 +725,8 @@ if ! guest_install "${FV[@]}" 2>&1 | tee "$GI_LOG"; then
     # A repair of the same version changed only those parts: only they go back.
     GI_ARGS=""; [[ -n $ONLY ]] && GI_ARGS=" --only $ONLY"
     guest_install "${PREV[@]}" || die "the VM side failed, and going back failed too: run omacvm apply --vm \"$VM\" again"
+    # Its part takes the VM's key along when it is switched off.
+    if [[ ${PREV[$(feature_index mac-windows)]} == on ]]; then mac_windows_on; fi
     if [[ $had != "$now" ]]; then
       echo "omacvm apply: rolled back: ${OMA_FAILED:+$OMA_FAILED; }'$VM' has OmacVM $had and its features again; this Mac keeps OmacVM $now. To go on: turn off or repair what failed, or omacvm apply --vm \"$VM\" again" >&2
     else
@@ -735,8 +738,9 @@ if ! guest_install "${FV[@]}" 2>&1 | tee "$GI_LOG"; then
   die "the VM side failed${OMA_FAILED:+: $OMA_FAILED}"
 fi
 gssh "$IP" "rm -rf $S.old" < /dev/null || true
-# The Mac's side only now, as a VM that goes back to what it had needs it. The VM's went with its part.
-if (( NAMED )) && ! on mac-windows; then mw_access off; fi
+# Only now, as a VM that went back to what it had would still need it, or never had it.
+if on mac-windows; then mac_windows_on
+elif (( NAMED )); then mw_access off || info "Mac windows: the VM's key is still in ~/.ssh/authorized_keys on this Mac"; fi
 # What the VM frees goes back to the Mac: fewer update snapshots (once), the
 # cleaner, a trim (guest/disk-space.sh, up to about a minute). Only after
 # the VM side worked, as update snapshots are the way back to a system that

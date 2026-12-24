@@ -63,7 +63,9 @@ case ${1:-} in
     had=$([[ -f $ICON ]] && echo yes || true)
     # An open window would stay connected to the Mac.
     for process in /proc/[0-9]*; do
-      [[ $(readlink "$process/exe" 2>/dev/null) != "$WINDOW" ]] || kill "${process#/proc/}" 2>/dev/null || true
+      exe=$(readlink "$process/exe" 2>/dev/null) || continue
+      # The kernel adds that when an update replaced the file.
+      [[ ${exe% (deleted)} != "$WINDOW" ]] || kill "${process#/proc/}" 2>/dev/null || true
     done
     rm -f "$WINDOW" "$INFO" "$BIN/omacvm-mac" "$ENTRY" "$ICON" "$HOOK"
     rm -rf -- "${OWN:?}"

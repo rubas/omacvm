@@ -25,9 +25,14 @@ echo 0000 >"$W.build"
 expect "an older window: needed" needed "$(state)"
 "$I" on >/dev/null
 expect "and built again" ok "$(state)"
+# A window that is open while an update replaces its program.
+cp "$W" "$t/window"; rm "$W"; cp "$(type -P sleep)" "$W"; "$W" 60 & open=$!
+mv "$t/window" "$W"
 mkdir -p "$t/root/etc/omacvm/mac-windows"; echo key >"$t/root/etc/omacvm/mac-windows/key"
 "$I" off
 expect "off: status off" off "$(state)"
+rc=0; wait "$open" 2>/dev/null || rc=$?
+expect "off: an open window ends, also one from before an update" 143 "$rc"
 expect "off: nothing left, the key neither" "" "$(find "$t/root" ! -type d)"
 expect "off again: silent" "" "$("$I" off 2>&1)"
 printf '#!/bin/sh\n' >"$t/bin/mac"; chmod +x "$t/bin/mac"

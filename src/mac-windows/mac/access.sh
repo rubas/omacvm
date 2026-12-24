@@ -32,7 +32,13 @@ write() {
   mv -f "$to.omacvm" "$to"
 }
 
+readable() { [[ ! -e $allowed || -r $allowed ]] || { echo "$allowed can't be read" >&2; exit 1; }; }
+
 off() {
+  local keys=("$key") one
+  [[ -n $vm ]] || keys=("$HOME/Library/Application Support"/omacvm{,-test}/vm-keys/*.mac-windows)
+  # A VM that never had a key has no line either.
+  for one in "${keys[@]}"; do [[ ! -e $one ]] || readable; done
   ! has || write
   if [[ -n $vm ]]; then
     rm -f "$key" "$key.pub"
@@ -47,11 +53,11 @@ off() {
 
 cannot() { off; echo "$1" >&2; exit 3; }
 
-if [[ -e $allowed && ! -r $allowed ]]; then echo "$allowed can't be read" >&2; exit 1; fi
 case ${1:-} in
   on)
     : "${vm:?KEY}"
     out=${3:?DIR}
+    readable
     xcrun --find simctl >/dev/null 2>&1 || cannot "this Mac has no Xcode, which brings the simulators"
     # From the ssh server itself, as it makes its keys when somebody connects first.
     host=$(ssh-keyscan -T 5 -t ed25519 127.0.0.1 2>/dev/null | sed -n 's/^127\.0\.0\.1 ssh-ed25519 /ssh-ed25519 /p' | head -n 1) || host=""

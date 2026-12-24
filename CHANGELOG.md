@@ -5,6 +5,12 @@ in more words.
 
 ## Unreleased
 
+- **iPhone simulators as windows in Omarchy** (experimental, off by default). Open the iPhone, iPad
+  and Apple Watch simulators of this Mac or another Mac with Xcode as regular windows in Omarchy.
+  They show at full sharpness without opening an app on the Mac. Touch, scroll, keyboard, text
+  clipboard, screenshots and rotation work in the window. There is no sound yet. Turn on Remote
+  Login on the Mac, run `omacvm enable mac-windows` or use the control centre and restart the VM
+  once unless you use the fast network ([docs/mac-windows.md](docs/mac-windows.md)).
 - **Keys show sooner in Chromium, Chrome and Brave while a page moves.** Chromium-based browsers in the
   VM now keep one finished frame waiting instead of two, so on a page that animates a key reaches the
   screen about 10 ms sooner at 120 Hz (46 ms instead of 56 to the frame in a test VM). OmacVM puts

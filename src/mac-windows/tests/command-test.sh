@@ -55,15 +55,15 @@ expect() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: wanted 
 says() { rm -f "$t/notes"; "$M" "$@" >/dev/null 2>&1 || true; cat "$t/notes" 2>/dev/null || true; }
 wait_for() { for _ in {1..50}; do [[ -s $1 ]] && return; sleep 0.05; done; }
 
-expect "no Mac: says how to name one" "No Mac is set up for the simulators. Name the one with Xcode: omacvm-mac use HOST" "$(says open simulator)"
+expect "no Mac: says how to name one" "No Mac is set up for simulators. Run omacvm-mac use HOST to pick one." "$(says open simulator)"
 expect "no answer: says why that may be" "asleep does not answer. It may be asleep, or its Remote Login is off." "$(says use asleep)"
 expect "a login that is refused" "stranger does not let this VM in. Check that this works in a terminal: ssh stranger" "$(says use stranger)"
 expect "a name that ssh does not know" "There is no Mac called nowhere. Check ~/.ssh/config, or name another one: omacvm-mac use HOST" "$(says use nowhere)"
 expect "a Mac that did not answer is not kept" "" "$(ls "$XDG_CONFIG_HOME/omacvm/mac-windows" 2>/dev/null)"
 expect "the first use copies the helper over" "Preparing studio for the simulators…
-The simulators come from studio now." "$(says use studio)"
+Using simulators from studio." "$(says use studio)"
 expect "the copy is complete" "serve" "$(ls "$t/mac/Library/Caches/org.omacvm.mac-windows/"source-*)"
-expect "a second use doesn't copy" "The simulators come from studio now." "$(says use studio)"
+expect "a second use doesn't copy" "Using simulators from studio." "$(says use studio)"
 expect "ssh never asks and never waits long" "1" "$(grep -c 'BatchMode=yes' <(sort -u "$t/ssh-options"))"
 
 expect "the list: name, system, and what tells twins apart" "iPhone 17 iOS 27.3, running, AAAA
@@ -106,21 +106,21 @@ wait_for "$t/windows"
 expect "from the launcher without a Mac: asks for it, then opens" "studio BBBB-2" "$(awk -F'|' '{ print $8, $(NF - 1) }' "$t/windows")"
 expect "and asks the Mac for its list only once" 1 "$(tail -n 1 "$t/served" | grep -c simulators)"
 
-expect "a name that isn't there" "studio has no simulator \"iPhone 3G\". The list: omacvm-mac simulators" "$(says open simulator "iPhone 3G")"
+expect "a name that isn't there" "studio has no simulator \"iPhone 3G\". Run omacvm-mac simulators to see the list." "$(says open simulator "iPhone 3G")"
 touch "$t/broken"
 expect "what the helper says reaches the person" "studio: This Mac has no Xcode, which brings the simulators." "$(says simulators)"
 rm "$t/broken"
 
-expect "use this without a way in" "The Mac of this VM does not let it in. It needs Xcode and Remote Login. Then, on the Mac: omacvm apply" "$(says use this)"
+expect "use this without a way in" "This VM's Mac is not set up for simulators. Make sure Xcode is installed and Remote Login is on. Then run omacvm apply on the Mac." "$(says use this)"
 printf 'Host omacvm-this-mac\n' >"$t/own/config"; : >"$t/ssh-options"
-expect "the VM's own Mac" "The simulators come from the Mac of this VM now." "$(says use this)"
+expect "the VM's own Mac" "Using simulators from this VM's Mac." "$(says use this)"
 "$M" simulators >/dev/null
 says use studio >/dev/null; : >"$t/ssh-options"; says use studio >/dev/null
 expect "another Mac again: nothing of that stays" "" "$(grep -E -- '^-F|HostName' "$t/ssh-options" || true)"
 rm "$XDG_CONFIG_HOME/omacvm/mac-windows/host"; "$M" simulators >/dev/null
 expect "it is asked with the VM's own key, over the VM's link" "-F $t/own/config HostName" "$(grep -- '^-F' "$t/ssh-options") $(grep -o HostName "$t/ssh-options")"
 
-for _ in 1 2 3; do echo "-----PNG-----" | OMARCHY_SCREENSHOT_DIR=$t/pictures "$M" --save "iPhone 17 (Dave's)"; done
+for _ in 1 2 3; do echo "-----PNG-----" | OMARCHY_SCREENSHOT_DIR=$t/pictures "$M" --save "iPhone 17 (Dave's)" & done; wait
 expect "screenshots go where Omarchy's go, and none replaces another" "3 iphone-17-dave-s" \
   "$(find "$t/pictures" -name '*.png' | wc -l | tr -d ' ') $(ls "$t/pictures" | sed -E 's/^screenshot-[0-9-]+_[0-9]{2}-[0-9]{2}-[0-9]{2}-//; s/(-2)*\.png$//' | sort -u)"
 rc=0; "$M" nonsense >/dev/null 2>&1 || rc=$?

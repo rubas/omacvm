@@ -12,9 +12,9 @@ omacvm-mac simulators              the simulators of the Mac
 omacvm-mac use HOST                the Mac with Xcode: a name or address that ssh knows
 omacvm-mac use this                the Mac that this VM runs on
 
-In the window: right click for the menu. Ctrl+Shift with H is the Home button, with
-L the side button, with S a screenshot, and with Left or Right it turns the device.
-Alt and a drag pinches.
+In the window: right-click for the menu, or hold Alt and drag to pinch.
+Ctrl+Shift+H Home, Ctrl+Shift+L side button, Ctrl+Shift+S screenshot,
+Ctrl+Shift+Left or Right turn the device.
 EOF
 }
 
@@ -85,7 +85,7 @@ ask_mac() {
   if (( status )); then
     log=$(sed -n 's/^mac-windows: //p; t; $p' "$log"; rm -f "$log")
     case $status:$log in
-      124:*) die "$name takes too long to answer. It may be very busy. Try again in a minute." ;;
+      124:*) die "$name took too long to answer. It may be busy. Try again in a minute." ;;
       255:*"Permission denied"*|255:*"verification failed"*) die "$name does not let this VM in. Check that this works in a terminal: ssh $host" ;;
       255:*"not resolve"*) die "There is no Mac called $host. Check ~/.ssh/config, or name another one: omacvm-mac use HOST" ;;
       255:*) die "$name does not answer. It may be asleep, or its Remote Login is off." ;;
@@ -158,7 +158,7 @@ open_simulator() {
 choose() {
   local list picked line rows=()
   if [[ -z $host ]]; then
-    picked=$(omarchy-menu-input "Which Mac has Xcode? Its name in ssh" --width 460) || exit 0
+    picked=$(omarchy-menu-input "Which Mac has Xcode? Enter its ssh host name" --width 460) || exit 0
     [[ -n $picked ]] || exit 0
     use "$picked"
   fi
@@ -197,8 +197,8 @@ save() {
   folder=${OMARCHY_SCREENSHOT_DIR:-${OMASNAP_SCREENSHOT_DIR:-$(xdg-user-dir PICTURES 2>/dev/null || echo ~/Pictures)/Screenshots}}
   file=$folder/screenshot-$(date +%Y-%m-%d_%H-%M-%S)-$(tr -cs 'a-zA-Z0-9\n' - <<<"${1,,}" | sed 's/^-*//; s/-*$//')
   mkdir -p "$folder"
-  # Two in one second are two files.
-  while [[ -e $file.png ]]; do file+=-2; done
+  # Two in one second are two files, also when they are saved at the same time.
+  while ! (set -C; : >"$file.png") 2>/dev/null && [[ -e $file.png ]]; do file+=-2; done
   file+=.png
   cat >"$file"
   if wl-copy --type image/png <"$file"; then copied=" and copied"; fi
@@ -209,7 +209,7 @@ save() {
 
 case "${1:-} ${2:-}" in
   "open simulator"|"simulators "|"--connect "*)
-    [[ -n $host ]] || die "No Mac is set up for the simulators. Name the one with Xcode: omacvm-mac use HOST" ;;
+    [[ -n $host ]] || die "No Mac is set up for simulators. Run omacvm-mac use HOST to pick one." ;;
 esac
 case "${1:-} ${2:-}" in
   "open simulator")
@@ -217,14 +217,14 @@ case "${1:-} ${2:-}" in
     wanted=${*:3}
     if [[ -z $wanted ]]; then line=${list%%$'\n'*}
     else line=$(awk -F'\t' -v want="${wanted,,}" 'tolower($2) == want || tolower($1) == want { print; exit }' <<<"$list"); fi
-    [[ -n $line ]] || die "$name has no simulator \"$wanted\". The list: omacvm-mac simulators"
+    [[ -n $line ]] || die "$name has no simulator \"$wanted\". Run omacvm-mac simulators to see the list."
     open_simulator "$line" ;;
   "choose simulator") choose ;;
   "simulators ") simulators | awk -F'\t' '{ printf "%-34s %s\n", $2, $3 }' ;;
   "use this") rm -f "$conf/host"
-    [[ -r $own/config ]] || die "The Mac of this VM does not let it in. It needs Xcode and Remote Login. Then, on the Mac: omacvm apply"
-    say "The simulators come from the Mac of this VM now." ;;
-  "use "?*) use "$2"; say "The simulators come from $2 now." ;;
+    [[ -r $own/config ]] || die "This VM's Mac is not set up for simulators. Make sure Xcode is installed and Remote Login is on. Then run omacvm apply on the Mac."
+    say "Using simulators from this VM's Mac." ;;
+  "use "?*) use "$2"; say "Using simulators from $2." ;;
   # Not on_mac, as the window ends the ssh and not a shell around it.
   "--connect "?*) exec ssh "${connection[@]}" "$host" "$(helper simulator "$2")" ;;
   "--menu "*) menu "$2" ;;

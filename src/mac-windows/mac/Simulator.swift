@@ -25,17 +25,27 @@ final class Simulator {
     private let queue = DispatchQueue(label: "mac-windows.screen", qos: .userInteractive)
     private let lock = NSLock()
     private var surface: IOSurfaceRef?
+    let input: SimulatorInput
 
     /// Starts the device when it does not run yet.
     init(udid: String) throws {
         let device = try Self.device(udid)
-        try Self.start(device)
+        let started = try Self.start(device)
+        var input = try SimulatorInput(device)
+        if input.lost, started {
+            // Nobody has an app open in there yet, so its input can start anew.
+            try input.letGo(device)
+            try simctl("spawn", udid, "launchctl", "kickstart", "-k", "user/foreground/com.apple.backboardd")
+            input = try SimulatorInput(device)
+        }
+        self.input = input
         let type = device.deviceType.map { unsafeBitCast($0 as AnyObject, to: MWSimDeviceType.self) }
         guard let io = device.io, let descriptor = Self.screen(of: io) else { throw WireError("the simulator \(udid) has no screen") }
         (self.udid, self.device, self.descriptor) = (udid, device, descriptor)
         name = device.name ?? "Simulator"
         scale = Double(type?.mainScreenScale ?? 3)
         size = descriptor.displaySize
+        input.points = CGSize(width: size.width / scale, height: size.height / scale)
         surface = Self.surface(descriptor.framebufferSurface)
     }
 
@@ -79,9 +89,14 @@ final class Simulator {
         [2: 2, 3: 1, 4: 3][Self.properties(of: descriptor)?.uiOrientation ?? 0] ?? 0
     }
 
-    func input() throws -> SimulatorInput { try SimulatorInput(device: device, points: CGSize(width: size.width / scale, height: size.height / scale)) }
-
-    func copy(_ text: Data) { feed(text, to: "/usr/bin/xcrun", "simctl", "pbcopy", udid) }
+    /// While Xcode 27's Device Hub is open, simctl reports success and changes
+    /// nothing. devicectl works then, but older versions of Xcode lack it.
+    func copy(_ text: Data) {
+        feed(text, to: "/usr/bin/xcrun", "simctl", "pbcopy", udid)
+        if clipboard() != String(decoding: text, as: UTF8.self) {
+            feed(text, to: "/usr/bin/xcrun", "devicectl", "device", "pasteboard", "copy", "--quiet", "--device", udid)
+        }
+    }
 
     func clipboard() -> String? { (try? simctl("pbpaste", udid)).map { String(decoding: $0, as: UTF8.self) } }
 
@@ -117,7 +132,7 @@ final class Simulator {
 
     private static func device(_ udid: String) throws -> MWSimDevice {
         guard dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW) != nil,
-              let contextClass = NSClassFromString("SimServiceContext") else { throw WireError("no Xcode on this Mac: CoreSimulator is missing") }
+              let contextClass = NSClassFromString("SimServiceContext") else { throw WireError("Xcode is missing on this Mac, or its simulator support is not installed.") }
         let shared = unsafeBitCast(contextClass as AnyObject, to: MWSimServiceContextClass.self)
         let context = unsafeBitCast(try shared.sharedServiceContext(forDeveloperDir: developerDir) as AnyObject, to: MWSimServiceContext.self)
         let set = unsafeBitCast(try context.defaultDeviceSet() as AnyObject, to: MWSimDeviceSet.self)
@@ -125,7 +140,7 @@ final class Simulator {
             let device = unsafeBitCast(element as AnyObject, to: MWSimDevice.self)
             if device.udid?.uuidString == udid { return device }
         }
-        throw WireError("no simulator \(udid)")
+        throw WireError("Could not find simulator \(udid) on this Mac.")
     }
 
     /// The first screen of the device itself, not a port for an external display.
@@ -149,15 +164,17 @@ final class Simulator {
         return unsafeBitCast(value as AnyObject, to: IOSurfaceRef.self)
     }
 
-    /// Boots a device and marks it as ours. One that runs already stays whose it is.
-    private static func start(_ device: MWSimDevice) throws {
+    /// Boots a device and marks it as ours. One that runs already stays whose it is,
+    /// and returns false.
+    private static func start(_ device: MWSimDevice) throws -> Bool {
         guard let udid = device.udid?.uuidString else { throw WireError("the simulator is gone") }
         for _ in 0..<60 where device.stateString == "Shutting Down" { usleep(500_000) }
-        if device.stateString == "Booted" { return }
+        if device.stateString == "Booted" { return false }
         note("Starting \(device.name ?? "the simulator")…")
         try simctl("boot", udid, setting: ["SIMCTL_CHILD_" + ours: "1"])
         for _ in 0..<120 where device.stateString != "Booted" { usleep(500_000) }
-        guard device.stateString == "Booted" else { throw WireError("\(device.name ?? "The simulator") does not start") }
+        guard device.stateString == "Booted" else { throw WireError("\(device.name ?? "The simulator") did not start in time.") }
+        return true
     }
 
     /// Shuts a device down that this helper started, once nobody has streamed it
@@ -248,14 +265,14 @@ extension Simulator {
     final class Stream: Source {
         private let simulator: Simulator
         private let device: SimulatorInput
-        private var reshaped: () -> Void = {}
+        private var reshaped: () -> Void = {}, gone: (String) -> Void = { _ in }
         private var kept: String?, typed = 0 // both on the device's queue
         private(set) var hello: Hello
         let title: String
 
-        init(_ simulator: Simulator) throws {
+        init(_ simulator: Simulator) {
             self.simulator = simulator
-            device = try simulator.input()
+            device = simulator.input
             title = simulator.name
             device.turn = simulator.quarters
             hello = Hello(width: UInt32(simulator.size.width), height: UInt32(simulator.size.height), scale: Float32(simulator.scale),
@@ -263,7 +280,7 @@ extension Simulator {
         }
 
         func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void, gone: @escaping (String) -> Void) {
-            self.reshaped = reshaped
+            (self.reshaped, self.gone) = (reshaped, gone)
             simulator.start(changed: changed, gone: { [title] in gone("\(title) was shut down on the Mac.") })
         }
 
@@ -271,17 +288,24 @@ extension Simulator {
         func screenshot() throws -> Data { try simulator.screenshot() }
 
         func input(_ type: FromGuest, _ fields: inout Fields) throws {
+            if device.lost, type != .modifiers {
+                return gone("\(title) ignores input because Xcode's Device Hub has it open on the Mac. Shut it down in Device Hub and try again.")
+            }
             switch type {
             case .touch:
                 let (x, y) = (try fields.fraction(), try fields.fraction())
                 let phase = try fields.next(UInt8.self)
+                if phase == 0 { device.after { [self] in putBack() } }
                 let two = try fields.next(UInt8.self) == 2
                 let second = two ? CGPoint(x: try fields.fraction(), y: try fields.fraction()) : nil
                 device.touch(x: x, y: y, second: second, phase: phase)
             case .scroll:
                 device.scroll(x: try fields.fraction(), y: try fields.fraction(), dx: try fields.distance(), dy: try fields.distance(),
                               phase: try fields.next(UInt8.self))
-            case .key: device.key(usage: try fields.next(UInt32.self), modifiers: try fields.next(UInt8.self), down: try fields.next(UInt8.self) != 0)
+            case .key:
+                let (usage, modifiers, down) = (try fields.next(UInt32.self), try fields.next(UInt8.self), try fields.next(UInt8.self) != 0)
+                if modifiers & 8 != 0 { device.after { [self] in putBack() } }
+                device.key(usage: usage, modifiers: modifiers, down: down)
             case .modifiers: device.release(to: try fields.next(UInt8.self))
             default: break // a phone has no pointer
             }
@@ -300,19 +324,22 @@ extension Simulator {
         }
 
         /// Paste is the only way in for a character without a key. What was in the
-        /// clipboard comes back once the person stops typing such characters.
+        /// clipboard comes back once the person stops typing such characters, or before
+        /// they copy, cut or paste.
         func type(_ text: Data) {
             device.after { [self] in
                 if kept == nil { kept = simulator.clipboard() ?? "" }
                 simulator.copy(text)
                 device.paste()
                 typed += 1
-                device.after(1) { [self, typed] in
-                    guard typed == self.typed, let kept else { return }
-                    simulator.copy(Data(kept.utf8))
-                    self.kept = nil
-                }
+                device.after(1) { [self, typed] in if typed == self.typed { putBack() } }
             }
+        }
+
+        private func putBack() {
+            guard let kept else { return }
+            simulator.copy(Data(kept.utf8))
+            self.kept = nil
         }
 
         func copy(_ text: Data) {
@@ -339,16 +366,19 @@ final class SimulatorInput {
     private let mouse: Mouse
     private let keyboard: Keyboard
     private let button: Button
-    private let points: CGSize
+    var points = CGSize(width: 1, height: 1) // of the screen
     private let queue = DispatchQueue(label: "mac-windows.input", qos: .userInteractive)
+    private let sending = DispatchGroup()
+    private var refused = false // a message since `keep` looked, on the queue
+    /// The simulator ignores us, until it starts anew.
+    private(set) var lost = false
     /// Quarter turns to the right that the person sees it with. Changes in `after`.
     var turn: UInt32 = 0
     private var held: UInt8 = 0
     private var edge: UInt32 = 0
     private lazy var drag = ScrollDrag(points: points, queue: queue) { [unowned self] point, down in touch(point, nil, down: down, edge: 0) }
 
-    init(device: MWSimDevice, points: CGSize) throws {
-        self.points = points
+    init(_ device: MWSimDevice) throws {
         // Xcode 27 moved SimulatorKit out of the developer folder.
         let xcode = URL(fileURLWithPath: Simulator.developerDir)
         let paths = [xcode.deletingLastPathComponent().path + "/SharedFrameworks", xcode.path + "/Library/PrivateFrameworks"]
@@ -357,14 +387,44 @@ final class SimulatorInput {
               let keyboard = dlsym(kit, "IndigoHIDMessageForKeyboardArbitrary"),
               let button = dlsym(kit, "IndigoHIDMessageForButton"),
               let kind = dlsym(kit, "IndigoHIDGetKeyboardType"),
-              let made = Self.makeClient(device) else { throw WireError("this Xcode's SimulatorKit takes no input from us") }
+              let made = Self.makeClient(device) else { throw WireError("This Xcode version is not compatible with OmacVM's simulator input.") }
         self.mouse = unsafeBitCast(mouse, to: Mouse.self)
         self.keyboard = unsafeBitCast(keyboard, to: Keyboard.self)
         self.button = unsafeBitCast(button, to: Button.self)
         client = made
         typealias Kind = @convention(c) () -> UInt8
         try? device.setHardwareKeyboardEnabled(true, keyboardType: unsafeBitCast(kind, to: Kind.self)())
+        lost = !keep(device)
     }
+
+    private static let theirs = "com.apple.coredevice.dtuhidd.active", kept = "org.omacvm.mac-windows.input"
+
+    /// Xcode's Device Hub has an input service of its own. Once that starts, the
+    /// simulator cuts off ours unless it has used them, and iOS 27.3 never brings them
+    /// back. So each gets an event that does nothing. Returns whether that was in time.
+    private func keep(_ device: MWSimDevice) -> Bool {
+        func state(_ name: String) -> UInt64 {
+            var state: UInt64 = 0
+            try? device.darwinNotificationGetState(&state, name: name)
+            return state
+        }
+        if state(Self.kept) == 1 { return true }
+        for _ in 0..<100 {
+            refused = false
+            touch(CGPoint(x: 0.5, y: 0.5), nil, down: false, edge: 0)
+            send(keyboard(0xE1, 2))
+            send(button(0, 2, Self.buttonTarget))
+            sending.wait()
+            guard refused else { break }
+            usleep(100_000) // it still starts
+        }
+        guard state(Self.theirs) == 0 else { return false }
+        if refused { note("The simulator took no input yet.") } else { try? device.darwinNotificationSetState(1, name: Self.kept) }
+        return true
+    }
+
+    /// Makes a simulator whose input starts anew ignore that service.
+    func letGo(_ device: MWSimDevice) throws { try device.darwinNotificationSetState(0, name: Self.theirs) }
 
     private static func makeClient(_ device: MWSimDevice) -> MWSimHIDClient? {
         guard let type = NSClassFromString("SimulatorKit.SimDeviceLegacyHIDClient") else { return nil }
@@ -444,8 +504,10 @@ final class SimulatorInput {
 
     private func send(_ message: UnsafeMutableRawPointer?) {
         guard let message else { return }
-        client.send(withMessage: message, freeWhenDone: true, completionQueue: queue) { error in
-            if let error { note("the simulator refused input: \(error.localizedDescription)") }
+        sending.enter()
+        client.send(withMessage: message, freeWhenDone: true, completionQueue: queue) { [self] error in
+            if error != nil { refused = true }
+            sending.leave()
         }
     }
 
