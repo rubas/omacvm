@@ -311,17 +311,24 @@ static void start_gl(void) {
 static int buffer_size(int logical) { return (int)((uint32_t)logical * scale120 + 60) / 120; }
 
 // Where the picture goes, in buffer pixels: as large as fits, and never larger
-// than it is, as that would blur it.
+// than it is, as that would blur it. An app fills the window, and its picture
+// stays at the top left until it comes in a new size.
 static void picture_rect(float r[4]) {
     float w = (float)buffer_size(width), h = (float)buffer_size(height);
+    if (!source.touch && !shown.frame) {
+        r[0] = r[1] = 0;
+        r[2] = w;
+        r[3] = h;
+        return;
+    }
     float margin = source.touch ? (float)buffer_size(MARGIN) : 0;
     bool lying = source.turn & 1;
     float pw = (float)(lying ? source.height : source.width), ph = (float)(lying ? source.width : source.height);
     float fit = fminf(1, fminf((w - 2 * margin) / pw, (h - 2 * margin) / ph));
     r[2] = roundf(pw * fit);
     r[3] = roundf(ph * fit);
-    r[0] = floorf((w - r[2]) / 2);
-    r[1] = floorf((h - r[3]) / 2);
+    r[0] = source.touch ? floorf((w - r[2]) / 2) : 0;
+    r[1] = source.touch ? floorf((h - r[3]) / 2) : 0;
 }
 
 static void import_drm(const AVFrame *f) {
