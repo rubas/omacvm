@@ -124,7 +124,7 @@ final class MacApp: Source, @unchecked Sendable {
         do {
             if let desk {
                 // The rest of a window that needs more would be out of reach.
-                let needs = DispatchQueue.main.sync { self.needs.values.map { $0 } }
+                let needs = DispatchQueue.main.sync { Array(self.needs.values) }
                 let grow = needs.reduce(1) { max($0, $1.width / asked.size.width, $1.height / asked.size.height) }
                 guard try desk.resize(CGSize(width: asked.size.width * grow, height: asked.size.height * grow), asked.density) else { return }
                 DispatchQueue.main.sync { arrange(windows() ?? []) }
