@@ -31,6 +31,9 @@ in more words.
   stops while the Mac's microphone starts up, about half a second with a USB display mic. If a
   microphone drops out mid-recording, OmacVM picks it up again. `omacvm check` names the error if
   the microphone does not start.
+- **The VM wakes the Mac less often.** After each bit of work, the VM's processors now go to sleep
+  sooner. macOS has to wake for the VM about a third less often, on an idle desktop and with a
+  spinner in a terminal or a moving picture. Update VM brings it.
 - **A disk of its own for your home folder** (off by default). `omacvm build --home-gb N` builds a
   VM whose `/home` is a second disk, `data.img`, on xfs; the system stays on btrfs with its update
   snapshots. btrfs copies a block before it changes it and compresses what it writes, which costs
