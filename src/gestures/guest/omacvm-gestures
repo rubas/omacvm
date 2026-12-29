@@ -413,7 +413,7 @@ class Glide:
         if len(self.contacts) == 2 and len(self.hist) >= 2:
             # Two fingers lifted: stay down, macOS's momentum may follow.
             self.held = [list(c) for c in self.contacts]
-            self.lifted = now
+            self.lifted = self.tick = now
             self.pending = [0.0, 0.0]
             self.contacts = []
             return

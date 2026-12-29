@@ -578,13 +578,14 @@ from 8 to 12 ms after the lift, the page's speed as a share of macOS's:
 
 | Flick | Back at 85 %, before | after | Distance |
 |---|---|---|---|
-| 200 mm/s | 58 ms | 42 ms | the same |
-| 500 mm/s | 58 ms | 42 ms | the same |
-| 1000 mm/s | 50 ms | 33 ms | the same |
+| 200 mm/s | 58 ms | 33 ms | the same |
+| 500 mm/s | 58 ms | 33 ms | the same |
+| 1000 mm/s | 50 ms | 25 ms | the same |
 
 How evenly the page moves from frame to frame is the same too (16 % on
-average). Not checked against a recording of a real trackpad yet
-(`guest/test-glide-lift.py` is the test).
+average). If macOS sent its momentum at 60 Hz to a 120 Hz screen, the first
+0.17 s would be less even, 36 % instead of 28 %. Not checked against a
+recording of a real trackpad yet (`guest/test-glide-lift.py` is the test).
 
 ## Candidate if the wheel cannot pan a zoomed page
 
