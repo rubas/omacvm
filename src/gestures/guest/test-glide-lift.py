@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline test of the glide's start in the guest daemon (src/gestures/mac/test.sh):
+"""Offline test of the glide's start in the guest daemon (check.yml, job guest):
 the daemon's own handle() and Glide on a made-up clock, no VM, no uinput.
 Two fingers flick at 500 mm/s and lift, macOS's momentum follows 12 ms later
 at 120 Hz: 40 ms into it the page has come 70 % of macOS's way (51 % when the

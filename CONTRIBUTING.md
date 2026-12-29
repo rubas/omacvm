@@ -91,6 +91,7 @@ src/tests/app-battery.sh
 python3 src/app/guest/tests/test_omacvm_displays.py
 python3 src/app/guest/tests/test_idle_waits.py
 python3 src/camera/guest/tests/test_frames.py
+python3 src/gestures/guest/test-glide-lift.py
 src/tests/audio-timing.sh
 src/tests/app-nap.sh
 ```
