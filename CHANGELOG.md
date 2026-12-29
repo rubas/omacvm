@@ -24,6 +24,9 @@ in more words.
   ("Device Control and Data Access" on macOS 27.2), switched off, and you only turn it on. It asks at
   each start of a VM too while macOS refuses the VM's key tap; the dialog holds no start. A grant
   that works is kept as before, and a further click on Allow… changes nothing.
+- **Scrolling keeps its speed when you lift your fingers.** With macOS-native scroll momentum on, a
+  page slowed down for a moment after a flick before it glided on. It now picks up macOS's own speed
+  about 16 ms sooner, two frames at 120 Hz, and glides as far as before.
 - **Music keeps playing when a recording starts.** When a program in the VM records, sound no longer
   stops while the Mac's microphone starts up, about half a second with a USB display mic. If a
   microphone drops out mid-recording, OmacVM picks it up again. `omacvm check` names the error if

@@ -350,6 +350,9 @@ grep -E '^(ok|FAIL|skip) ' "$T/focus"
 # The guest's reconnects without the Mac's helper: 2 s, then 10 s, one log line per outage.
 python3 "$HERE/../guest/test-retry.py" "$HERE/../guest/omacvm-gestures" > "$T/retry" 2>&1 || fail=1
 grep -E '^(ok|FAIL|skip) ' "$T/retry"
+# The glide right after the lift, on a made-up clock: the page soon moves at macOS's speed again.
+python3 "$HERE/../guest/test-glide-lift.py" "$HERE/../guest/omacvm-gestures" > "$T/glide-lift" 2>&1 || fail=1
+grep -E '^(ok|FAIL|skip) ' "$T/glide-lift"
 # ... and install.sh's gesture lines: only for a count with no sideways gesture yet; no taps.
 bash "$HERE/../guest/test-install-gestures.sh" > "$T/install-gestures" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/install-gestures"
