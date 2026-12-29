@@ -5,12 +5,13 @@
 #                   (client-test.c), omacvm-mac with a stand-in ssh (command-test.sh)
 #                   and the VM step (install-test.sh); needs the libraries of guest/build.sh
 #   run.sh mac      what the VM may do on its own Mac, against a real sshd
-#                   (access-test.sh); on macOS too
+#                   (access-test.sh); on macOS too, and there also how long a
+#                   new picture waits (stream-test.swift)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
+t=$(mktemp -d)
+trap 'rm -rf -- "${t:?}"' EXIT
 case ${1:-all} in all|vm)
-  t=$(mktemp -d)
-  trap 'rm -rf -- "${t:?}"' EXIT
   "$here/../guest/build.sh" "$t" >/dev/null
   rc=0; "$t/omacvm-mac-window" 2>/dev/null || rc=$?
   [[ $rc == 2 ]] || { echo "FAIL omacvm-mac-window without arguments: exit $rc, wanted 2"; exit 1; }
@@ -22,4 +23,11 @@ case ${1:-all} in all|vm)
   "$here/command-test.sh"
   "$here/install-test.sh" ;;
 esac
-case ${1:-all} in all|mac) "$here/access-test.sh" ;; esac
+case ${1:-all} in all|mac)
+  "$here/access-test.sh"
+  if [[ $(uname) == Darwin ]]; then
+    swiftc -O -swift-version 5 -parse-as-library -import-objc-header "$here/../mac/Private.h" -o "$t/stream-test" \
+      "$here/stream-test.swift" "$here/../mac/"{Streamer,Source,Wire}.swift
+    "$t/stream-test" >/dev/null
+  fi ;;
+esac
