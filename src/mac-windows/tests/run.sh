@@ -26,8 +26,7 @@ esac
 case ${1:-all} in all|mac)
   "$here/access-test.sh"
   if [[ $(uname) == Darwin ]]; then
-    swiftc -O -swift-version 5 -parse-as-library -import-objc-header "$here/../mac/Private.h" -o "$t/stream-test" \
-      "$here/stream-test.swift" "$here/../mac/"{Streamer,Source,Wire}.swift
+    swiftc -O -swift-version 5 -parse-as-library -o "$t/stream-test" "$here/stream-test.swift" "$here/../mac/"{Streamer,Source,Wire}.swift
     "$t/stream-test" >/dev/null
   fi ;;
 esac

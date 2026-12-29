@@ -48,7 +48,7 @@ final class Streamer {
     private var sequence: UInt32 = 0
     private var acknowledged: UInt32 = 0
     private var lastSent: UInt64 = 0
-    private var wake = UInt64.max // when `later` pumps again
+    private var wake = DispatchTime.distantFuture // when `later` pumps again
     private var stamp: UInt32 = 0
 
     init(_ source: Source, over wire: Wire, failed: @escaping (String) -> Void) {
@@ -156,12 +156,12 @@ final class Streamer {
     /// Pumps again after `ns`, unless that happens sooner anyway. A new picture so
     /// never waits for the refinement of the one before.
     private func later(_ ns: UInt64) {
-        let time = now() + ns
+        let time = DispatchTime.now() + .nanoseconds(Int(ns))
         guard time < wake else { return }
         wake = time
-        queue.asyncAfter(deadline: .now() + .nanoseconds(Int(ns))) { [self] in
+        queue.asyncAfter(deadline: time) { [self] in
             guard time == wake else { return }
-            wake = .max
+            wake = .distantFuture
             pump()
         }
     }

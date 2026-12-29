@@ -27,7 +27,6 @@ final class Pictures: Source {
         guard taken.wait(timeout: .now() + 5) == .success else { finish("FAIL the stream takes no picture", 1) }
         return Double(now() - start) / 1e6
     }
-    func forget() { while taken.wait(timeout: .now()) == .success {} }
 
     func start(changed: @escaping () -> Void, reshaped: @escaping () -> Void, gone: @escaping (String) -> Void) {}
     func fit(_ window: CGSize, scale: Double) {}
@@ -49,23 +48,26 @@ func finish(_ line: String, _ code: Int32) -> Never {
 @main enum StreamTest {
     static func main() {
         let source = Pictures()
-        let streamer = Streamer(source, over: Wire()) { finish("skip the stream: \($0)", 0) }
+        let streamer = Streamer(source, over: Wire()) {
+            // A virtual Mac has no video encoder.
+            $0.hasPrefix("Could not start the video encoder") ? finish("skip the stream: \($0)", 0) : finish("FAIL \($0)", 1)
+        }
         streamer.resize(width: 640, height: 480)
         _ = source.wait()
         var waits: [Double] = []
         for _ in 0..<9 {
-            // Still for a while, so the stream has sent its sharper pictures.
-            for _ in 0..<2 {
-                streamer.acknowledge(source.count)
-                usleep(300_000)
-            }
-            source.forget()
+            streamer.acknowledge(source.count)
             streamer.changed()
             _ = source.wait()
             // The next picture comes sooner than a frame lasts, and the VM hasn't answered yet.
             usleep(5_000)
             streamer.changed()
             waits.append(source.wait())
+            // Then the same picture three times more, each sharper.
+            for _ in 0..<3 {
+                streamer.acknowledge(source.count)
+                _ = source.wait()
+            }
         }
         let median = waits.sorted()[4]
         let line = String(format: "a new picture right after another one waits %.0f ms", median)
