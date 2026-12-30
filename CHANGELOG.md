@@ -7,7 +7,8 @@ in more words.
 
 - **iPhone simulators as windows in Omarchy** (experimental, off by default). Open the iPhone, iPad
   and Apple Watch simulators of this Mac or another Mac with Xcode as regular windows in Omarchy.
-  They show at full sharpness without opening an app on the Mac. Touch, scroll, keyboard, text
+  They show at full sharpness without opening an app on the Mac. The window floats in the shape of
+  the device and keeps it when you resize or turn it. Super+T tiles it. Touch, scroll, keyboard, text
   clipboard, screenshots and rotation work in the window. There is no sound yet. On the Mac, turn on
   Remote Login and run `omacvm enable mac-windows`. Then restart the VM once unless you use the fast
   network ([docs/mac-windows.md](docs/mac-windows.md)).

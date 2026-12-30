@@ -70,6 +70,16 @@ local function overrides_first()
 end
 overrides_first()
 
+-- A phone of the feature mac-windows floats in its own shape, as most of a tile
+-- would stay empty around it. Super+T still tiles it. Through o.window, Omarchy's
+-- floating workspaces learn of it and don't give it their own size. The size here
+-- only shrinks a phone that is taller than the screen.
+o.window("^omacvm-simulator$", {
+  float = true,
+  keep_aspect_ratio = true,
+  size = { "(window_w*min(1,monitor_h*0.9/window_h))", "(window_h*min(1,monitor_h*0.9/window_h))" },
+})
+
 -- The Mac's notifications go with Omarchy's own "Dismiss all notifications"
 -- (Super+Shift+comma, Omarchy 4.0 and 4.5): in full screen macOS shows its
 -- banners and alerts over the VM, where nothing in it reaches them, and the
