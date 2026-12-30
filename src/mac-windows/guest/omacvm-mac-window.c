@@ -529,6 +529,8 @@ static void fit_window(bool resized) {
     if (abs(w - width) <= 1 && abs(h - height) <= 1) return;
     // A window can't ask for a size, but Hyprland keeps a floating one within its limits.
     limit_size(w, h);
+    fitted[0] = w;
+    fitted[1] = h;
     limited_at = clock_ns();
 }
 
