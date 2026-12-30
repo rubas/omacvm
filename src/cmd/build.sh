@@ -12,7 +12,8 @@
 #   --vm-type app (the only one)   --vm-name NAME   --hostname NAME
 #   --resources low|balanced|high|best   --cpus N   --memory-gb N   --disk-gb N
 #   --user NAME   --full-name "NAME"
-#   --home-gb N: a second disk of N GB for /home, on xfs (needs --build)
+#   --home-gb N: experimental: a second disk of N GB for /home, on xfs (needs
+#   --build; the questions ask for it under Custom)
 #   --feature NAME=on|off, or --FEATURE / --no-FEATURE (omacvm features lists
 #   them: bridge wallpaper gestures scroll-momentum omanotch mac-clock camera battery logo-light external-brightness no-idle-lock autologin thp-kernel
 #   x86-apps; idle-lock, its name before 3.0.1, the other way round)
@@ -115,7 +116,7 @@ while (( $# )); do
     --dry-run) DRY=1; shift ;;
     --plan) PLAN=1; DRY=1; shift ;;
     --json) JSON=1; shift ;;
-    -h|--help) sed -n '2,23s/^# \{0,1\}//p' "$0"; DONE=1; exit 0 ;;
+    -h|--help) sed -n '2,24s/^# \{0,1\}//p' "$0"; DONE=1; exit 0 ;;
     --no-*) feature_flag "${1#--no-}" off; shift ;;
     --*) feature_flag "${1#--}" on; shift ;;
     *) usage "unknown option $1 (see --help)" ;;
@@ -125,7 +126,7 @@ done
 macos=$(sw_vers -productVersion 2>/dev/null)
 (( ${macos%%.*} >= 15 )) || { printf '\033[1;31mneeds you:\033[0m OmacVM.app needs macOS 15 (Sequoia) or newer; this Mac runs %s\n' "$macos" >&2; exit 3; }
 (( JSON )) && ! (( PLAN )) && usage "--json goes with --plan"
-# A home disk (docs/adr/0073) is made by the build: a prebuilt VM's first boot
+# A home disk (docs/adr/0077) is made by the build: a prebuilt VM's first boot
 # makes the user's home on its system disk.
 if [[ -n $HOME_GB ]]; then
   [[ $HOME_GB =~ ^[1-9][0-9]{0,4}$ ]] || usage "--home-gb: the home disk's size in GB"
@@ -273,7 +274,7 @@ if (( ! YES )) && [[ -z $CPUS && -z $MEM_GB && -z $RES ]]; then
   say "    GPU a buffer of $(( mac_mem_gb / 4 > 8 ? mac_mem_gb / 4 : 8 )) GB."
   opts=()
   for t in 0 1 2 3; do tier_values "$t"; rec=""; (( t == 1 )) && rec="  (recommended)"; opts+=("${TIERS[$t]}|$T_CPUS CPUs, $T_MEM GB memory$rec"); done
-  opts+=("Custom|choose CPUs, memory and the disk size")
+  opts+=("Custom|choose CPUs, memory$([[ $SOURCE == build ]] && echo ", the disk size and a home disk (experimental)" || echo " and the disk size")")
   ui_select tier "How much of this Mac ($mac_cores CPUs, $mac_mem_gb GB) should the VM get?" 1 "${opts[@]}"
   (( tier == 4 )) && { custom=1; tier=1; }
 fi
@@ -284,6 +285,11 @@ if (( ${custom:-0} )); then
   CPUS=$(ask_value "CPUs (1-$CAP_CPUS)" "$CPUS" '^[0-9]+$')
   MEM_GB=$(ask_value "memory in GB (4-$CAP_MEM_GB)" "$MEM_GB" '^[0-9]+$')
   DISK_GB=$(ask_value "disk size limit in GB (64 or more; it only takes what it holds)" "$DISK_GB" '^[0-9]+$')
+  # Only for a VM built here: a prebuilt VM's home is on its system disk.
+  if [[ $SOURCE == build ]]; then
+    HOME_GB=$(ask_value "home disk in GB (experimental; 0: none; your home on a disk of its own, on xfs: it can grow, not shrink)" "${HOME_GB:-0}" '^(0|[1-9][0-9]{0,4})$')
+    [[ $HOME_GB != 0 ]] || HOME_GB=""
+  fi
 fi
 [[ $CPUS =~ ^[0-9]+$ ]] && (( CPUS >= 1 && CPUS <= CAP_CPUS )) || usage "--cpus: 1 to $CAP_CPUS"
 [[ $MEM_GB =~ ^[0-9]+$ ]] && (( MEM_GB >= 4 && MEM_GB <= CAP_MEM_GB )) || usage "--memory-gb: 4 to $CAP_MEM_GB GB"
@@ -454,7 +460,7 @@ fi
 APP_LINE="OmacVM.app $( [[ -n $APP ]] && app_version "$APP" || echo "$(cat "$R/src/VERSION"), downloaded first") ($(sed "s|^$HOME|~|" <<<"$VM_DIR/$VM"))"
 box=("OmacVM will build this VM" ""
      "VM         $VM, in $APP_LINE"
-     "resources  $CPUS of $mac_cores CPUs, $MEM_GB of $mac_mem_gb GB memory, $DISK_GB GB disk (expanding)${HOME_GB:+, $HOME_GB GB home disk}"
+     "resources  $CPUS of $mac_cores CPUs, $MEM_GB of $mac_mem_gb GB memory, $DISK_GB GB disk (expanding)${HOME_GB:+, $HOME_GB GB home disk (experimental)}"
      "user       $U ($FULL), hostname $HOST"
      "keyboard   $KB_SHOWN"
      "timezone   $TZ_MAC, language $LANG_VM"
