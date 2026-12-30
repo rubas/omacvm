@@ -131,6 +131,7 @@ if have_piece then
   check("0.57 default on: set to false once, no error" .. errs(), values[KEY] == false and times_set() == 1 and #errors == 0)
   hyprland(false); load_config(P)
   check("0.56.2 default off: no hl.config call" .. errs(), times_set() == 0 and #sets == 0 and #errors == 0)
+  check("a phone floats, through Omarchy's helper that floating workspaces ask", floats["^omacvm-simulator$"] == true)
   hyprland(nil); load_config(P)
   check("a Hyprland without the option: no call, no config error" .. errs(), #sets == 0 and #errors == 0)
   hyprland(true, { no_get_config = true }); load_config(P)
@@ -190,12 +191,6 @@ if have_piece then
   check("no PATH at all: the folder, then Hyprland's fallback", env.PATH == OVR .. ":/usr/local/bin:/usr/bin")
   hyprland(false, { path = START, no_env = true }); load_config(P)
   check("no hl.env: PATH left as it is, no error" .. errs(), env.PATH == START and #errors == 0)
-end
-
-if have_piece then
-  hyprland(false); load_config({ piece })
-  check("a phone floats, through Omarchy's helper that floating workspaces ask" .. errs(),
-    floats["^omacvm-simulator$"] == true and #errors == 0)
 end
 
 -- The Mac's notifications with Omarchy's "Dismiss all notifications" (Super+Shift+comma on

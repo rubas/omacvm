@@ -495,6 +495,7 @@ static void draw(bool new_picture) {
 }
 
 static float zoom = 1; // of a phone, where 1 is its own size in points
+static int fitted[2]; // the window's size at the last look
 
 static int phone_side(uint32_t pixels, float by) { return (int)roundf((float)pixels / source.scale * by) + 2 * MARGIN; }
 
@@ -517,9 +518,13 @@ static void fit_window(bool resized) {
     float most = source.scale * 120 / (float)scale120; // larger would blur it
     float by = fminf(zoom, most);
     if (resized && (abs(phone_side(across, by) - width) > 1 || abs(phone_side(down, by) - height) > 1)) {
-        float fit = fminf((float)(width - 2 * MARGIN) / (float)across, (float)(height - 2 * MARGIN) / (float)down) * source.scale;
-        zoom = by = fmaxf(0.1f, fminf(most, fit));
+        float by_width = (float)(width - 2 * MARGIN) / (float)across, by_height = (float)(height - 2 * MARGIN) / (float)down;
+        // Omarchy's keys change one side at a time, and the other one follows.
+        float fit = height == fitted[1] ? by_width : width == fitted[0] ? by_height : fminf(by_width, by_height);
+        zoom = by = fmaxf(0.2f, fminf(most, fit * source.scale));
     }
+    fitted[0] = width;
+    fitted[1] = height;
     int w = phone_side(across, by), h = phone_side(down, by);
     if (abs(w - width) <= 1 && abs(h - height) <= 1) return;
     // A window can't ask for a size, but Hyprland keeps a floating one within its limits.
@@ -1087,7 +1092,7 @@ static void toplevel_can(void *d, struct xdg_toplevel *t, struct wl_array *c) { 
 static const struct xdg_toplevel_listener toplevel_listener = { toplevel_configure, toplevel_close, toplevel_bounds, toplevel_can };
 static void preferred_scale(void *d, struct wp_fractional_scale_v1 *f, uint32_t s) {
     (void)d; (void)f;
-    if (s != scale120) { scale120 = s; stale = true; resized_at = clock_ns(); }
+    if (s != scale120) { scale120 = s; stale = refit = true; resized_at = clock_ns(); }
 }
 static const struct wp_fractional_scale_v1_listener scale_listener = { preferred_scale };
 
@@ -1164,6 +1169,7 @@ static void take_events(void) {
         if (phase == OPENING || phase == LOST) say("%s", reason);
     }
     if (e.has_hello) {
+        if (refit) fit_window(true); // to the shape so far
         source = e.hello;
         source.turn &= 3;
         fit_window(false);
