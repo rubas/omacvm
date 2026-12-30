@@ -76,6 +76,8 @@ if grep -q "readonly property real effectiveHeight:" "$fixture"; then
   [[ $(grep -cF "Math.ceil((effectiveHeight + (notchCanvas.peer ? notchCanvas.peer.height : 0)) * effectiveDpr)" "$out/clean.qml") == 1 &&
      $(grep -c "sourceSize: panel.notchImageSize" "$out/clean.qml") == 0 ]] &&
     ok "decoded at the canvas's size (Omarchy's own decode size, also before the window has one)" || bad "decode size on the newest Background.qml"
+  [[ $(grep -cF "DesktopClicks { service: root; anchors.fill: notchCanvas }" "$out/clean.qml") == 1 ]] &&
+    ok "a theme's frame goes around strip and display together" || bad "the theme's frame"
 elif grep -q "readonly property int decodeWidth:" "$fixture"; then
   [[ $(grep -c "Math.ceil(notchCanvas.width \* screen.devicePixelRatio)\|Math.ceil(notchCanvas.height \* screen.devicePixelRatio)" "$out/clean.qml") == 2 &&
      $(grep -c "sourceSize: panel.notchImageSize" "$out/clean.qml") == 0 ]] &&

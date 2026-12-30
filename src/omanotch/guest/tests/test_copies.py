@@ -788,9 +788,6 @@ class Copies(unittest.TestCase):
         def stock(which, name):
             entry = "Bar.qml" if name == "bar" else "Background.qml"
             return {entry: (SHELLS / which / "shell/plugins" / name / entry).read_bytes()}
-        self.shell("bar", UP46)
-        self.assertEqual(self.m.unloadable(stock(UP46, "bar")), [])
-        self.assertEqual(self.m.unloadable({"Bar.qml": self.patched("bar", UP46)}), [])
         self.shell("bar", NEXT)
         self.assertEqual(self.m.unloadable({"Bar.qml": self.patched("bar", NEXT)}), [])
         self.assertEqual(self.m.unloadable({"Background.qml": self.patched("background", NEXT)}), [])
@@ -799,6 +796,8 @@ class Copies(unittest.TestCase):
             files = {f.name: f.read_bytes() for f in plugin.glob("*.qml")}
             self.assertEqual(self.m.unloadable(files), [], plugin.name)
         self.shell("bar", UP46)
+        self.assertEqual(self.m.unloadable(stock(UP46, "bar")), [])
+        self.assertEqual(self.m.unloadable({"Bar.qml": self.patched("bar", UP46)}), [])
         self.assertEqual(self.m.unloadable(stock(UP45, "background")),
                          ["Background.qml: ScreenMoveRemap (no such Ui type in this Omarchy)"])
         # The copy's own file of that name, or an inline component, is its own.

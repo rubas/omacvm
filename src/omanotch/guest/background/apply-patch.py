@@ -254,6 +254,12 @@ def main():
         anchors.fill: notchCanvas
 ''')
 
+    # A theme's frame around the desktop (after 4.6) goes around both, no line
+    # between them; a click still lands where it did.
+    if "  component DesktopClicks: MouseArea {\n" in text:
+        text = replace_once(text, "        }\n      }\n\n      DesktopClicks { service: root }\n",
+                            "        }\n      }\n\n      DesktopClicks { service: root; anchors.fill: notchCanvas }\n")
+
     # 5. Decode the image at the size it is shown at (see the docstring); never
     #    0x0, which would mean the image's own size. Omarchy from about
     #    October 2026 does that itself, at the display's size: there it
