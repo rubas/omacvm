@@ -2,19 +2,17 @@
 # Install Arch Linux ARM onto the VM's NVMe disk. Runs as root in the live
 # installer (build.sh copies it there with /root/omacvm.env):
 #   OMA_USER OMA_FULLNAME OMA_HASH OMA_TZ OMA_LANG OMA_XKB_LAYOUT OMA_XKB_VARIANT OMA_HOSTNAME
+#   OMA_HOME_DISK (1: a home disk was asked for, so the install stops without one)
 # plus /root/omacvm.pub (SSH key for root, used by build.sh).
 #
 # Layout: GPT, 2 GiB EFI (/boot) + btrfs with @, @home, @log (Omarchy adds
 # @factory and snapper); zstd:1, noatime, async discard. GRUB, because
 # omarchy-mac's snapshot restore/reset tooling expects it.
 # With a home disk (OmacVM.app's data.img: a second NVMe disk, serial
-# omacvm-home; docs/adr/0073) /home is that whole disk, on xfs, and there is
-# no @home: files that change in place (databases, build trees) cost btrfs
-# its copies on write and its compression. noatime, and no discard on our
-# hybrid: xfs sends one for each freed extent, QEMU punches each out of
-# data.img, and SQLite with a rollback journal took 2.96 s instead of 1.96 s
-# for 2000 synced transactions (Mac mini M4 Pro, 2026-11-15). fstrim.timer
-# gives what is deleted back to the Mac. systemd grows it into a
+# omacvm-home; docs/adr/0077) /home is that whole disk, on xfs, and there is
+# no @home: files that change in place (databases, VM images) cost btrfs
+# its copies on write and its compression. noatime, discard (what is deleted
+# goes back to the Mac as it does from btrfs), and systemd grows it into a
 # longer disk when it mounts it.
 # OMACVM_OMARCHY=4.5 (OmacVM.app's VMs): the new system comes from Omarchy's
 # snapshot of Arch Linux ARM (arm-$OMARCHY_CHANNEL-mirror.omarchy.org, the
@@ -51,11 +49,27 @@ if [[ -s $PROXY_ENV ]]; then
   echo "proxy: $(sed -nE 's|//[^/@]*@|//***@|; s/^(http|https|all)_proxy=//p' "$PROXY_ENV" | tr '\n' ' ')"
 fi
 
-H=$(lsblk -dnpo NAME,SERIAL | awk '$2 == "omacvm-home" { print $1; exit }')
+# home_disk ASKED: the home disk's device, nothing without one. Asked for and not there: no install,
+# or the home would quietly be on the system disk beside an empty data.img.
+home_disk() {
+  local d
+  d=$(lsblk -dnpo NAME,SERIAL | awk '$2 == "omacvm-home" { print $1; exit }')
+  [[ -n $d || $1 != 1 ]] || die "this VM was to get a home disk, but the live system sees none (serial omacvm-home)"
+  printf '%s' "$d"
+}
+# home_fstab FILE OPTIONS: genfstab's /home line by OmacVM's label, with OmacVM's own options (genfstab
+# lists the kernel's). Exit 1 when no such line came out: the new system would not mount its home.
+home_fstab() {
+  awk -v opt="$2" '$2 == "/home" && $3 == "xfs" { $0 = "LABEL=omacvm-home\t/home\txfs\t" opt ",x-systemd.growfs\t0 0"; n++ }
+    { print } END { exit n != 1 }' "$1" > "$1.new" || { rm -f "$1.new"; return 1; }
+  cat "$1.new" > "$1" && rm -f "$1.new"
+}
+
+H=$(home_disk "${OMA_HOME_DISK:-}")
 D=$(lsblk -dnpo NAME,TRAN,SERIAL | awk '$2 == "nvme" && $3 != "omacvm-home" { print $1; exit }')
 [[ -b ${D:-} ]] || { echo "base-install: no NVMe disk found" >&2; exit 1; }
 P=${D}p
-HOME_OPT=noatime
+HOME_OPT=noatime,discard
 
 log "clock"
 # Package signatures and HTTPS need a right clock. The live system's comes from
@@ -213,8 +227,7 @@ sed "s|$TARGET_MIRRORS|/etc/pacman.d/mirrorlist|" /root/pacman.alarm.conf > /mnt
 sed -i 's/^\[options\]/[options]\nColor\nVerbosePkgLists/' /mnt/etc/pacman.conf
 cp "$TARGET_MIRRORS" /mnt/etc/pacman.d/mirrorlist
 genfstab -U /mnt > /mnt/etc/fstab
-# The home disk by OmacVM's label, with its own options (genfstab lists the kernel's).
-sed -i "s|^UUID=[^[:space:]]*\([[:space:]]\+/home[[:space:]]\+xfs[[:space:]]\+\).*|LABEL=omacvm-home\1$HOME_OPT,x-systemd.growfs\t0 0|" /mnt/etc/fstab
+[[ ! -b $H ]] || home_fstab /mnt/etc/fstab "$HOME_OPT" || die "the new system's /etc/fstab has no line for the home disk"
 install -m644 "$PACLOG" /mnt/var/log/omacvm-pacstrap.log
 if [[ -s $PROXY_ENV ]]; then
   log "the Mac's proxy, kept in the new system"

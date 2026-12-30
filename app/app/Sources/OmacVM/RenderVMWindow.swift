@@ -52,6 +52,8 @@ enum RenderVMWindow {
         var moveBackup: (bytes: Int64, exact: Bool)? = nil
         /// The Battery saver group open (nil: as the app's key says).
         var batterySaverOpen: Bool? = nil
+        /// The setup: what its lookup for a ready made VM said (nil: the Mac's own lookup).
+        var prebuilt: PrebuiltImage.Lookup? = nil
     }
 
     static func allowed(bundleID: String?) -> Bool {
@@ -174,7 +176,7 @@ enum RenderVMWindow {
         disk.disk = (DiskSize.Need(allocated: 13 * DiskSize.gib, used: 9 * DiskSize.gib, rootStart: 2 * DiskSize.gib), 128)
         window("window-8-disk-larger", state, disk)
 
-        // A VM with a home disk (docs/adr/0073): its row under the disk's.
+        // A VM with a home disk (docs/adr/0077): its row under the disk's.
         // The pictures after it are of a VM without one again.
         let env = folder.appendingPathComponent("vm.env")
         let envBefore = try? Data(contentsOf: env)
@@ -269,6 +271,15 @@ enum RenderVMWindow {
             state.screen = .setup
             window("setup-1", state, p)
             page("setup-2-page", state, p)
+            // A home disk chosen (docs/adr/0077); and with a ready made VM
+            // to download, where the row is off and says why.
+            state.config.homeGB = 128
+            p.prebuilt = PrebuiltImage.Lookup.none
+            page("setup-3-home-disk-page", state, p)
+            p.prebuilt = .found(PrebuiltImage(release: "prebuilt-3.4.5", bytes: 4_600_000_000, omarchy: "4.5.0"))
+            page("setup-4-home-disk-download-page", state, p)
+            // The Home disk row's (i), as its popover shows it (InfoButton).
+            sheet("popover-4-home-disk") { InfoText(text: HomeDisk.setupHelp) }
             state.screen = .ready
             state.config = config
             state.storage.shownRoot = tmp
