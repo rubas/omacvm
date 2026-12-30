@@ -58,6 +58,7 @@
 #define EDGE 3 // of that, the phone's own edge, which a dark screen needs on a dark desktop
 #define WHEEL_STEP 0.1f // of the picture, for one notch
 #define SETTLE_NS 120000000u // a new size has to last this long before the Mac hears of it
+#define LIMIT_NS 500000000u // a floating window has the size that it was limited to long before
 #define SILENCE_NS 4000000000u // the Mac answers a ping every second
 #define RETRY_NS 2000000000u
 #define PATIENCE_NS 180000000000u // a busy Mac takes a minute or two to start a simulator
@@ -89,6 +90,7 @@ static int width = 1000, height = 750; // logical
 static uint32_t scale120 = 120;
 static bool configured, stale = true, closing, asked_to_close;
 static uint64_t resized_at;
+static bool refit; // the desktop gave it another size, maybe not of the phone's shape
 static struct size_msg told;
 
 // Until the Mac tells, so that the window opens in the right shape.
@@ -490,6 +492,47 @@ static void draw(bool new_picture) {
     }
     eglSwapBuffers(egl, egl_surface);
     stale = false;
+}
+
+static float zoom = 1; // of a phone, where 1 is its own size in points
+
+static int phone_side(uint32_t pixels, float by) { return (int)roundf((float)pixels / source.scale * by) + 2 * MARGIN; }
+
+static uint64_t limited_at; // 0 without limits
+static int limit[2];
+static void limit_size(int w, int h) {
+    limit[0] = w;
+    limit[1] = h;
+    xdg_toplevel_set_min_size(toplevel, w, h);
+    xdg_toplevel_set_max_size(toplevel, w, h);
+    wl_surface_commit(surface);
+}
+
+// Gives a phone's window the phone's shape, so that nothing but its margin is around
+// it: in its new size after a resize, or as large as before when the phone turned.
+static void fit_window(bool resized) {
+    refit = false;
+    if (!source.touch) return;
+    uint32_t across = source.turn & 1 ? source.height : source.width, down = source.turn & 1 ? source.width : source.height;
+    float most = source.scale * 120 / (float)scale120; // larger would blur it
+    float by = fminf(zoom, most);
+    if (resized && (abs(phone_side(across, by) - width) > 1 || abs(phone_side(down, by) - height) > 1)) {
+        float fit = fminf((float)(width - 2 * MARGIN) / (float)across, (float)(height - 2 * MARGIN) / (float)down) * source.scale;
+        zoom = by = fmaxf(0.1f, fminf(most, fit));
+    }
+    int w = phone_side(across, by), h = phone_side(down, by);
+    if (abs(w - width) <= 1 && abs(h - height) <= 1) return;
+    // A window can't ask for a size, but Hyprland keeps a floating one within its limits.
+    limit_size(w, h);
+    limited_at = clock_ns();
+}
+
+// With the limits it couldn't be tiled or resized, so they go once it has the size. A
+// tile never gets it.
+static void lift_limits(void) {
+    if (!limited_at || ((width != limit[0] || height != limit[1]) && clock_ns() - limited_at < LIMIT_NS)) return;
+    limit_size(0, 0);
+    limited_at = 0;
 }
 
 static void tell_size(void) {
@@ -1032,7 +1075,7 @@ static void surface_configure(void *d, struct xdg_surface *s, uint32_t serial) {
 static const struct xdg_surface_listener surface_listener = { surface_configure };
 static void toplevel_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states) {
     (void)d; (void)t; (void)states;
-    if (w > 0 && h > 0 && (w != width || h != height)) { width = w; height = h; resized_at = clock_ns(); }
+    if (w > 0 && h > 0 && (w != width || h != height)) { width = w; height = h; resized_at = clock_ns(); refit = true; }
 }
 static void toplevel_close(void *d, struct xdg_toplevel *t) { (void)d; (void)t; close_window(); }
 static void toplevel_bounds(void *d, struct xdg_toplevel *t, int32_t w, int32_t h) {
@@ -1123,6 +1166,7 @@ static void take_events(void) {
     if (e.has_hello) {
         source = e.hello;
         source.turn &= 3;
+        fit_window(false);
         // The Mac let go of everything when it lost the connection.
         if (!connected) { pressed = false; buttons = 0; }
         connected = true;
@@ -1240,7 +1284,11 @@ int main(int argc, char **argv) {
         uint64_t since = clock_ns() - drawn_at;
         bool early = phase != LIVE && since < SPIN_NS && drawn_at > resized_at;
         if (stale && !early) { draw(false); drawn_at = clock_ns(); }
-        if (clock_ns() - resized_at >= SETTLE_NS) tell_size();
+        if (clock_ns() - resized_at >= SETTLE_NS) {
+            if (refit) fit_window(true);
+            tell_size();
+        }
+        lift_limits();
         probe();
         while (wl_display_prepare_read(display) != 0) wl_display_dispatch_pending(display);
         wl_display_flush(display);

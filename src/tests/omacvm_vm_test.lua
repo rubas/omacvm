@@ -31,7 +31,7 @@ end
 -- The stand-in. known: the keys this Hyprland has, with their defaults. env: the
 -- process environment hl.env writes (opts.path: PATH at Hyprland's start). binds: what
 -- hl.bind got; execs: the commands hl.exec_cmd ran.
-local values, known, errors, sets, binds, execs
+local values, known, errors, sets, binds, execs, floats
 local env = {}
 local real_getenv = os.getenv
 os.getenv = function(k)
@@ -46,7 +46,8 @@ local function hyprland(skip_default, opts)
     ["render.keep_unmodified_copy"] = 2, ["render.cm_auto_hdr"] = 1,
   }
   if skip_default ~= nil then known[KEY] = skip_default end
-  values, errors, sets, binds, execs = {}, {}, {}, {}, {}
+  values, errors, sets, binds, execs, floats = {}, {}, {}, {}, {}, {}
+  o = { window = function(class, rules) floats[class] = rules.float end } -- Omarchy's helper
   for k, v in pairs(known) do values[k] = v end
   hl = {
     config = function(t)
@@ -189,6 +190,12 @@ if have_piece then
   check("no PATH at all: the folder, then Hyprland's fallback", env.PATH == OVR .. ":/usr/local/bin:/usr/bin")
   hyprland(false, { path = START, no_env = true }); load_config(P)
   check("no hl.env: PATH left as it is, no error" .. errs(), env.PATH == START and #errors == 0)
+end
+
+if have_piece then
+  hyprland(false); load_config({ piece })
+  check("a phone floats, through Omarchy's helper that floating workspaces ask" .. errs(),
+    floats["^omacvm-simulator$"] == true and #errors == 0)
 end
 
 -- The Mac's notifications with Omarchy's "Dismiss all notifications" (Super+Shift+comma on
