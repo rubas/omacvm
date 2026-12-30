@@ -72,7 +72,11 @@ PY
 
 # The wallpaper is decoded at the canvas's size (strip and display together):
 # by the patch on the older file, by Omarchy itself on the newer one.
-if grep -q "readonly property int decodeWidth:" "$fixture"; then
+if grep -q "readonly property real effectiveHeight:" "$fixture"; then
+  [[ $(grep -cF "Math.ceil((effectiveHeight + (notchCanvas.peer ? notchCanvas.peer.height : 0)) * effectiveDpr)" "$out/clean.qml") == 1 &&
+     $(grep -c "sourceSize: panel.notchImageSize" "$out/clean.qml") == 0 ]] &&
+    ok "decoded at the canvas's size (Omarchy's own decode size, also before the window has one)" || bad "decode size on the newest Background.qml"
+elif grep -q "readonly property int decodeWidth:" "$fixture"; then
   [[ $(grep -c "Math.ceil(notchCanvas.width \* screen.devicePixelRatio)\|Math.ceil(notchCanvas.height \* screen.devicePixelRatio)" "$out/clean.qml") == 2 &&
      $(grep -c "sourceSize: panel.notchImageSize" "$out/clean.qml") == 0 ]] &&
     ok "decoded at the canvas's size (Omarchy's own decode size)" || bad "decode size on the newer Background.qml"

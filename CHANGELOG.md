@@ -34,6 +34,8 @@ in more words.
 - **A home disk mounts without `discard`.** Programs that sync many small files, such as SQLite with a
   rollback journal, take a third less time there. What you delete goes back to the Mac with Omarchy's
   weekly trim.
+- **Ready for Omarchy after 4.6.** The bar and the wallpaper around the notch also fit the newer
+  shell on Omarchy's quattro branch, as of 30 December 2026.
 
 ## 3.9.0
 
