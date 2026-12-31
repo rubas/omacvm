@@ -1174,7 +1174,9 @@ app)
   asked=0; grep -qx 'OMACVM_LAZYPAGES=1' /run/omacvm/host.env 2>/dev/null && asked=1
   build=none ko=/usr/local/lib/omacvm/virtio-gpu/$(uname -r)/virtio-gpu.ko
   if modinfo -F parm "$ko" 2>/dev/null | grep -q '^lazy_pages:'; then
-    build=lazy; (( $(stat -c %Y "$ko") < $(date +%s) - $(cut -d. -f1 /proc/uptime) )) || build=next
+    # systemd's own start time: now minus the uptime moves on with each sleep of the Mac
+    build=lazy boot=$(systemctl show -P UserspaceTimestamp --timestamp=unix)
+    (( $(stat -c %Y "$ko") < ${boot#@} )) || build=next
   elif [[ -f $ko ]]; then build=old; fi
   IFS=$'\t' read -r ts td < <(texture_memory_line "$(cat /run/omacvm/virtio-gpu 2>/dev/null)" "$build" "$asked")
   case $ts in

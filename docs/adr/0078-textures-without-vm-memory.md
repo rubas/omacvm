@@ -95,10 +95,13 @@ about 1020 MB off against 300 MB on.
 
 - A texture that needs its pages gets them late, so the first map or transfer
   pays the time to allocate them. That happens about once in a session.
-- The VM's memory no longer limits how many textures a program can make. Only
-  the Mac's graphics memory budget does, set to three quarters of the Mac's
-  memory by `virgl-resource-memory-budget.patch` in
-  ADR [0034](0034-gpu-memory-budget-for-runaway-vms.md).
+- The VM's memory is no longer the main limit on how many textures a program
+  can make, though each texture still costs one 4 KiB page in the VM. The
+  limits in ADR [0034](0034-gpu-memory-budget-for-runaway-vms.md) take over.
+  `virgl-resource-memory-budget.patch` sets a graphics memory budget of three
+  quarters of the Mac's memory. ADR 0034 also keeps a reserve for the desktop
+  and checks the Mac's memory pressure, so a program can lose its graphics
+  context before the budget is reached.
 - Whoever adds a path that touches guest pages, in the driver or in
   virglrenderer, has to give the texture its pages first via
   `virtio_gpu_object_populate_locked`.
@@ -115,11 +118,12 @@ about 1020 MB off against 300 MB on.
 `src/tests/e2e/lazy-pages.c` goes through every path with raw ioctls and
 checks contents and pages. It includes 400 rounds of a first map during
 another program's copies and the out-of-memory case. On a 7.3.7 kernel with
-KASAN, lockdep and kmemleak, all eleven tests ran with the option on and off.
-In the VM above, ten of the eleven ran with the option on. The eleventh, a map
-by the kernel, needs Linux's test display driver vkms. The VM's kernel doesn't
-have it, so that test ran on the debug kernel only. With the option off in the
-VM, only seven ran and the out-of-memory case was not among them.
+KASAN, lockdep and kmemleak, all eleven tests ran with the option on and ten
+with it off. The out-of-memory test only makes sense with it on. In the VM
+above, ten of the eleven ran with the option on. The eleventh, a map by the
+kernel, needs Linux's test display driver vkms. The VM's kernel doesn't have
+it, so that test ran on the debug kernel only. With the option off in the VM,
+only seven ran.
 
 In the VM at 5K with the option on, captured pictures matched a known pattern
 across `grim` for the whole output and a region, `gpu-screen-recorder` of the
