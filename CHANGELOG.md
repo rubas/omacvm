@@ -3,6 +3,18 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## 3.9.1 (unreleased)
+
+- **Graphics driver works on Linux 7.4**: Arch Linux ARM now ships Linux 7.4 to new VMs and on
+  system updates. Until now, OmacVM's graphics driver failed to build on 7.4 and VMs fell back to
+  the kernel's own driver, so "HDR and 10-bit colour" and "Pointer on its own layer" had no effect.
+  The driver now builds on 7.4 for both the normal and memory-optimized kernels while still
+  supporting 7.3 and 7.2. Run Update VM to get the fix. It loads the next time the VM starts.
+- **Graphics driver mismatches are no longer silent**: `omacvm check` now has a "Graphics driver"
+  line that warns with the reason when the driver does not match the VM's kernel. The app shows the
+  same warning at the end of new VM setup. After a kernel update in an existing VM, `omacvm check`
+  reports a mismatch.
+
 ## 3.9.0
 
 New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a
