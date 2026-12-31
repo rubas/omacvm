@@ -72,6 +72,16 @@ mkdir -p "$helper"
 printf '#!/bin/bash\nprintf "<%%s>" "$@"\n[[ $1 != simulator ]] || while read -r _; do :; done\n' >"$helper/omacvm-mac-window"; chmod +x "$helper/omacvm-mac-window"
 expect "the VM runs the helper" "<simulators>" "$(vm "/bin/bash Library/Caches/org.omacvm.mac-windows/source-1/serve 1 simulators")"
 expect "nothing in its words reaches a shell" "<create><\$(id)><;><id><*>" "$(vm '/bin/bash x/serve 1 create $(id) ; id *')"
+# What the VM copies to another Mac keeps its date, and that may be old.
+copied="$HOME/Library/Caches/org.omacvm.mac-windows/source-1"
+cp -R "$here/../mac" "$copied"
+cat >"$copied/build.sh" <<'EOF'
+#!/bin/bash
+to="$1/OmacVM Mac Windows.app/Contents/MacOS"; mkdir -p "$to"
+printf '#!/bin/bash\necho built\n' >"$to/omacvm-mac-window"; chmod +x "$to/omacvm-mac-window"
+EOF
+touch -t 202001010000 "$copied"
+expect "the first build on another Mac keeps an old source folder" "built yes" "$("$copied/serve" 1 simulators 2>/dev/null) $([[ -x $copied/serve ]] && echo yes || echo no)"
 old="mac-windows: The Mac and the VM have different versions of OmacVM. Update both."
 expect "another version: says so" "$old" "$(vm "/bin/bash x/serve 9 simulators")"
 expect "any other command: nothing runs" "$old $old" "$(vm id) $(vm "cat /etc/passwd")"
