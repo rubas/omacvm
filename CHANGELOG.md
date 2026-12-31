@@ -36,6 +36,9 @@ in more words.
   weekly trim.
 - **Ready for Omarchy after 4.6.** The bar and the wallpaper around the notch also fit the newer
   shell on Omarchy's quattro branch, as of 30 December 2026.
+- **A build of your own stays yours.** An OmacVM.app that you built and signed with your own
+  certificate no longer puts the release over itself, with Check Now, `u` in the control centre or
+  `omacvm update`. Each of them says why. A copy under another name still updates.
 
 ## 3.9.0
 
