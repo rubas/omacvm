@@ -18,9 +18,9 @@ in more words.
   Tools, an unlocked login at its screen and two one-time permissions in System Settings. Run
   `omacvm enable mac-windows` on the VM's Mac and `omacvm-mac use HOST` in Omarchy
   ([docs/mac-windows.md](docs/mac-windows.md)).
-- **The VM reaches only the listed ports of the Mac, by every address.** On QEMU's user network the list
-  of ports applied to `10.0.2.2` and its IPv6 address. It now also applies when a program in the VM
-  sends to an address that means the Mac itself there, such as `127.0.0.1` or `::1`
+- **The list of the Mac's local ports holds for all its loopback addresses.** On QEMU's user network the
+  list applied to `10.0.2.2` and its IPv6 address. It now also applies when a program in the VM sends to
+  an address that means the Mac itself there, such as `127.0.0.1` or `::1`
   ([docs/routes/app.md](docs/routes/app.md)).
 - **Keys show sooner in Chromium, Chrome and Brave while a page moves.** Chromium-based browsers in the
   VM now keep one finished frame waiting instead of two, so on a page that animates a key reaches the

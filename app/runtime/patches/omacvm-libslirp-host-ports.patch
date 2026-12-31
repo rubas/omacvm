@@ -104,8 +104,8 @@ TCP and UDP.
 +
 +static bool omacvm_own_addr6(const struct in6_addr *addr)
 +{
-+    static const uint8_t zero[12], mapped[12] = { [10] = 0xff, [11] = 0xff };
-+    return (!memcmp(addr, zero, 12) || !memcmp(addr, mapped, 12)) &&
++    return (in6_equal_net(addr, &in6addr_any, 96) ||
++            IN6_IS_ADDR_V4MAPPED(addr)) &&
 +           omacvm_own_addr4(addr->s6_addr + 12);
 +}
 +
@@ -190,11 +190,11 @@ TCP and UDP.
 +}
 +static void *timer_new_opaque(SlirpTimerId id, void *cb_opaque, void *opaque)
 +{
-+    return calloc(1, 1);
++    static char timer;
++    return &timer;
 +}
 +static void timer_free(void *timer, void *opaque)
 +{
-+    free(timer);
 +}
 +static void timer_mod(void *timer, int64_t expire, void *opaque)
 +{
