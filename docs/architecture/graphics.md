@@ -99,6 +99,7 @@ on CGL, not on ANGLE.
 | IOSurface present | built: `gpu-native` | `qemu-cocoa-gl-present-iosurface.patch` |
 | Partial present (only the box the guest changed; needs Linux 7.4 or OmacVM's driver for real rects) | on by default for SDR starts from 3.5.0 (switch "Copy only what changed", `partialPresent`; QEMU env `OMACVM_GL_PRESENT_DAMAGE=1`); off for HDR starts until checked on an HDR display; qemu.log counts once a minute; `omacvm check` "Copy only what changed" | `omacvm-cocoa-present-damage*.patch`, ADR 0051 |
 | Tiled present (a frame that changed little goes to WindowServer as a few tile layers over the last whole frame; the same guest rects) | built: `window-draw`, off by default (experimental switch "Draw only what changed", `presentTiles`, which also has the VM load OmacVM's driver for its damage fix, SMBIOS `omacvm.damage=1`; `OMACVM_GL_PRESENT_TILES=1`; Linux 7.4 has the fix itself) | `omacvm-cocoa-present-tiles*.patch`, ADR 0055 |
+| Textures without VM memory (a classic texture has a single placeholder page until something in the VM reads or writes it there; buffers keep their guest pages) | built, on by default (setting `lazyTextures`, off in GPU safe mode; SMBIOS `omacvm.lazypages=1` has the VM load OmacVM's driver with `lazy_pages=1`; needs a kernel the driver builds for, not yet Linux 7.4); `omacvm check` "Texture memory" | `linux-virtio-gpu-lazy-pages.patch`, ADR 0078 |
 | Blob alignment for 16 KiB pages | built: `gpu-native`, `gpu-venus` | `qemu-virtio-gpu-blob-alignment.patch` |
 | Venus on MoltenVK | built: `gpu-venus`, merged into `gpu-native`, hidden switch | see section 6 |
 | KosmicKrisp on macOS 26 | built, in release builds (3.0.0, ADR 0035) | `virgl-darwin-vulkan-beside.patch` + `virgl-darwin-kosmickrisp-fallback.patch` |
@@ -540,7 +541,7 @@ log line, QEMU memory 5.5 GB at the start and 4.5 GB at the end (5.7 GB peak).
 | Memory | Owner | Lifetime | Guest sees |
 |---|---|---|---|
 | Guest RAM | QEMU (HVF mapping, 16 KiB pages) | VM | itself |
-| Classic resources (non-blob) | guest pages as backing + a host GL texture/buffer owned by vrend; with OmacVM's `lazy_pages=1` (default on) a texture has one placeholder page until something in the guest reads or writes it there (ADR 0078) | until `RESOURCE_UNREF` | its own backing pages; transfers copy |
+| Classic resources (non-blob) | a host GL texture/buffer owned by vrend + guest pages as backing; with OmacVM's driver option `lazy_pages=1` (on by default), a texture has a single placeholder page until something in the VM reads or writes it there, while buffers keep their guest pages (ADR 0078) | until `RESOURCE_UNREF` | its own backing pages; transfers copy |
 | Scanout texture | vrend; QEMU only borrows it per frame | until the guest replaces the scanout | nothing extra |
 | Present IOSurfaces (3 per window) | QEMU Cocoa code | window; reused when not in use by Core Animation | nothing |
 | Blob resources, host-visible (Venus) | MoltenVK `MTLHeap` in QEMU's process | until unref; mapped into the hostmem BAR | a window in the hostmem PCI BAR (4 GiB of address space, costs no RAM until used) |
@@ -919,6 +920,7 @@ falls back and logs once.
 | `OMACVM_GL_EDR=1` | off (the app's "HDR and 10-bit colour" switch sets it for a start with an HDR display) | a 10-bit scanout is BT.2100 PQ: tag PQ, EDR on, `toneMapMode` never, the display's headroom to the guest (`"edr"` in the layout); `OMACVM_GL_HDR=1` (apps before the switch) the same | built (`hdr`, ADR 0049) |
 | `OMACVM_GL_EDR_HEADROOM=potential` | current | send the display's most headroom instead of its current one | built (`hdr`) |
 | `omacvm-virtio-gpu-build` (guest, root) | built by `omacvm apply` on app VMs, loaded only for a start with `omacvm.deepcolor=1` | guest virtio-gpu with 10-bit planes in `/usr/local/lib/omacvm/virtio-gpu/K`; `--status`, `--remove` | built (`hdr`, ADR 0049) |
+| `defaults write org.omacvm.app lazyTextures -bool false` | on | textures take their full size in guest memory again from the VM's next start | built (ADR 0078) |
 | `omacvm enable vulkan` (feature, per VM) | off | the VM folder's `vulkan` file: Venus device options for that VM; OmacVM's Mesa in the VM | built (`gpu-next`) |
 | Graphics setting (`graphics` file per VM) | auto (= OpenGL in 3.0.0) | Venus device options for that VM once `venus-ready`; replaces the hidden `venus` default (moved once, removed) | built (`vk300`, `vk-review-fixes`) |
 | `OMACVM_VULKAN_DRIVER` | by macOS version | force an ICD file | built |

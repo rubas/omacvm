@@ -546,6 +546,11 @@ int main(int argc, char **argv) {
   lazy = v == 'Y';
   printf("lazy_pages: %s\n", f < 0 ? "no such option" : lazy ? "on" : "off");
   if (argc > 2 && !strcmp(argv[1], "-c")) { cgroup = argv[2]; argv += 2; argc -= 2; }
+  for (int a = 1; a < argc; a++) {
+    size_t i = 0;
+    while (i < sizeof tests / sizeof *tests && strcmp(argv[a], tests[i].name)) i++;
+    if (i == sizeof tests / sizeof *tests) { printf("lazy-pages: no test %s\n", argv[a]); return 2; }
+  }
   for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
     int run = argc < 2;
     for (int a = 1; a < argc; a++) run |= !strcmp(argv[a], tests[i].name);
