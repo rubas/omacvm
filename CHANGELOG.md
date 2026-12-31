@@ -22,6 +22,9 @@ in more words.
   list applied to `10.0.2.2` and its IPv6 address. It now also applies when a program in the VM sends to
   an address that means the Mac itself there, such as `127.0.0.1`, `::1` or a link-local one
   ([docs/routes/app.md](docs/routes/app.md)).
+- **The fast network's installer hands the service's settings straight to macOS.** They no longer go
+  through a file in your temporary folder while macOS asks for the password, and the app starts the
+  installer with a fixed environment.
 - **Keys show sooner in Chromium, Chrome and Brave while a page moves.** Chromium-based browsers in the
   VM now keep one finished frame waiting instead of two, so on a page that animates a key reaches the
   screen about 10 ms sooner at 120 Hz (46 ms instead of 56 to the frame in a test VM). OmacVM puts

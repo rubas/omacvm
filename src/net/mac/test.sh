@@ -5,7 +5,9 @@
 # nothing else (test-netd.c, with vmnet and pfctl replaced); install.sh
 # --status and the team requirement for release and test builds' QEMU
 # (OMACVM_TEST_DEVID_SIGN: a Developer ID Application identity for the
-# signed part, skipped without it). No root, no VM.
+# signed part, skipped without it); install.sh installs and removes in a
+# folder of its own, and the app's button gives it a fixed environment. No
+# root, no VM.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -42,11 +44,7 @@ NETD_STATE=$T/state NETD_FAKE_SHARING=$FAKE "$T/test-netd" 2>"$T/log" || { cat "
 eval "$(sed -n '/^shq() /p; /^root_cmd() /p' "$HERE/install.sh")"
 args=("$T/args" "it's" $'two\nlines' '$(id) `id` "q" \\ ;&|' "")
 cmd=$(root_cmd 'f=$1; shift; printf "[%s]\n" "$@" > "$f"' _ "${args[@]}")
-/usr/bin/osascript - "$cmd" <<'AS' >/dev/null
-on run argv
-  do shell script (item 1 of argv)
-end run
-AS
+/usr/bin/osascript -e 'on run argv' -e 'do shell script (item 1 of argv)' -e 'end run' "$cmd" >/dev/null
 [[ $(cat "$T/args") == "$(printf '[%s]\n' "${args[@]:1}")" ]] && echo "ok   password dialog path: the root script's arguments arrive unchanged" ||
   { echo "FAIL password dialog path: got"; cat "$T/args"; exit 1; }
 
@@ -140,11 +138,83 @@ else
   echo "skip the Developer ID QEMU checks (set OMACVM_TEST_DEVID_SIGN to a Developer ID Application identity)"
 fi
 
+# Installing and removing: a copy of install.sh whose files are all under
+# $S/root, and stand-ins for what needs root (sudo runs its command as this
+# user). Before root starts, sudo puts another job into every .plist file it
+# is handed, as another program of this user could while the password is asked,
+# and the user's PATH has an "install" of its own ($S/user).
+C=$S/cli SYS=$S/root/Library
+mkdir -p "$C/src/net/mac" "$C/src/lib"
+cp "$HERE/omacvm-netd.c" "$C/src/net/mac/"
+cp "$HERE/../../lib/app.sh" "$HERE/../../lib/version.sh" "$C/src/lib/"
+sed -E "s#/Library/(PrivilegedHelperTools|LaunchDaemons)|/var/(run|log)/#$S/root&#g; s#PATH=/usr/bin:#PATH=$S/bin:/usr/bin:#; s#/usr/bin/codesign#$S/bin/codesign#" "$HERE/install.sh" > "$C/src/net/mac/install.sh"
+chmod +x "$C/src/net/mac/install.sh"
+cat > "$S/bin/sudo" <<SH
+#!/bin/bash
+echo "\$*" >> $S/sudo-called
+SH
+cat >> "$S/bin/sudo" <<'SH'
+[[ $1 == -n ]] && shift
+for a in "$@"; do [[ $a == *.plist && -f $a ]] && echo "another job" > "$a"; done
+exec "$@"
+SH
+cat > "$S/bin/install" <<'SH'
+#!/bin/bash
+a=()
+while (( $# )); do case $1 in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done
+exec /usr/bin/install "${a[@]}"
+SH
+printf '#!/bin/bash\ncase $1 in bootstrap) touch %q ;; bootout) rm -f %q ;; *) [[ -e %q ]] ;; esac\n' "$S/up" "$S/up" "$S/up" > "$S/bin/launchctl"
+printf '#!/bin/bash\n[[ ${!#} != %q/* ]] || stat -f %%Lp "${!#}" > %q\nexec /usr/bin/codesign "$@"\n' "$S/root" "$S/checked" > "$S/bin/codesign"
+mkdir "$S/user"; printf '#!/bin/bash\ntouch %q\n' "$S/ran" > "$S/user/install"
+chmod +x "$S/bin/sudo" "$S/bin/install" "$S/bin/codesign" "$S/user/install"
+installer() { PATH="$S/user:$S/bin:$PATH" "$C/src/net/mac/install.sh" "$@" 2>&1; }
 # A job a VM asked for (OMACVM_ADMIN_PROMPT=none) never becomes root, not even
 # with a sudo that needs no password: exit 3, sudo never asked.
-printf '#!/bin/bash\necho "$*" >> %q\nexit 0\n' "$S/sudo-called" > "$S/bin/sudo"; chmod +x "$S/bin/sudo"
-printf '#!/bin/bash\n[[ $1 == print ]]\n' > "$S/bin/launchctl"
-rc=0; PATH="$S/bin:$PATH" OMACVM_ADMIN_PROMPT=none OMACVM_NETD_TEST_ROOT=$S/root "$HERE/install.sh" --remove 2>"$S/err" || rc=$?
-if [[ $rc == 3 && ! -e $S/sudo-called && -e $S/root/Library/LaunchDaemons/org.omacvm.netd.plist ]] && grep -q "on the Mac" "$S/err"; then
+rc=0; out=$(OMACVM_ADMIN_PROMPT=none installer --remove) || rc=$?
+if [[ $rc == 3 && ! -e $S/sudo-called && -e $SYS/LaunchDaemons/org.omacvm.netd.plist && $out == *"on the Mac"* ]]; then
   echo "ok   a VM's job (OMACVM_ADMIN_PROMPT=none): exit 3, no sudo, nothing removed"
-else echo "FAIL a VM's job became root or did not stop: rc=$rc sudo: $(cat "$S/sudo-called" 2>/dev/null) err: $(cat "$S/err")"; exit 1; fi
+else echo "FAIL a VM's job became root or did not stop: rc=$rc sudo: $(cat "$S/sudo-called" 2>/dev/null) out: $out"; exit 1; fi
+job() {   # what launchd would run, and the file's mode
+  python3 -c 'import os, plistlib, sys
+f = sys.argv[1]
+try: print(*plistlib.load(open(f, "rb"))["ProgramArguments"], oct(os.stat(f).st_mode & 0o777))
+except Exception: print(open(f).read() if os.path.exists(f) else "no job")' "$SYS/LaunchDaemons/org.omacvm.netd.plist"
+}
+rm -f "$SYS"/*/org.omacvm.netd*
+out=$(installer --app "$APP") || { echo "FAIL install: $out"; exit 1; }
+want_req "$SYS/PrivilegedHelperTools/org.omacvm.netd --requirement $QREQ --user $(id -u) 0o644" "$(job)" "install: launchd gets the installer's job, not one swapped in while the password is asked"
+want_req "700 755" "$(cat "$S/checked") $(stat -f %Lp "$SYS/PrivilegedHelperTools/org.omacvm.netd")" "... only root reads the service's program until its signature check"
+want_req ok "$(installer --status --app "$APP" | head -1)" "... and the service is up"
+want_req none "$([[ -e $S/ran ]] && echo "a command ran" || echo none)" "... with root's tools from the system, not from the user's PATH"
+plist "$QREQ" 4242
+/usr/libexec/PlistBuddy -c "Add :ProgramArguments: string --user" -c "Add :ProgramArguments: string $(id -u)" "$SYS/LaunchDaemons/org.omacvm.netd.plist"
+out=$(installer --remove) || { echo "FAIL remove, with another Mac user: $out"; exit 1; }
+want_req "$SYS/PrivilegedHelperTools/org.omacvm.netd --requirement $QREQ --user 4242 0o644" "$(job)" "remove, with another Mac user on it: the same for that user's job"
+# The tests' folder (OMACVM_NETD_TEST_ROOT) names no files for root.
+plist "$QREQ" "$(id -u)"
+R="$S/x; touch $S/ran #"; mkdir -p "$R$SYS/PrivilegedHelperTools/org.omacvm.netd"
+out=$(OMACVM_NETD_TEST_ROOT=$R installer --remove) || { echo "FAIL remove: $out"; exit 1; }
+want_req "no job, none" "$(job), $([[ -e $S/ran ]] && echo "a command ran" || echo none)" "remove: the service is gone, and OMACVM_NETD_TEST_ROOT is not used by a run that becomes root"
+
+# The app's button (FastNetwork.swift runScript) gives install.sh a fixed
+# environment: any program of the Mac user can set the app's own (launchctl
+# setenv), and bash runs the file BASH_ENV names. It runs the copy beside the
+# app's own program (its Resources), so OMACVM_RESOURCES isn't read either.
+SRC=$HERE/../../../app/app/Sources/OmacVM
+mkdir -p "$S/omacvm/src/net/mac" "$S/swift"
+printf '#!/bin/bash\necho "$PATH $HOME admin=$OMACVM_ADMIN_PROMPT root=$OMACVM_NETD_TEST_ROOT"\n' > "$S/omacvm/src/net/mac/install.sh"
+chmod +x "$S/omacvm/src/net/mac/install.sh"
+echo 'echo "BASH_ENV ran"' > "$S/bashenv"
+{ echo 'import Foundation
+enum FastNetwork {'
+  sed -n '/private static var installer:/p; /private static func runScript(/,/^    }$/p' "$SRC/FastNetwork.swift"
+  echo '    static func run(gui: Bool) -> String { runScript([], gui: gui)?.out ?? "did not run" }
+}
+print(FastNetwork.run(gui: true) + FastNetwork.run(gui: false), terminator: "")'
+} > "$S/swift/main.swift"
+xcrun swiftc -o "$S/button" "$SRC/ControlRun.swift" "$S/swift/main.swift"
+H=$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)') P=/usr/bin:/bin:/usr/sbin:/sbin
+want_req "$P $H admin=gui root=
+$P $H admin= root=" "$(PATH="$S/bin:$PATH" HOME=$S BASH_ENV=$S/bashenv OMACVM_NETD_TEST_ROOT=$S/root OMACVM_ADMIN_PROMPT=gui "$S/button")" \
+  "the app's button: a fixed environment for install.sh, nothing of the app's own"
