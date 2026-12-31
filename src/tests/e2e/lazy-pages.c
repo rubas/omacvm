@@ -279,17 +279,15 @@ static uint32_t import_fd(int fd, int dmabuf) {
 }
 static void t_dmabuf_mmap(void) {
   int fd = open_gpu(), fd2 = open_gpu();
-  struct stage s = stage(fd, W * H * 4);
+  struct stage s = stage(fd, W * H * 4), s2 = stage(fd2, W * H * 4);   /* s2 first: it makes the client's context */
   long m = pinned_mb();
   struct res t = pattern_texture(fd, W, H, &s, 7);
   int db = export_fd(&t);
-  struct stage s2 = stage(fd2, W * H * 4);   /* first: it makes the client's context */
   struct res t2 = t;
   t2.fd = fd2;
   t2.bo = import_fd(fd2, db);
   long w = host_wrong(&t2, &s2, 7);
   result(t2.bo && w == 0, "dma-buf: another client reads it on the host (%ld wrong)", w);
-  unstage(&s2);
   expect_pages("dma-buf export and import into virtio-gpu", m, !lazy);
   uint32_t *p = mmap(NULL, t.size, PROT_READ | PROT_WRITE, MAP_SHARED, db, 0);
   expect_pages("dma-buf mmap", m, 1);
@@ -301,6 +299,7 @@ static void t_dmabuf_mmap(void) {
   close(db);
   drop(&t2);
   drop(&t);
+  unstage(&s2);
   unstage(&s);
   close(fd2);
   close(fd);
@@ -352,12 +351,9 @@ static void t_vmap(void) {
   struct drm_mode_card_res cr = {.crtc_id_ptr = (uintptr_t)crtc, .connector_id_ptr = (uintptr_t)conn, .count_crtcs = 8, .count_connectors = 8};
   if (xioctl(o, DRM_IOCTL_MODE_GETRESOURCES, &cr) || !cr.count_crtcs || !cr.count_connectors) { perror("vkms resources"); fails++; return; }
   struct drm_mode_modeinfo modes[64];
-  struct drm_mode_get_connector gc = {.connector_id = conn[0], .modes_ptr = (uintptr_t)modes, .count_modes = 64};
-  gc.count_modes = 0;
+  struct drm_mode_get_connector gc = {.connector_id = conn[0], .modes_ptr = (uintptr_t)modes, };
   xioctl(o, DRM_IOCTL_MODE_GETCONNECTOR, &gc);
-  uint32_t props[64], encs[8];
-  uint64_t vals[64];
-  gc.props_ptr = (uintptr_t)props; gc.prop_values_ptr = (uintptr_t)vals; gc.encoders_ptr = (uintptr_t)encs;
+  gc.count_props = gc.count_encoders = 0;
   if (gc.count_modes > 64) gc.count_modes = 64;
   xioctl(o, DRM_IOCTL_MODE_GETCONNECTOR, &gc);
   int mi = -1;
