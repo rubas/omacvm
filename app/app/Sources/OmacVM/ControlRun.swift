@@ -39,14 +39,7 @@ enum ControlRun {
     static func bridgeID(test: Bool) -> String { test ? "org.omacvm.test.bridge" : "org.omacvm.bridge" }
 
     /// This user's own values, never from the environment: home, name, temp folder.
-    struct User {
-        let home: String, name: String, tmp: String
-        /// A script's whole environment: these values and `path`.
-        func environment(path: String) -> [String: String] {
-            ["PATH": path, "HOME": home, "USER": name, "LOGNAME": name,
-             "LANG": "en_US.UTF-8", "TERM": "dumb", "TMPDIR": tmp]
-        }
-    }
+    struct User { let home: String, name: String, tmp: String }
 
     /// The run, or why not. `ownCLI`: this app's omacvm
     /// (Contents/Resources/omacvm/omacvm), compared as real paths; it runs
@@ -63,7 +56,8 @@ enum ControlRun {
         if let o = args.dropFirst(2).first(where: { refusedOptions.contains($0.split(separator: "=", maxSplits: 1).first.map(String.init) ?? $0) }) {
             return .failure(Refusal(why: "not an option the control centre uses: \(o)"))
         }
-        var env = user.environment(path: path)
+        var env = ["PATH": path, "HOME": user.home, "USER": user.name, "LOGNAME": user.name,
+                   "LANG": "en_US.UTF-8", "TERM": "dumb", "TMPDIR": user.tmp]
         if environment["OMACVM_PROGRESS"] == "json" { env["OMACVM_PROGRESS"] = "json" }
         // The fast network's service is installed or updated only when the
         // person asks at the Mac (src/net/mac/install.sh as_root: exit 3).
