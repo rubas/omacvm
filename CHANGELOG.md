@@ -3,6 +3,12 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## Unreleased
+
+- **Animations in the VM are more even.** macOS ran the VM's timers up to 5 ms late, and the desktop
+  in the VM draws on one of them. Now it is about 1 ms. That shows most at 60 Hz. The "VM timers"
+  line of `omacvm check` says whether it is on. Needs the app update.
+
 ## 3.9.0
 
 New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a
