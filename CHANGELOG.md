@@ -18,6 +18,9 @@ in more words.
   Tools, an unlocked login at its screen and two one-time permissions in System Settings. Run
   `omacvm enable mac-windows` on the VM's Mac and `omacvm-mac use HOST` in Omarchy
   ([docs/mac-windows.md](docs/mac-windows.md)).
+- **The fast network's installer hands the service's settings straight to macOS.** They no longer go
+  through a file in your temporary folder while macOS asks for the password, and the app starts the
+  installer with a fixed environment.
 - **Keys show sooner in Chromium, Chrome and Brave while a page moves.** Chromium-based browsers in the
   VM now keep one finished frame waiting instead of two, so on a page that animates a key reaches the
   screen about 10 ms sooner at 120 Hz (46 ms instead of 56 to the frame in a test VM). OmacVM puts
