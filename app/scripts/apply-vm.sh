@@ -55,11 +55,12 @@ done
 args=(--vm "$NAME" --vm-type app --ip "127.0.0.1:$SSH_PORT" --user "$VM_USER" --keyboard "$KEYBOARD" --key "$KEY" --vm-key "$VM_KEY")
 # The VM's features: its record (the features file) once the first apply wrote
 # it, else the setup's choice (vm.env FEATURES). The fast network is the
-# app's own switch (its fast-network file), which apply reads itself.
+# app's own switch (its fast-network file), which apply reads itself. It reads
+# mac-windows itself too, as a disable may come in between.
 feats=${FEATURES:-}
 [[ -s $VM_DIR/features ]] && feats=$(cat "$VM_DIR/features")
 for f in $feats; do
-  [[ $f == fast-network=* ]] || args+=(--feature "$f")
+  [[ $f == fast-network=* || $f == mac-windows=* ]] || args+=(--feature "$f")
 done
 # A changed SSH host key: say how to forget it the app's way.
 OMA_RESET_HINT="bash '$HERE/apply-vm.sh' '$VM_DIR' --reset-host-key"

@@ -1,0 +1,11 @@
+# OmacVM: builds the Mac windows' client again when an update brought an FFmpeg with
+# another library name (src/mac-windows/guest/install.sh).
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = ffmpeg
+
+[Action]
+Description = Checking OmacVM's Mac windows...
+When = PostTransaction
+Exec = /usr/local/share/omacvm/mac-windows/guest/install.sh on

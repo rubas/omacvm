@@ -152,6 +152,7 @@ step() { echo "step \$1" >> "\$CALLS"; }
 log() { :; }
 info() { echo "info \$*" >> "\$CALLS"; }
 die() { echo "die" >> "\$CALLS"; exit 1; }
+on() { :; }; feature_index() { echo 0; }; mac_windows_on() { :; }
 FV=(new); PREV=(old); GI_LOG=$T/gi.log; IP=vm; S=/usr/local/share/omacvm; VM=t; had=3.1.24; now=3.1.25; KNOWN=""; GI_ARGS=""
 $blk
 EOF
