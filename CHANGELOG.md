@@ -18,6 +18,10 @@ in more words.
   Tools, an unlocked login at its screen and two one-time permissions in System Settings. Run
   `omacvm enable mac-windows` on the VM's Mac and `omacvm-mac use HOST` in Omarchy
   ([docs/mac-windows.md](docs/mac-windows.md)).
+- **The list of the Mac's local ports holds for all its loopback addresses.** On QEMU's user network the
+  list applied to `10.0.2.2` and its IPv6 address. It now also applies when a program in the VM sends to
+  an address that means the Mac itself there, such as `127.0.0.1`, `::1` or a link-local one
+  ([docs/routes/app.md](docs/routes/app.md)).
 - **The fast network's installer hands the service's settings straight to macOS.** They no longer go
   through a file in your temporary folder while macOS asks for the password, and the app starts the
   installer with a fixed environment.
