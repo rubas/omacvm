@@ -714,7 +714,7 @@ damage_line() {   # BUILD-DAMAGE LOADER-WORD ASKED(1/0)
 }
 # The "Texture memory" line: whether textures take the VM's memory only when a
 # program in the VM reads or writes them there (OmacVM's driver with
-# lazy_pages=1, ADR 0078) instead of their full size at once. From the loader's
+# lazy_pages=1, ADR 0082) instead of their full size at once. From the loader's
 # word, this kernel's build (lazy: it has the option, next: so does it, but it
 # is newer than this start, old: an older OmacVM's without it, none) and whether
 # this start asked for it (omacvm.lazypages=1: the app's lazyTextures, on by

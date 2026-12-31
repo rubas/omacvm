@@ -1,5 +1,5 @@
 /* Every way a virtio-gpu texture's guest pages get used (lazy_pages of OmacVM's
- * virtio-gpu, ADR 0078), with raw ioctls and virgl commands instead of Mesa.
+ * virtio-gpu, ADR 0082), with raw ioctls and virgl commands instead of Mesa.
  * Checks the contents, the pages held (Unevictable) and that nothing hangs, with
  * the option on or off. In the VM, as root:
  *   gcc -O2 -o /tmp/lazy-pages lazy-pages.c && /tmp/lazy-pages

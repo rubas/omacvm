@@ -1,4 +1,4 @@
-# 0078: Textures start with one page and get VM memory only when needed
+# 0082: Textures start with one page and get VM memory only when needed
 
 Status: proposed, built, on by default.
 

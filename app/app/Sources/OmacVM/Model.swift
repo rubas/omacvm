@@ -846,7 +846,7 @@ enum Settings {
         if hdr { return (false, "HDR start: not checked on an HDR display yet") }
         return (true, "only what the VM changed is drawn into the window's picture")
     }
-    /// Textures without memory in the VM (ADR 0078; on by default): a texture's
+    /// Textures without memory in the VM (ADR 0082; on by default): a texture's
     /// pixels are on the Mac's GPU, but Linux's virtio-gpu driver also pins its
     /// full size in the VM's memory. OmacVM's driver does that only once the
     /// VM reads or writes the texture there (SMBIOS omacvm.lazypages=1, module
