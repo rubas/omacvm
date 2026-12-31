@@ -43,6 +43,13 @@ in more words.
 - **A build of your own stays yours.** An OmacVM.app that you built and signed with your own
   certificate no longer puts the release over itself, with Check Now, `u` in the control centre or
   `omacvm update`. Each of them says why. A copy under another name still updates.
+- **The VM keeps working while the Mac is busy, with the memory-optimized kernel**: when other
+  programs filled the Mac's cores, the VM could slow to a crawl, as Linux's locks made every CPU of the
+  VM wait for the one next in line, also while macOS was not running that one. The kernel now has the
+  fallback for VMs that Linux has on x86 (ADR 0081). With 18 vCPUs on an M5 Max and 8 busy threads on
+  the Mac, a small kernel build in the VM takes 11 to 16 s instead of 22 s to more than 50 s, depending
+  on the VM's huge pages setting. It comes with the VM's next kernel build, and `omacvm check` shows
+  it as "VM spinlocks".
 
 ## 3.9.0
 
