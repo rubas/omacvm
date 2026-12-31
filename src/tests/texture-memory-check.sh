@@ -30,6 +30,8 @@ expect "asked, no build and no loader: skip" "" none 1 skip "(no build; Update V
 expect "asked, stamp out of date after an update: skip, Update VM" "stock stamp out of date" lazy 1 skip "Update VM builds it"
 expect "asked, before Update VM, the older driver for the damage fix: skip" "omacvm 8-bit" old 1 skip "Update VM"
 expect "asked, before Update VM, the older loader took the stock driver: skip" "stock not asked for this start" old 1 skip "Update VM"
+expect "asked, Update VM has built it since the start: skip, at the next start" "omacvm 8-bit" next 1 skip "loads when the VM starts again"
+expect "asked, the first build since the start: skip, at the next start" "stock not built for 7.3.7-1" next 1 skip "loads when the VM starts again"
 expect "asked, ours without it: skip, --status says why" "omacvm 8-bit without lazy_pages" old 1 skip "does not fit this kernel version"
 expect "asked, only that, a build without it: skip" "stock built without lazy_pages for 7.4.1-1" old 1 skip "does not fit this kernel version"
 expect "asked, built, insmod failed: warn with the loader's word" "stock insmod failed: x" lazy 1 warn "stock insmod failed: x"

@@ -715,11 +715,11 @@ damage_line() {   # BUILD-DAMAGE LOADER-WORD ASKED(1/0)
 # The "Texture memory" line: whether textures take the VM's memory only when a
 # program in the VM reads or writes them there (OmacVM's driver with
 # lazy_pages=1, ADR 0078) instead of their full size at once. From the loader's
-# word, this kernel's build (lazy: it has the option, old: an older OmacVM's
-# without it, none) and whether this start asked for it (omacvm.lazypages=1: the
-# app's lazyTextures, on by default, not in GPU safe mode). Only a build that has
-# it and did not load warns. "STATUS<TAB>DETAIL". src/tests/texture-memory-check.sh.
-texture_memory_line() {   # LOADER-WORD BUILD(lazy/old/none) ASKED(1/0)
+# word, this kernel's build (lazy: it has the option, next: so does it, but it
+# is newer than this start, old: an older OmacVM's without it, none) and whether
+# this start asked for it (omacvm.lazypages=1: the app's lazyTextures, on by
+# default, not in GPU safe mode). Only a build that has it and did not load warns. "STATUS<TAB>DETAIL". src/tests/texture-memory-check.sh.
+texture_memory_line() {   # LOADER-WORD BUILD(lazy/next/old/none) ASKED(1/0)
   local st=$1 build=$2 full="every texture takes its full size in VM memory"
   if [[ $st == *lazy_pages=1* ]]; then
     printf 'ok\t%s\n' "OmacVM's driver allocates VM memory for a texture only when a program in the VM reads or writes it"
@@ -727,6 +727,8 @@ texture_memory_line() {   # LOADER-WORD BUILD(lazy/old/none) ASKED(1/0)
     printf 'skip\t%s\n' "on-demand allocation was not requested for this boot (lazyTextures is off, GPU safe mode is on or the app is an older version): $full"
   elif [[ $st == *"without lazy_pages"* ]]; then
     printf 'skip\t%s\n' "OmacVM's driver is built for this kernel, but without on-demand allocation because the change does not fit this kernel version (omacvm-virtio-gpu-build --status says why)"
+  elif [[ $build == next ]]; then
+    printf 'skip\t%s\n' "OmacVM's driver with on-demand allocation is built, but this VM is still running the driver it started with (the new one loads when the VM starts again): every texture takes its full size in VM memory until then"
   elif [[ $build == none || $st == "stock stamp out of date"* ]]; then
     st=${st#stock }
     printf 'skip\t%s\n' "OmacVM's driver is not built for this kernel yet (${st:-no build}; Update VM builds it and needs internet once): $full until then"
@@ -1171,7 +1173,9 @@ app)
   esac
   asked=0; grep -qx 'OMACVM_LAZYPAGES=1' /run/omacvm/host.env 2>/dev/null && asked=1
   build=none ko=/usr/local/lib/omacvm/virtio-gpu/$(uname -r)/virtio-gpu.ko
-  [[ -f $ko ]] && { build=old; modinfo -F parm "$ko" 2>/dev/null | grep -q '^lazy_pages:' && build=lazy; }
+  if modinfo -F parm "$ko" 2>/dev/null | grep -q '^lazy_pages:'; then
+    build=lazy; (( $(stat -c %Y "$ko") < $(date +%s) - $(cut -d. -f1 /proc/uptime) )) || build=next
+  elif [[ -f $ko ]]; then build=old; fi
   IFS=$'\t' read -r ts td < <(texture_memory_line "$(cat /run/omacvm/virtio-gpu 2>/dev/null)" "$build" "$asked")
   case $ts in
     ok) ok "Texture memory" "$td" ;;
