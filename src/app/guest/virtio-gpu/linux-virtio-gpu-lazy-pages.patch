@@ -33,8 +33,8 @@ after mapping. A host on OpenGL ES also copies textures through their backing
 which OmacVM.app always is: the app asks for it (SMBIOS omacvm.lazypages=1).
 
 Upstream: not sent yet.
-Test: src/tests/virtio-gpu-patches.sh (applies to v7.2.11 and v7.3 after the
-other patches), src/tests/virtio-gpu-load.sh (the option per start) and
+Test: src/tests/virtio-gpu-patches.sh (applies to v7.2.11, v7.3 and v7.4 after
+the other patches), src/tests/virtio-gpu-load.sh (the option per start) and
 src/tests/e2e/lazy-pages.c, which runs every path above in a VM.
 --- a/drivers/gpu/drm/virtio/virtgpu_drv.h
 +++ b/drivers/gpu/drm/virtio/virtgpu_drv.h

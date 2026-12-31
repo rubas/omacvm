@@ -718,7 +718,8 @@ damage_line() {   # BUILD-DAMAGE LOADER-WORD ASKED(1/0)
 # word, this kernel's build (lazy: it has the option, next: so does it, but it
 # is newer than this start, old: an older OmacVM's without it, none) and whether
 # this start asked for it (omacvm.lazypages=1: the app's lazyTextures, on by
-# default, not in GPU safe mode). Only a build that has it and did not load warns. "STATUS<TAB>DETAIL". src/tests/texture-memory-check.sh.
+# default, not in GPU safe mode). Only a build that has it and did not load
+# warns. "STATUS<TAB>DETAIL". src/tests/texture-memory-check.sh.
 texture_memory_line() {   # LOADER-WORD BUILD(lazy/next/old/none) ASKED(1/0)
   local st=$1 build=$2 full="every texture takes its full size in VM memory"
   if [[ $st == *lazy_pages=1* ]]; then

@@ -121,8 +121,17 @@ off and with it on.
 - OmacVM runs virglrenderer on desktop OpenGL. If it ever runs on OpenGL ES,
   virglrenderer copies some textures through their guest pages in
   `vrend_resource_copy_fallback`. The option has to stay off then.
-- On Linux 7.4 the base deep-colour patch does not apply yet. That kernel
-  runs the stock driver and textures take their full size.
+- OmacVM's `virtio-gpu` driver now builds on Linux 7.4 as well. Because 7.4
+  already has the fix that OmacVM's driver was loaded for on older kernels, a
+  normal start there used the kernel's own driver until now, while turning
+  `lazy_pages` on loads OmacVM's driver. On 2026-12-31 we ran the
+  memory-optimized build of Linux 7.4 in a VM with 12 vCPUs and 8 GB on the
+  same Mac at 5120x2880 with the window hidden, where 508 MB were pinned at
+  idle with `lazy_pages` off and 265 MB with it on (one start each). With
+  `lazy_pages` on, every test in `lazy-pages.c` except the one that needs vkms
+  passed, as did 4000 rounds of a first map during another program's copies. A
+  window in a screenshot showed the right picture. The browser, video, screen
+  sharing and low memory tests ran on 7.3.7 only.
 - The patch has not been sent upstream to Linux yet.
 
 `src/tests/e2e/lazy-pages.c` goes through every path with raw ioctls and
