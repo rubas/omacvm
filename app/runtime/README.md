@@ -357,7 +357,7 @@ commit 82927e9. Changes here:
   fd or mapping still counts. Checked by `Tests/virgl/test-venus-budget-storage.c`
 - `patches/virgl-venus-thread-qos.patch`: the Venus threads run at
   user-initiated, so a busy Mac holds a VM app's Vulkan back less (WebGL
-  Aquarium on Vulkan, M5 Max with a busy loop per core: 70 -> 80 fps). vkr no
+  Aquarium on Vulkan, Mac with a busy loop per core: 70 -> 80 fps). vkr no
   longer calls `setpriority`, which on macOS gave all of QEMU the nice value of
   an app's pipeline thread. Checked by `Tests/virgl/test-venus-threads.c`
 - `patches/virgl-venus-lost-context-count.patch`: a Venus context vkr's ring

@@ -6,7 +6,8 @@ in more words.
 ## Unreleased
 
 - **A busy Mac slows Vulkan apps in the VM less**: their threads on the Mac now go before most other work
-  there. With every core of an M5 Max busy, WebGL Aquarium in Chromium on Vulkan goes from 70 to 80 fps.
+  there. With every core of an Apple silicon Mac busy, WebGL Aquarium in Chromium on Vulkan goes from
+  70 to 80 fps.
 - **A Vulkan app that prepares its shaders on a low-priority thread no longer slows the whole VM**: all
   of QEMU got that priority and kept it until the VM's next start.
 

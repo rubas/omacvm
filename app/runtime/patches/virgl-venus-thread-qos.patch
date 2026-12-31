@@ -7,7 +7,7 @@ positive nice value stays at the default class. vkr no longer calls setpriority
 on macOS.
 Why: they ran at the default class, like the vCPUs and most programs on the
 Mac, so on a busy Mac the app in the VM waited for each of them. With a busy
-loop per core of an M5 Max WebGL Aquarium in the VM went from 70 to 80 fps
+loop per core of an Apple silicon Mac WebGL Aquarium in the VM went from 70 to 80 fps
 (medians of 4 and 3 runs in turns, on a KosmicKrisp that copies less per draw).
 On a quiet Mac it stays the same. Not user-interactive like QEMU's main loop,
 which moves the VM's input and part of its sound (ADR 0036): an app that draws
