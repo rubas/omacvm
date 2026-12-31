@@ -19,6 +19,10 @@ in more words.
   Tools, an unlocked login at its screen and two one-time permissions in System Settings. Run
   `omacvm enable mac-windows` on the VM's Mac and `omacvm-mac use HOST` in Omarchy
   ([docs/mac-windows.md](docs/mac-windows.md)).
+- **The list of the Mac's local ports holds for all its loopback addresses.** On QEMU's user network the
+  list applied to `10.0.2.2` and its IPv6 address. It now also applies when a program in the VM sends to
+  an address that means the Mac itself there, such as `127.0.0.1`, `::1` or a link-local one
+  ([docs/routes/app.md](docs/routes/app.md)).
 - **Keyboard access: OmacVM is in the list by itself.** Allow… asked macOS with a request that no
   list of Privacy & Security shows (macOS 27.2: OmacVM was in no list, and had to be added with +).
   OmacVM now asks with Accessibility's own request, so macOS lists OmacVM under Accessibility
