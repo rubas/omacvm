@@ -240,7 +240,7 @@ as_root() {   # SCRIPT ARGS...: one sudo (or one password dialog) for all of it
   fi
   if [[ ${OMACVM_ADMIN_PROMPT:-} == gui ]]; then
     # sudo without a password (the person's own sudo setting): no dialog.
-    if sudo -n true 2>/dev/null; then sudo -n /bin/bash -c "$@"; return; fi
+    if sudo -n /usr/bin/true 2>/dev/null; then sudo -n /bin/bash -c "$@"; return; fi
     local out rc=0
     # The command goes in as an argument, never into AppleScript's text (and
     # that text not through a here-document, see make_plist).
@@ -254,7 +254,7 @@ as_root() {   # SCRIPT ARGS...: one sudo (or one password dialog) for all of it
     [[ -z $out ]] || printf '%s\n' "$out" >&2
     return 0
   fi
-  if ! sudo -n true 2>/dev/null; then
+  if ! sudo -n /usr/bin/true 2>/dev/null; then
     { : < /dev/tty; } 2>/dev/null || { echo "the fast network's service needs an administrator's password to install or update, and there is no terminal to ask in: run omacvm enable fast-network in Terminal, or use Update… under Fast network in OmacVM" >&2; exit 3; }
     echo "==> the fast network is a system service: macOS asks for your password (sudo)" >&2
   fi
