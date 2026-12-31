@@ -125,6 +125,21 @@ OmacVM is OmacVM.app only. Parallels, UTM and VMware Fusion were retired in
 (`src/tests/no-retired-routes.sh` checks it).
 Delete test VMs when you're done.
 
+### Clone a test VM
+
+Need more than one test VM? Build one, shut it down and clone it. A clone takes
+seconds and only the disk space it changes. A second build takes about 12 GB
+more. In the VMs folder (`~/OmacVM` unless set in the app):
+
+```bash
+from="OmacVM Test-base" to="OmacVM Test-<topic>" port=52391   # a free port
+mkdir "$to" && cp -c "$from"/{disk.img,efi-vars.fd,ssh-key,ssh-key.pub,features,ready} "$to"/
+sed -e "s/^NAME=.*/NAME='$to'/" -e "s/^SSH_PORT=.*/SSH_PORT='$port'/" "$from/vm.env" > "$to/vm.env"
+```
+
+A VM with a home disk also needs its `data.img`. Leave out `fast-network`, as
+it holds the VM's network address.
+
 ## Pull requests
 
 - **One concern per PR.** A fix and a cleanup are two PRs.
