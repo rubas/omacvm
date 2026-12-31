@@ -8,10 +8,13 @@
 # free pages; the whole cache (drop_caches) only when the kernel has no
 # cold-only way. idle (the VM is quiet): the same above min(2 GB, a quarter of
 # the VM), never the whole cache, act=busy when the VM's PSI says it is busy,
-# its cache left alone on the memory-optimized kernel (MGLRU). compact (after
-# the warning's drop): compaction only. Each ends with one write to
-# compact_memory when 256 MB or more is free in blocks under the reporting
-# order and memory PSI some avg10 <= 0.10, killed at its time cap, one run at a
+# its cache left alone on the memory-optimized kernel (MGLRU). cold (every 5
+# minutes with that kernel): what was in each cgroup's oldest generation one
+# step ago goes, then a new generation. compact (after the warning's drop):
+# compaction only. idle, compact and cold end with one write to
+# compact_memory when 256 MB or more (cold: 1/32 of the VM more than the last
+# one left) is free in blocks under the reporting order and memory PSI some
+# avg10 <= 0.10, killed at its time cap, one run at a
 # time (flock). Never the reporting order, swap or zram. Also: the app runs it
 # from its bundle, and nothing in the VM runs it by itself (an old app with a
 # new VM does nothing new).
@@ -187,6 +190,115 @@ expect "idle on the memory-optimized kernel (MGLRU on): its cache stays, compact
 echo 0x0000 > "$T/g/sys/kernel/mm/lru_gen/enabled"; echo keep > "$T/g/proc/sys/vm/compact_memory"
 expect "  MGLRU built in but off: as the stock kernel" "reclaim" "$(key "$(run "$T/g" idle)" act)"
 
+# cold: MGLRU's debugfs file as Linux 7.3.7 and 7.4 write it. "kernel" does what Linux does with a command to it (tried
+# on a real one, ADR 0080): "+" opens a generation and folds the oldest of four into the next, "-" takes file pages, oldest
+# generation first, and counts them. With DIR/deaf it refuses, with DIR/odd the file has another format from then on,
+# with DIR/slow an eviction takes a second.
+cat > "$T/bin/kernel" <<'SH'
+#!/bin/bash
+read -r cmd; echo "$cmd" >> "$1/told"; [[ ! -e $1/deaf ]] || exit 1
+[[ ! -e $1/slow || $cmd != -* ]] || sleep 1
+awk -v cmd="$cmd" -v stat="$1/took" '
+  function flush(i) {
+    if (hit && c[1] == "+" && c[4] == seq[n]) {
+      if (n == 4) { anon[2] += anon[1]; file[2] += file[1]; first = 2 }
+      seq[++n] = c[4] + 1; age[n] = anon[n] = file[n] = 0
+    }
+    if (hit && c[1] == "-") for (i = 1; i <= n && seq[i] <= c[4]; i++) { t = file[i] < c[6] ? file[i] : c[6]; file[i] -= t; c[6] -= t; took += t }
+    for (i = first; i <= n; i++) printf " %10d %10d %10d  %10d \n", seq[i], age[i], anon[i], file[i]
+    n = 0; first = 1
+  }
+  BEGIN { split(cmd, c, " "); first = 1 }
+  $1 == "memcg" { flush(); hit = $2 == c[2]; print; next }
+  $1 == "node" { print; next }
+  { n++; seq[n] = $1; age[n] = $2; anon[n] = $3; file[n] = $4 }
+  END { flush(); print took + 0 > stat }' "$1/sys/kernel/debug/lru_gen" > "$1/new" && cat "$1/new" > "$1/sys/kernel/debug/lru_gen"
+[[ ! -e $1/odd ]] || echo "memcg one /x" >> "$1/sys/kernel/debug/lru_gen"
+taken "$1" "$(cat "$1/took")"
+SH
+cat > "$T/bin/taken" <<'SH'
+#!/bin/bash
+# taken DIR PAGES: the kernel's count of the file pages it took
+awk -v n="$2" '$1 == "pgsteal_file" { $2 += n } { print }' "$1/proc/vmstat" > "$1/v" && cat "$1/v" > "$1/proc/vmstat"
+SH
+chmod +x "$T/bin/kernel" "$T/bin/taken"
+mb() { echo $(( $1 * 1048576 / PG )); }
+gens() {   # ID FILE_MB: a cgroup with 4 generations, all its file pages in the oldest
+  printf 'memcg %d /user.slice/app %d.scope\n node     0\n' "$1" "$1"
+  printf ' %10d %10d %10d  %10d \n' 4 900000 10 "$(mb "$2")" 5 600000 10 0 6 300000 10 0 7 20000 10 0
+}
+mkcold() {   # DIR [CACHE_MB] [VM_MB]
+  rm -rf "$1"; mkroot "$1" 0 "${2:-12700}"; sed -i.bak "s/^MemTotal:.*/MemTotal: $(( ${3:-14336} * 1024 )) kB/" "$1/proc/meminfo"; mkdir -p "$1/sys/kernel/mm/lru_gen" "$1/sys/kernel/debug"
+  echo 0x0007 > "$1/sys/kernel/mm/lru_gen/enabled"; printf 'pgsteal_file 1234\ndrop_pagecache 2\n' >> "$1/proc/vmstat"
+  { gens 1 3200; gens 2 900; gens 3 50; } > "$1/sys/kernel/debug/lru_gen"; : > "$1/told"
+}
+cold() { OMACVM_GIVEBACK_TELL="kernel '$1'" run "$1" "${2:-cold}" 0 "${3:-90}"; }   # DIR [MODE] [BUDGET] (a busy machine takes its time)
+gen() {   # DIR AWK_PROGRAM: change the lines of the generations (cg: the cgroup)
+  awk '$1 == "memcg" { cg = $2 } NF == 4 && $1 != "memcg" { '"$2"' } { print }' "$1/sys/kernel/debug/lru_gen" > "$1/new" && cat "$1/new" > "$1/sys/kernel/debug/lru_gen"
+}
+later() { gen "$1" '$2 += 300000'; : > "$1/told"; }   # 5 minutes on
+files() { awk -v m="$(mb 1)" '$1 == "memcg" { if (s != "") printf "%d ", s / m; s = 0; next } NF == 4 { s += $4 } END { printf "%d", s / m }' "$1/sys/kernel/debug/lru_gen"; }   # MB per cgroup
+started() { mkcold "$@"; cold "$1" > /dev/null; later "$1"; }   # one step 5 minutes ago
+mkcold "$T/m"
+out=$(cold "$T/m")
+expect "cold, the first step: a generation for each cgroup with 1/256 of the VM in files (56 MB of 14 GB), also right after one the kernel opened; nothing goes" \
+  "cold + 1 0 7 + 2 0 7 3200 900 50" "$(key "$out" act) $(tr '\n' ' ' < "$T/m/told")$(files "$T/m")"
+expect "  1191 MB in small blocks: one compaction, and what it left" "1 ran 1191" "$(cm "$T/m") $(key "$out" cpt) $(cat "$T/m/run/omacvm-giveback.left")"
+later "$T/m"; gen "$T/m" 'if (cg == 1 && $1 == 5) $4 += '"$(mb 700)"'; if (cg == 3 && $1 == 4) $4 += '"$(mb 100)"
+out=$(cold "$T/m")
+expect "  5 minutes later exactly those files go, not the 700 MB that came in since" "cold 700 0 150" "$(key "$out" act) $(files "$T/m")"
+expect "  1/16 at a time, file pages only" "- 1 0 5 0 $(mb 200)" "$(head -1 "$T/m/told")"
+expect "  memory.reclaim and drop_caches not written" "|0" "$(cat "$T/m/sys/fs/cgroup/memory.reclaim")|$(cat "$T/m/proc/sys/vm/drop_caches")"
+: > "$T/m/told"; out=$(cold "$T/m"); later "$T/m"; cold "$T/m" > /dev/null
+expect "  asked before the 5 minutes are over: nothing; the next one goes on where it was" "cold 0 0 0 0" "$(key "$out" act) $(key "$out" steps) $(files "$T/m")"
+started "$T/m"; taken "$T/m" "$(mb 1000)"; gen "$T/m" 'if (cg == 1 && $1 == 5) $4 += '"$(mb 500)"
+cold "$T/m" > /dev/null
+expect "  the kernel took 1000 MB itself meanwhile, the oldest first: so many fewer go" "1500 900 50" "$(files "$T/m")"
+started "$T/m"; sed -i.bak 's/^drop_pagecache.*/drop_pagecache 3/' "$T/m/proc/vmstat"; cold "$T/m" > /dev/null
+expect "  the cache was dropped meanwhile: what is there came in since, and stays" "3200 900 50" "$(files "$T/m")"
+started "$T/m"; gen "$T/m" 'if (cg == 1) $1++'; cold "$T/m" > /dev/null
+expect "  the kernel opened a generation itself: that cgroup waits for the next step" "3200 0 50" "$(files "$T/m")"
+started "$T/m"; gen "$T/m" 'if (cg == 1 && $1 == 6) $4 = '"$(mb 3200)"'; if (cg == 1 && $1 == 5) $4 = '"$(mb 90)"
+sed -i.bak 's/^1 0 8 5 /1 0 8 6 /' "$T/m/run/omacvm-giveback.seen"; cold "$T/m" > /dev/null
+expect "  new files in a generation below the counted one: the kernel would take them first, so nothing goes" "3290 0 50" "$(files "$T/m")"
+zones() {   # DIR MB: files in the lower memory zone, 5 GB in the upper, a zone without memory above
+  printf 'Node 0, zone      DMA\n  per-node stats\n      nr_inactive_file 99\n  pages free     8364\n      nr_zone_inactive_file %d\n      nr_zone_active_file 0\nNode 0, zone   Normal\n      nr_zone_inactive_file %d\nNode 0, zone  Movable\n  pages free     0\n' \
+    "$(mb "$2")" "$(mb 5000)" > "$1/proc/zoneinfo"
+}
+started "$T/m"; zones "$T/m" 1000; gen "$T/m" 'if (cg == 1 && $1 == 5) $4 += '"$(mb 700)"; cold "$T/m" > /dev/null
+expect "  new files and 1000 MB in the lower memory zone, which the kernel empties last: these wait, so no new ones go" "1700 0 50" "$(files "$T/m")"
+started "$T/m"; zones "$T/m" 1000; gen "$T/m" 'if (cg == 1 && $1 == 5) $4 += '"$(mb 100)"; cold "$T/m" > /dev/null
+expect "  under an eighth of that is new: not worth waiting for" "100 0 50" "$(files "$T/m")"
+started "$T/m" 3500; cold "$T/m" > /dev/null
+expect "  an eighth of the VM always stays as cache (1.8 GB of 14)" "1492 900 50" "$(files "$T/m")"
+started "$T/m" 8000 49152; out=$(cold "$T/m")
+expect "a VM with 48 GB: 6 GB stay, and under 1.5 GB in small blocks no compaction" "1344 900 50 small" "$(files "$T/m") $(key "$out" cpt)"
+started "$T/m"; touch "$T/m/slow"; out=$(cold "$T/m" cold 19); some=$(files "$T/m"); rm "$T/m/slow"; later "$T/m"; cold "$T/m" > /dev/null
+expect "  no time for all of them: the step ends in order, and the next one takes the rest" "cold yes 0 0 50" \
+  "$(key "$out" act) $([[ $some != "3200 900 50" && $some != "0 0 50" ]] && echo yes) $(files "$T/m")"
+mkcold "$T/m"; cold "$T/m" > /dev/null; echo keep > "$T/m/proc/sys/vm/compact_memory"
+expect "the next compaction: not before 1/32 of the VM (448 MB) more than the last one left" "small keep" "$(key "$(cold "$T/m")" cpt) $(cm "$T/m")"
+echo 600 > "$T/m/run/omacvm-giveback.left"
+expect "  that much more than it left: again" "ran 1" "$(key "$(cold "$T/m")" cpt) $(cm "$T/m")"
+echo 5000 > "$T/m/run/omacvm-giveback.left"
+expect "  less than it left (the blocks joined by themselves): counted from there" "small 1191" "$(key "$(cold "$T/m")" cpt) $(cat "$T/m/run/omacvm-giveback.left")"
+started "$T/m"; rm "$T/m/run/omacvm-giveback.left"; echo keep > "$T/m/proc/sys/vm/compact_memory"
+expect "coldcache (macOS compresses the VM): the files, no compaction" "cold skip keep 0 0 50" \
+  "$(out=$(cold "$T/m" coldcache); echo "$(key "$out" act) $(key "$out" cpt) $(cm "$T/m") $(files "$T/m")")"
+for bad in "      7     300000         10          0          0 " "      7     300000         10          0x" "memcg one /x" " node 0 1" ""; do
+  mkcold "$T/m"; if [[ -n $bad ]]; then echo "$bad" >> "$T/m/sys/kernel/debug/lru_gen"; else rm "$T/m/sys/kernel/debug/lru_gen"; fi
+  out=$(cold "$T/m")
+  expect "  another format or no file (\"$bad\"): no command to the kernel, compaction still" "nogens 0 ran" \
+    "$(key "$out" act) $(wc -c < "$T/m/told" | tr -d ' ') $(key "$out" cpt)"
+done
+started "$T/m"; touch "$T/m/odd"
+expect "  another format after the first command: no second one" "nogens 1" "$(key "$(cold "$T/m")" act) $(wc -l < "$T/m/told" | tr -d ' ')"
+mkcold "$T/m"; touch "$T/m/deaf"
+expect "  the kernel refuses the commands" "nogens 3200 900 50" "$(key "$(cold "$T/m")" act) $(files "$T/m")"
+mkcold "$T/m"; echo 0x0000 > "$T/m/sys/kernel/mm/lru_gen/enabled"
+expect "  MGLRU off, or a stock kernel without it: nothing" "stock 0 keep stock" \
+  "$(key "$(cold "$T/m")" act) $(wc -c < "$T/m/told" | tr -d ' ') $(cm "$T/m") $(rm -r "$T/m/sys/kernel"; key "$(cold "$T/m")" act)"
+
 # compact (after the warning's drop, the pressure normal again): compaction only.
 mkroot "$T/c" 2850 12700
 out=$(run "$T/c" compact)
@@ -245,14 +357,14 @@ expect "stops after 20 s (7-8 steps at 3 s)" yes "$( (( took <= 24 && $(key "$ou
 
 # What the script may write: memory.reclaim ($f), drop_caches, compact_memory (as $1 of the sh under timeout -s KILL)
 # and its lock file, nothing else.
-expect "the script writes only memory.reclaim, drop_caches, compact_memory and its lock" \
-  '> "$1"|> "$R/proc/sys/vm/drop_caches"|> "$f"|>>"$L"' \
+expect "the script writes only memory.reclaim, drop_caches, compact_memory, its lock and what compaction left (the cold step: lru_gen and its record)" \
+  '> "$1"|> "$LEFT"|> "$R/proc/sys/vm/drop_caches"|> "$f"|>>"$L"' \
   "$(grep -v '^[[:space:]]*#' "$S" | grep -o -E '>>? *"[^"]*"' | LC_ALL=C sort -u | paste -sd '|' -)"
 expect "  \$f is memory.reclaim, \$1 compact_memory under timeout -s KILL, \$L the lock in /run" "1 1 1" \
   "$(grep -c '^    act=reclaim; f=$R/sys/fs/cgroup/memory.reclaim; left=$want$' "$S") $(grep -c -F "timeout -s KILL \"\$c\" sh -c 'echo 1 > \"\$1\"' sh \"\$R/proc/sys/vm/compact_memory\"" "$S") $(grep -c '^L=$R/run/omacvm-giveback.lock$' "$S")"
 expect "  no swap, zram, reporting order or balloon writes" "" \
   "$(grep -v '^[[:space:]]*#' "$S" | grep -n -e swapoff -e swapon -e zram -e 'page_reporting_order *"* *>' -e 'balloon.*>')"
-expect "the command the app sends stays small (under 5 KB)" yes "$( (( $(grep -v '^[[:space:]]*#' "$S" | wc -c) < 5120 )) && echo yes)"
+expect "the command the app sends stays small (under 8 KB)" yes "$( (( $(grep -v '^[[:space:]]*#' "$S" | wc -c) < 8192 )) && echo yes)"
 
 # omacvm check's "VM memory" row (src/cmd/check.sh) from the app's logs/memory-giveback; never a failure. The Mac side: macOS only.
 if [[ $(uname -s) == Darwin ]]; then
@@ -303,6 +415,16 @@ if [[ $(uname -s) == Darwin ]]; then
     "VM memory: 42.0 GB; give-back while macOS compresses: on; while the VM was idle it gave back memory once this run, 900 MB by its own count" "$(vmrow "$V")"
   printf 'count=0\nidle=0\nidle_mb=0\n' > "$V/logs/memory-giveback"
   expect "  none yet" "VM memory: 42.0 GB; give-back while macOS compresses: on; the VM freed no file cache this run" "$(vmrow "$V")"
+  # The memory-optimized kernel's step every 5 minutes: works, the kernel does not show the ages, the last one was stopped.
+  printf 'count=0\nidle=0\nidle_mb=0\ncold=12\ncold_mb=9728\ncold_at=%s\ncold_act=cold\n' "$at" > "$V/logs/memory-giveback"
+  expect "the memory-optimized kernel's unused files" \
+    "VM memory: 42.0 GB; give-back while macOS compresses: on; every 5 minutes the VM gives back files it no longer uses: 9.5 GB this run, last at 10:12" "$(vmrow "$V")"
+  sed -i.bak 's/^cold_act=.*/cold_act=nogens/' "$V/logs/memory-giveback"
+  expect "  a kernel that does not show their age" \
+    "VM memory: 42.0 GB; give-back while macOS compresses: on; the VM keeps files it no longer uses (its kernel does not show their age as expected) and gives back only scattered free memory" "$(vmrow "$V")"
+  sed -i.bak 's/^cold_act=.*/cold_act=killed/' "$V/logs/memory-giveback"
+  expect "  the last one did not finish" \
+    "VM memory: 42.0 GB; give-back while macOS compresses: on; the VM's last look for files it no longer uses did not finish (10:12)" "$(vmrow "$V")"
   printf 'count=0\ntrigger=off\noff=1\n' > "$V/logs/memory-giveback"
   expect "a balloon that does not report" "VM memory: 42.0 GB; give-back while macOS compresses: on; its balloon does not report free pages: what it frees stays on the Mac this run" "$(vmrow "$V")"
   printf 'count=1\nat=x;rm -rf /\nreturned_mb=$(id)\n' > "$V/logs/memory-giveback"
@@ -315,6 +437,8 @@ G=$R/app/app/Sources/OmacVM/GPUMemory.swift
 expect "the app carries the script from its bundle" 1 "$(grep -c '"Contents/Resources/omacvm/src/memory/guest/giveback.sh"' "$G")"
 expect "the app runs it through runAndWait, with \"compressing\", \"idle\" and \"compact\"" "1 1 1 1 1" \
   "$(grep -c '\["-c", script, "giveback", mode\], seconds: 30)' "$G") $(grep -c 'GuestAgent.runAndWait(socketPath: socket, "/bin/sh", \["-c", script, "giveback", mode\]' "$G") $(grep -c 'askVM("compressing", script, s)' "$G") $(grep -c 'askVM("idle", script, s)' "$G") $(grep -c 'askVM("compact", script, s)' "$G")"
+expect "  and with \"cold\", or \"coldcache\" when compaction could hurt" "1 1" \
+  "$(grep -c 'askVM(giveBack.coldCompacts(s, graphics: graphics) ? "cold" : "coldcache", script, s)' "$G") $(grep -c 'case "cold", "coldcache": coldAnswered(outcome, cap)' "$G")"
 expect "a silent agent: one line in qemu.log, not one per 30 s (the policy: desktop-tests)" "1 1 1" \
   "$(grep -c "did not answer: trying again" "$G") $(grep -B1 "did not answer: trying again" "$G" | grep -c 'if giveBack.misses == 1 {') $(grep -c 'giveBack.noAnswer(at:' "$G")"
 # While macOS compresses the VM, only with a QEMU that gives the pages back (MemoryGiveBack.pagesGoBack, read from
