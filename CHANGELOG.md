@@ -7,7 +7,7 @@ in more words.
 
 - **Vulkan apps in the VM that draw a lot are up to 1.9 times as fast** on macOS 26 and newer: each draw
   copies less on the Mac. WebGL Aquarium with 30,000 fish in Chromium on Vulkan goes from 45 to 86 fps
-  on an M5 Max. Programs on OpenGL stay as they were.
+  on an Apple silicon Mac. Programs on OpenGL stay as they were.
 
 ## 3.9.0
 

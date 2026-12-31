@@ -7,8 +7,8 @@ Status: accepted, built (`kosmickrisp-draw-upload`).
 A Vulkan app in the VM has one thread on the Mac that takes each of its calls
 from a ring, checks it and makes it in KosmicKrisp. In an app with many draws
 that thread sets the frame rate. WebGL Aquarium with 30,000 fish (Chromium on
-Vulkan in a VM with 15 CPUs and 14 GB, 2560x1440, on an M5 Max with macOS
-27.3.1) ran at 45 fps, and the thread worked 18 ms on each frame.
+Vulkan in a VM with 15 CPUs and 14 GB, 2560x1440, on an Apple silicon Mac with
+macOS 27.3.1) ran at 45 fps, and the thread worked 18 ms on each frame.
 
 A profile showed two costs that have nothing to do with the app's drawing:
 
@@ -48,8 +48,7 @@ loop per core of the Mac:
 | before | 45 fps | 32 fps | 18.1 ms a frame |
 | draw upload | 86 fps | 64 fps | 8.2 ms |
 
-The gain is the Mac's CPU time. A smaller GPU than the M5 Max's with 32 cores
-sets the limit earlier.
+The gain is the Mac's CPU time, so a smaller GPU sets the limit earlier.
 
 - A draw natively on KosmicKrisp, with a new root table each time: 0.28 to 0.15
   us of the recording thread at 3,000 draws a frame, 0.43 to 0.14 us at 20,000
