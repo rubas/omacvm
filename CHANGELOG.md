@@ -3,16 +3,6 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
-## 3.9.1 (unreleased)
-
-- **Window textures use less VM memory**: a window's pixels live on the Mac, yet Linux reserved
-  their full size in VM memory. OmacVM's driver now takes that memory only when a program reads or
-  writes the texture there. In a 5120x2880 M5 Max test VM, pinned pages fell from 812 to 350 MB idle
-  and 453 to 98 MB with 8 sites in Chromium and 4 terminals. On by default after the app update,
-  Update VM and a restart (not yet Linux 7.4). `omacvm check` shows "Texture memory". Turn it off
-  with `defaults write org.omacvm.app lazyTextures -bool false`, then shut the VM down and start it
-  again. GPU safe mode turns it off too ([ADR 0078](docs/adr/0078-textures-without-vm-memory.md)).
-
 ## 3.9.0
 
 New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a
