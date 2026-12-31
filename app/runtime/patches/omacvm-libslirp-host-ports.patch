@@ -4,17 +4,18 @@ Subject: [PATCH] socket: host loopback only on listed ports
 With OMACVM_SLIRP_HOST_PORTS=47811,47830,47831 the guest reaches the
 Mac's 127.0.0.1 only on those TCP ports; anything else on the host
 address is refused, and so is it on the addresses that mean the Mac
-itself to a socket there (127/8, 0/8, ::1, ::, and 127/8 and 0/8 inside
-an IPv6 address). An entry "47830>47930" sends the guest's port 47830
-to the Mac's port 47930: OmacVM's test identity runs its own helpers on
-their own ports, and the guest stays as it is. Applies after the
-try-omarchy libslirp patches.
+itself to a socket there (127/8, 0/8, ::1, ::, 127/8 and 0/8 inside an
+IPv6 address, and link-local ones, whose second word macOS reads as the
+interface, so fe80:1::1 is lo0's address). An entry "47830>47930" sends
+the guest's port 47830 to the Mac's port 47930: OmacVM's test identity
+runs its own helpers on their own ports, and the guest stays as it is.
+Applies after the try-omarchy libslirp patches.
 
 libslirp 4.9.6 drops packets to these addresses on its own (8315366b);
-from there on the addresses beside the host address can go.
+from there on only the link-local ones have to stay here.
 
 Test: test/host-ports-test.c, one of libslirp's own tests, which the
-runtime build runs: host sockets on 127.0.0.1 and ::1, a guest that
+runtime build runs: host sockets on 127.0.0.1 and ::, a guest that
 sends to each of these addresses on a listed port and on another one,
 TCP and UDP.
 
@@ -35,7 +36,7 @@ TCP and UDP.
  endif
 --- a/src/socket.c
 +++ b/src/socket.c
-@@ -973,6 +973,76 @@ void sofwdrain(struct socket *so)
+@@ -973,6 +973,80 @@ void sofwdrain(struct socket *so)
          sofcantsendmore(so);
  }
  
@@ -95,7 +96,9 @@ TCP and UDP.
 +/*
 + * OmacVM: an address that is the host itself for a socket of the host, so the
 + * list above holds for it as for the host address: 127/8 and 0/8, also in an
-+ * IPv6 address (mapped or not, so :: and ::1 too).
++ * IPv6 address (mapped or not, so :: and ::1 too), and what never leaves a
++ * link, where macOS reads the interface from the second word (fe80:1::1 is
++ * lo0's address).
 + */
 +static bool omacvm_own_addr4(const uint8_t *addr)
 +{
@@ -104,15 +107,17 @@ TCP and UDP.
 +
 +static bool omacvm_own_addr6(const struct in6_addr *addr)
 +{
-+    return (in6_equal_net(addr, &in6addr_any, 96) ||
-+            IN6_IS_ADDR_V4MAPPED(addr)) &&
-+           omacvm_own_addr4(addr->s6_addr + 12);
++    return ((in6_equal_net(addr, &in6addr_any, 96) ||
++             IN6_IS_ADDR_V4MAPPED(addr)) &&
++            omacvm_own_addr4(addr->s6_addr + 12)) ||
++           IN6_IS_ADDR_LINKLOCAL(addr) || IN6_IS_ADDR_MC_LINKLOCAL(addr) ||
++           IN6_IS_ADDR_MC_NODELOCAL(addr);
 +}
 +
  static bool sotranslate_out4(Slirp *s, struct socket *so, struct sockaddr_in *sin)
  {
      if (!s->disable_dns && so->so_faddr.s_addr == s->vnameserver_addr.s_addr) {
-@@ -981,12 +1051,15 @@ static bool sotranslate_out4(Slirp *s, struct socket *so, struct sockaddr_in *si
+@@ -981,12 +1055,15 @@ static bool sotranslate_out4(Slirp *s, struct socket *so, struct sockaddr_in *si
      }
  
      if (so->so_faddr.s_addr == s->vhost_addr.s_addr ||
@@ -130,7 +135,7 @@ TCP and UDP.
      }
  
      return true;
-@@ -1005,12 +1078,15 @@ static bool sotranslate_out6(Slirp *s, struct socket *so, struct sockaddr_in6 *s
+@@ -1005,12 +1082,15 @@ static bool sotranslate_out6(Slirp *s, struct socket *so, struct sockaddr_in6 *s
      }
  
      if (in6_equal_net(&so->so_faddr6, &s->vprefix_addr6, s->vprefix_len) ||
@@ -150,13 +155,13 @@ TCP and UDP.
      return true;
 --- /dev/null
 +++ b/test/host-ports-test.c
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,252 @@
 +/* SPDX-License-Identifier: BSD-3-Clause */
 +/*
 + * OmacVM: with OMACVM_SLIRP_HOST_PORTS the guest reaches the host's loopback
 + * on the listed TCP ports of the host address, and nowhere else: not on
 + * another port, not with UDP and not by the loopback's own addresses. Host
-+ * sockets on 127.0.0.1 and ::1 say what arrived. No VM, no privileges, no
++ * sockets on 127.0.0.1 and :: say what arrived. No VM, no privileges, no
 + * network.
 + */
 +#include <arpa/inet.h>
@@ -269,7 +274,8 @@ TCP and UDP.
 +    slirp_input(slirp, frame, (int)(14 + head + size));
 +}
 +
-+/* A host socket on the loopback of FAMILY at *PORT (0: a free one), -1: taken. */
++/* A host socket at *PORT (0: a free one) on 127.0.0.1, or on every IPv6 address
++ * (lo0 has a link-local one too), -1: taken. */
 +static int host_socket(int family, int type, unsigned *port)
 +{
 +    struct sockaddr_storage addr = { 0 };
@@ -281,7 +287,7 @@ TCP and UDP.
 +
 +    addr.ss_family = family;
 +    if (v6) {
-+        in6->sin6_addr = in6addr_loopback;
++        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &(int){ 1 }, sizeof(int));
 +        in6->sin6_port = htons(*port);
 +    } else {
 +        in->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -297,7 +303,7 @@ TCP and UDP.
 +    return fd;
 +}
 +
-+/* One port number for TCP and UDP on both loopbacks: fd[type][family]. */
++/* One port number for TCP and UDP, IPv4 and IPv6: fd[type][family]. */
 +static unsigned host_port(int fd[2][2])
 +{
 +    for (int tries = 0; tries < 100; tries++) {
@@ -336,7 +342,9 @@ TCP and UDP.
 +{
 +    static const char *const own4[] = { "127.0.0.1", "0.0.0.0" };
 +    static const char *const own6[] = { "::1", "::", "::ffff:127.0.0.1",
-+                                        "::ffff:0.0.0.0", "::127.0.0.1" };
++                                        "::ffff:0.0.0.0", "::127.0.0.1",
++                                        /* on macOS: scoped to lo0 */
++                                        "fe80:1::1", "ff01:1::1", "ff02:1::1" };
 +    SlirpConfig config = { .version = 6, .in_enabled = true,
 +                           .in6_enabled = true, .vprefix_len = 64 };
 +    static const struct SlirpCb callbacks = {
