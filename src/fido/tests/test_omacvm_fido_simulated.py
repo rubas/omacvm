@@ -211,7 +211,6 @@ class Mac:
         self.session = False
         self.answers = []
         self.last_hello = None
-        self.guest_bye_since_hello = False
 
     def drain(self, relay, test):
         wire = bytes(relay.outgoing)
@@ -289,7 +288,6 @@ class FIDOSimulatedStates(unittest.TestCase):
         relay = bridge.Relay(clock=lambda: now[0], nonce=lambda: generator.randbytes(16))
         mac = Mac(generator)
         closed_at = None
-        last_host_frame = 0.0
         for _ in range(self.STEPS):
             counts["steps"] += 1
             before = relay.state

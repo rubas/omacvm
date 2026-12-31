@@ -74,12 +74,12 @@ func isTTYName(_ s: String) -> Bool {
 func parseTouchIDRequest(_ body: Data) -> Result<TouchIDRequest, PolicyError> {
   guard body.count <= touchIDBodyMax else { return .failure(PolicyError(413, "too-large", "body over \(touchIDBodyMax) bytes")) }
   let o: [String: Any]
-  do {
+  do throws(PolicyError) {
     guard let obj = try strictObject(body, allowed: ["kind", "user", "detail", "action", "tty"]) else {
       return .failure(PolicyError(400, "bad-json", "body must be a JSON object"))
     }
     o = obj
-  } catch let e as PolicyError { return .failure(e) } catch { return .failure(PolicyError(400, "bad-json", "body must be a JSON object")) }
+  } catch { return .failure(error) }
   func text(_ k: String) -> String?? {   // nil: wrong type; .some(nil): missing
     guard let v = o[k] else { return .some(nil) }
     guard let s = v as? String else { return nil }

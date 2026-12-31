@@ -27,6 +27,8 @@ concurrency:
 
 jobs:
   check:
+    # This fork (rubas/omacvm) has no Mac mini: it runs this job only by hand.
+    if: github.repository != 'rubas/omacvm' || github.event_name == 'workflow_dispatch'
     # A fork's pull request has another head repository (or none, once the fork
     # is deleted): false, so macos-15. fromJSON gives the runner's label list.
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","omacvm-mini"]') || 'macos-15' }}
@@ -196,6 +198,10 @@ jobs:
         run: |
           src/gestures/mac/build.sh
           src/bridge/mac/build.sh
+          src/mac-windows/mac/build.sh "$(mktemp -d)"
+
+      - name: Mac windows, what a VM's key may do on its Mac (a real sshd, macOS's own bash and tools)
+        run: src/mac-windows/tests/run.sh mac
 
       - name: Omanotch wallpaper runs through the notch strip (patch on Omarchy's file, both NOTCH places)
         run: src/tests/notch-wallpaper.sh
@@ -781,6 +787,9 @@ jobs:
       - name: The VM's GPU work without QEMU's big lock (patches pinned and ordered, switch, log lines, check, what runs unlocked)
         run: src/tests/gpu-unlocked.sh
 
+      - name: Per-device virtio-gpu mapping iovec metadata budget (256 MiB; patch pinned and helper tested)
+        run: src/tests/virtio-gpu-mapping-budget.sh
+
       - name: Vulkan windows without a copy (patch pinned and ordered, switch, log lines, check)
         run: src/tests/vk-windows.sh
 
@@ -834,7 +843,7 @@ jobs:
   # changed) is built once per Mac. Forks and a manual run (macos-15, no cache)
   # skip this job.
   app:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.repository != 'rubas/omacvm' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","omacvm-mini"]') || 'macos-15' }}
     # A cache hit takes a few minutes; a runtime built from source up to ~30.
     timeout-minutes: 45
@@ -1070,7 +1079,6 @@ jobs:
 
       - name: Drag and drop, VM side (omacvm-drop's lines and places, its VM step; the drop helper builds with -Werror)
         run: |
-          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libwayland-dev libwayland-bin pkg-config
           src/drop/tests/run.sh
           src/drop/tests/build-helper.sh
@@ -1078,12 +1086,17 @@ jobs:
       - name: USB security key, VM side (the relay's frames, UHID and states, random event orders, its VM step)
         run: src/fido/tests/run.sh
 
+      - name: Mac windows, VM side (the window builds with -Werror; its connection lost, ended and stuck; omacvm-mac with a stand-in Mac; its VM step) and what a VM's key may do on its Mac (a real sshd)
+        run: |
+          sudo apt-get install -yq --no-install-recommends wayland-protocols libwayland-dev libwayland-bin pkg-config libegl-dev libgles-dev \
+            libxkbcommon-dev libavcodec-dev libavutil-dev libdrm-dev libpango1.0-dev jq openssh-server desktop-file-utils
+          src/mac-windows/tests/run.sh
+
       - name: Mission Control, VM side (the plugin copy byte for byte as pinned; on, off, the owner's own copy, lock, a hung shell, a gesture of the user's own; made-up shell and Hyprland)
         run: src/missioncontrol/tests/run.sh
 
       - name: Mac input methods' Fcitx5 module builds (Ubuntu's Fcitx5), its protocol test with the sanitizers
         run: |
-          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends g++ pkg-config libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev
           src/ime/tests/build-addon.sh
           src/ime/tests/run.sh
@@ -1129,14 +1142,12 @@ jobs:
 
       - name: Screenshots and screen sharing of HDR apps (a cm_helpers.glsl with OmacVM's two changes per Hyprland release, 0.56.2, 0.57.0 and 0.57.2; its guard, hooks, check line naming the installed Hyprland; every shader variant compiles)
         run: |
-          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends glslang-tools
           OMACVM_HC_STRICT=1 src/tests/hypr-capture.sh
 
 
       - name: Chromium's video decoder builds, and waits for a GPU that is not usable (no render node here)
         run: |
-          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends pkg-config gcc libva-dev libgbm-dev libegl-dev \
             libgles-dev libdrm-dev libavcodec-dev libavutil-dev libsystemd-dev
           OMACVM_VDECD_SYSTEMD=1 src/tests/vdecd-down.sh

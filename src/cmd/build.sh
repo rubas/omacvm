@@ -82,6 +82,7 @@ feature_flag() {   # NAME on|off
     youtube-vp9) [[ $2 == off ]] || usage "Prefer VP9 on YouTube goes on after the build: omacvm enable youtube-vp9 --vm NAME" ;;
     mission-control) [[ $2 == off ]] || usage "Mission Control goes on after the build: omacvm enable mission-control --vm NAME" ;;
     fewer-animations) [[ $2 == off ]] || usage "Fewer animations goes on after the build: omacvm enable fewer-animations --vm NAME" ;;
+    mac-windows) [[ $2 == off ]] || usage "Mac windows go on after the build: omacvm enable mac-windows --vm NAME" ;;
     *) usage "unknown feature '$1' (omacvm features lists them)" ;;
   esac
   [[ $2 == on || $2 == off ]] || usage "--feature $1=$2: on or off"
@@ -222,13 +223,12 @@ app_name_bad() { [[ $1 == *..* ]]; }
 [[ $VM =~ $NAME_RE ]] || usage "--vm-name: at most 64 characters for OmacVM.app"
 app_name_bad "$VM" && usage "--vm-name: no '..' for OmacVM.app"
 VM_DIR=$(app_vms_root)
-VMS_LIST=$(vms_list)
 # A name is taken if any VM has it (also a retired VM: omacvm --vm NAME has to
 # find one VM, case-insensitively like VMPick.freeName), or if its folder
 # already exists in VM_DIR (e.g. a half-built VM from a stopped build without
 # disk.img, which app_list skips).
 vm_in_list() {
-  awk -F'\t' -v n="$1" 'tolower($1) == tolower(n) { f = 1 } END { exit !f }' <<<"$VMS_LIST"
+  vms_list "$1" | awk -F'\t' -v n="$1" 'tolower($1) == tolower(n) { f = 1 } END { exit !f }'
 }
 vm_taken() {
   [[ -e $VM_DIR/$1 || -L $VM_DIR/$1 ]] && return 0
@@ -335,7 +335,7 @@ fvar() {
   case $1 in
     bridge) echo BRIDGE ;; wallpaper) echo WALLPAPER ;; gestures) echo GESTURES ;;
     scroll-momentum) echo GLIDE ;; omanotch) echo OMANOTCH ;; mac-clock) echo MAC_CLOCK ;; camera) echo CAMERA ;; no-idle-lock) echo NO_IDLE_LOCK ;;
-    battery) echo BATTERY ;; logo-light) echo LOGO ;; external-brightness) echo EXT_BRIGHTNESS ;; chromium-video) echo CHROMIUM_VIDEO ;; gpu-compute) echo GPU_COMPUTE ;;
+    battery) echo BATTERY ;; logo-light) echo LOGO ;; external-brightness) echo EXT_BRIGHTNESS ;;
     autologin) echo AUTOLOGIN ;; thp-kernel) echo THP ;; control-centre) echo CONTROL ;;
     x86-apps) echo X86 ;;
   esac

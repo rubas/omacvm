@@ -1,0 +1,251 @@
+#!/bin/bash
+# omacvm-mac: the iPhone, iPad and Apple Watch simulators and the apps of a Mac as
+# windows of this desktop (feature mac-windows, docs/mac-windows.md). It talks to the
+# Mac over ssh, so nothing listens there for it.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+omacvm-mac open simulator [NAME]   open one, such as iPhone Air. Without a name, the last one
+omacvm-mac open app [NAME]         open a Mac app, such as Safari. Without a name, the last one
+omacvm-mac choose simulator        pick one from a menu
+omacvm-mac choose app
+omacvm-mac simulators              the simulators of the Mac
+omacvm-mac apps                    the Mac's apps
+omacvm-mac use HOST                the Mac to use: a name or address that ssh knows
+omacvm-mac use this                the Mac running this VM, for simulators only
+
+In the window of a simulator: right-click for the menu, or hold Alt and drag to
+pinch. Ctrl+Shift+H Home, Ctrl+Shift+L side button, Ctrl+Shift+S screenshot,
+Ctrl+Shift+Left or Right turn the device.
+EOF
+}
+
+version=1 # of the stream, as in mac/serve
+share=${OMACVM_MAC_SHARE:-/usr/local/share/omacvm/mac-windows} # the helper's source
+window=${OMACVM_MAC_WINDOW:-/usr/local/lib/omacvm/omacvm-mac-window}
+self=$(readlink -f "$0")
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/omacvm/mac-windows
+last=${XDG_STATE_HOME:-$HOME/.local/state}/omacvm/mac-windows-last
+kind=simulator title="Simulator" icon=omacvm-simulator
+case "${1:-} ${2:-}" in "open app"|"choose app"|"apps ") kind=app title="Mac Apps" icon=omacvm-mac-app last+=-app ;; esac
+# How this VM gets into the Mac that it runs on. omacvm apply puts it there when that
+# Mac has Xcode (mac/access.sh), with a key that can only run the helper.
+own=${OMACVM_MAC_OWN:-/etc/omacvm/mac-windows}
+
+# To the terminal, or as a notification when a menu started this.
+say() {
+  if [[ -t 2 ]]; then echo "$*" >&2
+  elif command -v omarchy-notification-send >/dev/null; then omarchy-notification-send -i "$icon" "$title" "$*"
+  else echo "$*" >&2; command -v notify-send >/dev/null && notify-send -i "$icon" -- "$title" "$*" || true; fi
+}
+die() { say "$*"; exit 1; }
+
+# ---- the Mac
+
+answer="" # the Mac's simulators or apps, as it told them
+# take HOST NAME: the Mac that everything below talks to.
+take() {
+  host=$1 name=$2
+  # A connection of its own, as video would hold up others on a shared one.
+  connection=(-T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=3
+    -o ControlPath=none -o Compression=no)
+  [[ $host == omacvm-this-mac ]] || return 0
+  # The VM's own link to its Mac: OmacVM's fast network, or the way out of QEMU's.
+  local link
+  # shellcheck source=/dev/null
+  link=$([[ -r /etc/omacvm/env ]] && source /etc/omacvm/env; echo "${OMACVM_HOST:-10.0.2.2}")
+  [[ $(ip -4 route show default 2>/dev/null) != *"via 192.168.77.1 "* ]] || link=192.168.77.1
+  connection+=(-F "$own/config" -o "HostName=$link")
+}
+
+if [[ -s $conf/host ]]; then take "$(<"$conf/host")" "$(<"$conf/host")"
+elif [[ -r $own/config ]]; then take omacvm-this-mac "The Mac"
+else host="" name=""; fi
+# The helper's source on another Mac. In C, as the order of the files depends on the language.
+source_folder=Library/Caches/org.omacvm.mac-windows/source-$(LC_ALL=C; cat "$share"/mac/* 2>/dev/null | sha256sum | cut -c1-16)
+
+# helper COMMAND ARGUMENT...: what runs it on the Mac. Its arguments go
+# percent-encoded, as ssh gives them to a shell there.
+helper() {
+  printf '/bin/bash %s/serve %s ' "$source_folder" "$version"
+  printf '%s\0' "$@" | jq -Rrs 'split("\u0000")[:-1] | map(@uri) | join(" ")'
+}
+
+# At the first use of a version, the Mac builds the helper before it answers. Without
+# the terminal, as reading it would stop an ssh below timeout.
+on_mac() { timeout -k 2 120 ssh "${connection[@]}" "$host" "$(helper "$@")" </dev/null; }
+
+# The same, with the helper's source copied over first when the Mac doesn't have
+# this version of it. Ends with a message when that can't work.
+ask_mac() {
+  local answer log status=0
+  log=$(mktemp)
+  answer=$(on_mac "$@" 2>"$log") || status=$?
+  if (( status == 127 )) && [[ $host != omacvm-this-mac ]]; then
+    say "Preparing $name. This can take up to a minute."
+    status=0
+    send_source 2>"$log" && answer=$(on_mac "$@" 2>"$log") || status=$?
+  fi
+  if (( status )); then
+    log=$(sed -n 's/^mac-windows: //p; t; $p' "$log"; rm -f "$log")
+    case $status:$log in
+      124:*) die "$name took too long to answer. It may be busy. Try again in a minute." ;;
+      255:*"Permission denied"*|255:*"verification failed"*) die "$name does not let this VM in. Check that this works in a terminal: ssh $host" ;;
+      255:*"not resolve"*) die "There is no Mac called $host. Check ~/.ssh/config, or name another one: omacvm-mac use HOST" ;;
+      255:*) die "$name does not answer. It may be asleep, or its Remote Login is off." ;;
+      *) die "$name: ${log##*$'\n'}" ;;
+    esac
+  fi
+  rm -f "$log"
+  printf '%s\n' "$answer"
+}
+
+send_source() {
+  local to=$source_folder
+  # In place at once, as two windows may do this together.
+  tar -C "$share/mac" -c . | timeout -k 2 120 ssh "${connection[@]}" "$host" \
+    "/bin/mkdir -p $to.$$ && /usr/bin/tar -C $to.$$ -x && { /bin/mv $to.$$ $to || /bin/rm -r $to.$$; }"
+}
+
+# use HOST: the Mac from now on, once it told its simulators or apps (WHAT).
+use() {
+  take "$1" "$1"
+  answer=$(ask_mac "$2")
+  mkdir -p "$conf"
+  printf '%s\n' "$host" >"$conf/host"
+}
+
+# ---- simulators and apps
+
+# The Mac's answer as one a line: UDID (- for none), title, details, type, shape,
+# corner. The one that was open last comes first.
+simulators() {
+  [[ -n $answer ]] || answer=$(ask_mac simulators) || return
+  jq -r --arg last "$(cat "$last" 2>/dev/null)" '
+    group_by([.name, .system]) as $same
+    | sort_by(if .udid == $last then 0 else 1 end)[]
+    | . as $one | ($same | map(select(.[0].name == $one.name and .[0].system == $one.system))[0] | length) as $twins
+    | [.udid // "-", .name,
+       .system + (if .booted then ", running" else "" end) + (if $twins > 1 then ", \(.udid[:4])" else "" end),
+       .type, "\(.width)x\(.height)@\(.scale)",
+       (if .type | test("iPhone (SE|8|7|6)") then 0 elif .type | startswith("iPhone") then 0.14
+        elif .type | startswith("Apple Watch") then 0.2 else 0.02 end)] | @tsv' <<<"$answer"
+}
+
+# The Mac's apps as one a line: identifier, name. The one that was open last comes first.
+apps() {
+  [[ $host != omacvm-this-mac ]] || die "Apps on the Mac running this VM stay there. Run omacvm-mac use HOST to pick another Mac."
+  [[ -n $answer ]] || answer=$(ask_mac apps) || return
+  jq -r --arg last "$(cat "$last" 2>/dev/null)" 'sort_by(if .id == $last then 0 else 1 end)[] | [.id, .name] | @tsv' <<<"$answer"
+}
+
+# focus ID: brings the window that shows it from this Mac already to the front.
+focus() {
+  local pid address
+  while read -r pid address; do
+    [[ $(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline") == *" $host $kind $1 "* ]] || continue
+    hyprctl dispatch "hl.dsp.focus({ window = \"address:$address\" })" >/dev/null 2>&1 \
+      || hyprctl dispatch focuswindow "address:$address" >/dev/null
+    return 0
+  done < <(hyprctl clients -j 2>/dev/null | jq -r --arg class "$icon" '.[] | select(.class == $class) | "\(.pid) \(.address)"')
+  return 1
+}
+
+# open_one LINE: one line of the list.
+open_one() {
+  local id title details type shape corner touch=1
+  IFS=$'\t' read -r id title details type shape corner <<<"$1"
+  if [[ $kind == app ]]; then shape=2560x1600@2 corner=0 touch=0
+  elif [[ $id == - ]]; then id=$(ask_mac create "$type"); fi
+  mkdir -p "${last%/*}"
+  printf '%s\n' "$id" >"$last"
+  if focus "$id"; then
+    if [[ -t 2 ]]; then echo "$title is open already." >&2; fi
+    return
+  fi
+  setsid -f systemd-cat -t omacvm-mac "$window" --title "$title" --shape "$shape" --corner "$corner" --touch "$touch" --mac "$name" \
+    "$self" "$host" "$kind" "$id" </dev/null >/dev/null 2>&1
+}
+
+choose() {
+  local list picked line rows=() heading="Open a simulator" sign=$'\uf10b' question="Which Mac has Xcode? Enter its ssh host name"
+  if [[ $kind == app ]]; then heading="Open a Mac app" sign=$'\uf179' question="Which Mac has the apps? Enter its ssh host name"; fi
+  if [[ -z $host ]]; then
+    picked=$(omarchy-menu-input "$question" --width 460) || exit 0
+    [[ -n $picked ]] || exit 0
+    use "$picked" "${kind}s"
+  fi
+  list=$("${kind}s")
+  [[ -n $list ]] || die "$name has no simulators. Add iOS in Xcode, Settings, Components."
+  while IFS=$'\t' read -r _ title details _; do rows+=("$title"${details:+$'\t'"$details"}); done <<<"$list"
+  # Omarchy's menu gives back the title and the details.
+  picked=$(omarchy-menu-select "$heading" "${rows[@]/#/$sign$'\t'}" -- --width 460) || exit 0
+  while IFS= read -r line; do
+    IFS=$'\t' read -r _ title details _ <<<"$line"
+    if [[ $picked == "$title"${details:+$'\t'"$details"} ]]; then open_one "$line"; return; fi
+  done <<<"$list"
+}
+
+# ---- for the window
+
+menu() {
+  local picked
+  picked=$(omarchy-menu-select "$1" \
+    $'\uf015\tHome\tCtrl Shift H' $'\uf023\tSide button\tCtrl Shift L' $'\uf030\tScreenshot\tCtrl Shift S' \
+    $'\uf0e2\tTurn left\tCtrl Shift Left' $'\uf01e\tTurn right\tCtrl Shift Right' \
+    $'\uf10b\tOpen another\tAny simulator of the Mac' $'\uf00d\tShut down\tCloses the window too' -- --width 380) || exit 0
+  case ${picked%%$'\t'*} in
+    Home) echo home ;;
+    "Side button") echo lock ;;
+    Screenshot) echo screenshot ;;
+    "Turn left") echo left ;;
+    "Turn right") echo right ;;
+    "Open another") setsid -f "$self" choose simulator </dev/null >/dev/null 2>&1 ;;
+    "Shut down") echo close ;;
+  esac
+}
+
+save() {
+  local folder file copied=""
+  folder=${OMARCHY_SCREENSHOT_DIR:-${OMASNAP_SCREENSHOT_DIR:-$(xdg-user-dir PICTURES 2>/dev/null || echo ~/Pictures)/Screenshots}}
+  file=$folder/screenshot-$(date +%Y-%m-%d_%H-%M-%S)-$(tr -cs 'a-zA-Z0-9\n' - <<<"${1,,}" | sed 's/^-*//; s/-*$//')
+  mkdir -p "$folder"
+  # Two in one second are two files, also when they are saved at the same time.
+  while ! (set -C; : >"$file.png") 2>/dev/null && [[ -e $file.png ]]; do file+=-2; done
+  file+=.png
+  cat >"$file"
+  if wl-copy --type image/png <"$file"; then copied=" and copied"; fi
+  if command -v omarchy-notification-send >/dev/null; then
+    omarchy-notification-send --image "$file" "Screenshot saved$copied" "${file/#$HOME/\~}" --action Open xdg-open --with "$file"
+  fi
+}
+
+case "${1:-} ${2:-}" in
+  "open simulator"|"open app"|"simulators "|"apps ")
+    [[ -n $host ]] || die "No Mac is set up yet. Run omacvm-mac use HOST to pick one." ;;
+esac
+case "${1:-} ${2:-}" in
+  "open simulator"|"open app")
+    list=$("${kind}s")
+    wanted=${*:3}
+    if [[ -z $wanted ]]; then line=${list%%$'\n'*}
+    else line=$(awk -F'\t' -v want="${wanted,,}" 'tolower($2) == want || tolower($1) == want { print; exit }' <<<"$list"); fi
+    [[ -n $line ]] || die "$name has no $kind \"$wanted\". Run omacvm-mac ${kind}s to see the list."
+    open_one "$line" ;;
+  "choose simulator"|"choose app") choose ;;
+  "simulators "|"apps ") "${kind}s" | awk -F'\t' '{ printf "%-34s %s\n", $2, $3 }' ;;
+  "use this") rm -f "$conf/host"
+    [[ -r $own/config ]] || die "This VM's Mac is not set up for simulators. Make sure Xcode is installed and Remote Login is on. Then run omacvm apply on the Mac."
+    say "Using simulators from this VM's Mac." ;;
+  # Its apps, as it may have no Xcode.
+  "use "?*) use "$2" apps; say "Using $2 for Mac windows." ;;
+  # To the window's own Mac, also after a use of another one. Not on_mac, as the window
+  # ends the ssh and not a shell around it.
+  "--connect "?*) take "$2" "$2"; exec ssh "${connection[@]}" "$host" "$(helper "$3" "$4")" ;;
+  "--menu "*) menu "$2" ;;
+  "--save "*) save "$2" ;;
+  "--failed "*) say "$2" ;;
+  "-h "|"--help "|"help ") usage ;;
+  *) usage >&2; exit 2 ;;
+esac
