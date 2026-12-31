@@ -365,8 +365,8 @@ commit 82927e9. Changes here:
   l-teardown)
 - `patches/virgl-venus-object-cache.patch`: a Venus context keeps the objects
   its commands named last in a small table, so most lookups need no mutex and no
-  hash search (WebGL Aquarium on Vulkan, M5 Max: 87 -> 102 fps). Only a thread
-  that holds the context's dispatch lock uses it, and an id that leaves the
+  hash search (WebGL Aquarium on Vulkan, Apple silicon Mac: 87 -> 102 fps). Only a
+  thread that holds the context's dispatch lock uses it, and an id that leaves the
   object table leaves it too. Checked by `Tests/virgl/test-venus-commands.c`
   (t-object-cache-), ADR 0079
 - `patches/qemu-cocoa-idle-refresh.patch`: QEMU's refresh tick (every 8 ms on

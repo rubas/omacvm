@@ -78,7 +78,7 @@ its recording buffers by another rule:
 
 With both as they are now and the Venus threads at user-initiated priority the
 later session gave 106 fps on a quiet Mac and 87 on a busy one, at 6.6 ms a
-frame. The Mac's GPU with 32 cores was 58 % busy then, and 37 % at 45 fps.
+frame. The Mac's GPU was 58 % busy then, and 37 % at 45 fps.
 
 The gain is the Mac's CPU time, so a smaller GPU sets the limit earlier.
 

@@ -13,8 +13,9 @@ thread without the lock takes the old way.
 Why: WebGL Aquarium with 30,000 fish names thousands of objects a frame. Its
 ring's thread took 8.1 to 8.2 ms a frame and takes 6.9 to 7.3 ms now, and
 Aquarium went from 87 to 102 fps (medians of 4 runs each in turns, Chromium on
-Vulkan in a VM on an M5 Max, on top of mesa-kosmickrisp-draw-upload.patch). A
-cheaper hash and no second mutex, without the slots, gave 93 fps.
+Vulkan in a VM on an Apple silicon Mac, on top of
+mesa-kosmickrisp-draw-upload.patch). A cheaper hash and no second mutex, without
+the slots, gave 93 fps.
 Upstream: not sent. vkr has no dispatch lock there, so it can't do this.
 Tests: Tests/virgl/test-venus-commands.c, the t-object-cache- cases. A ring
 names an object, the context's stream destroys it, frees its pool, keeps it as
