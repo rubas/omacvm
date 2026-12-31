@@ -232,6 +232,8 @@ shq() { local q="'\\''"; printf "'%s'" "${1//\'/$q}"; }
 # SCRIPT ARGS... as one /bin/sh command line: bash -c SCRIPT ARGS (test.sh runs it).
 root_cmd() { local cmd="/bin/bash -c" a; for a in "$@"; do cmd+=" $(shq "$a")"; done; printf '%s' "$cmd"; }
 as_root() {   # SCRIPT ARGS...: one sudo (or one password dialog) for all of it
+  # macOS's sudo keeps the user's PATH: root takes its tools from the system's folders.
+  set -- "PATH=/usr/bin:/bin:/usr/sbin:/sbin; $1" "${@:2}"
   if [[ ${OMACVM_ADMIN_PROMPT:-} == none ]]; then
     echo "the fast network's service needs an administrator's password on the Mac to install or update: OmacVM asks for it on the Mac at the VM's next start (or Update… under Fast network in OmacVM, or omacvm enable fast-network in Terminal)" >&2
     exit 3
@@ -240,13 +242,11 @@ as_root() {   # SCRIPT ARGS...: one sudo (or one password dialog) for all of it
     # sudo without a password (the person's own sudo setting): no dialog.
     if sudo -n true 2>/dev/null; then sudo -n /bin/bash -c "$@"; return; fi
     local out rc=0
-    # The command goes in as an argument, never into AppleScript's text.
-    out=$(/usr/bin/osascript - "$(root_cmd "$@")" 2>&1 <<'AS'
-on run argv
-  do shell script (item 1 of argv) with prompt "OmacVM wants to change its fast network service (omacvm-netd)." with administrator privileges
-end run
-AS
-) || rc=$?
+    # The command goes in as an argument, never into AppleScript's text (and
+    # that text not through a here-document, see make_plist).
+    out=$(/usr/bin/osascript -e 'on run argv' \
+      -e 'do shell script (item 1 of argv) with prompt "OmacVM wants to change its fast network service (omacvm-netd)." with administrator privileges' \
+      -e 'end run' "$(root_cmd "$@")" 2>&1) || rc=$?
     if (( rc )); then
       [[ $out == *"-128"* ]] && { echo "cancelled: the fast network was not changed" >&2; exit 4; }
       printf '%s\n' "$out" >&2; exit 1

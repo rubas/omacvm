@@ -236,7 +236,8 @@ enum FastNetwork {
         return text.split(separator: "\n").last.map(String.init) ?? "the installer failed (\(r.status))"
     }
 
-    private static var installer: URL { Paths.resources.appendingPathComponent("omacvm/src/net/mac/install.sh") }
+    /// In this app itself, never in OMACVM_RESOURCES (Paths.resources): the environment again.
+    private static var installer: URL { Bundle.main.resourceURL!.appendingPathComponent("omacvm/src/net/mac/install.sh") }
 
     /// The app's copy of src/net/mac/install.sh with `args` (`gui`: macOS's
     /// password dialog when it needs root). nil when it could not run.

@@ -44,11 +44,7 @@ NETD_STATE=$T/state NETD_FAKE_SHARING=$FAKE "$T/test-netd" 2>"$T/log" || { cat "
 eval "$(sed -n '/^shq() /p; /^root_cmd() /p' "$HERE/install.sh")"
 args=("$T/args" "it's" $'two\nlines' '$(id) `id` "q" \\ ;&|' "")
 cmd=$(root_cmd 'f=$1; shift; printf "[%s]\n" "$@" > "$f"' _ "${args[@]}")
-/usr/bin/osascript - "$cmd" <<'AS' >/dev/null
-on run argv
-  do shell script (item 1 of argv)
-end run
-AS
+/usr/bin/osascript -e 'on run argv' -e 'do shell script (item 1 of argv)' -e 'end run' "$cmd" >/dev/null
 [[ $(cat "$T/args") == "$(printf '[%s]\n' "${args[@]:1}")" ]] && echo "ok   password dialog path: the root script's arguments arrive unchanged" ||
   { echo "FAIL password dialog path: got"; cat "$T/args"; exit 1; }
 
@@ -145,12 +141,13 @@ fi
 # Installing and removing: a copy of install.sh whose files are all under
 # $S/root, and stand-ins for what needs root (sudo runs its command as this
 # user). Before root starts, sudo puts another job into every .plist file it
-# is handed, as another program of this user could while the password is asked.
+# is handed, as another program of this user could while the password is asked,
+# and the user's PATH has an "install" of its own ($S/user).
 C=$S/cli SYS=$S/root/Library
 mkdir -p "$C/src/net/mac" "$C/src/lib"
 cp "$HERE/omacvm-netd.c" "$C/src/net/mac/"
 cp "$HERE/../../lib/app.sh" "$HERE/../../lib/version.sh" "$C/src/lib/"
-sed -E "s#/Library/(PrivilegedHelperTools|LaunchDaemons)|/var/(run|log)/#$S/root&#g" "$HERE/install.sh" > "$C/src/net/mac/install.sh"
+sed -E "s#/Library/(PrivilegedHelperTools|LaunchDaemons)|/var/(run|log)/#$S/root&#g; s#PATH=/usr/bin:#PATH=$S/bin:/usr/bin:#" "$HERE/install.sh" > "$C/src/net/mac/install.sh"
 chmod +x "$C/src/net/mac/install.sh"
 cat > "$S/bin/sudo" <<SH
 #!/bin/bash
@@ -168,8 +165,9 @@ while (( $# )); do case $1 in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; don
 exec /usr/bin/install "${a[@]}"
 SH
 printf '#!/bin/bash\ncase $1 in bootstrap) touch %q ;; bootout) rm -f %q ;; *) [[ -e %q ]] ;; esac\n' "$S/up" "$S/up" "$S/up" > "$S/bin/launchctl"
-chmod +x "$S/bin/sudo" "$S/bin/install"
-installer() { PATH="$S/bin:$PATH" "$C/src/net/mac/install.sh" "$@" 2>&1; }
+mkdir "$S/user"; printf '#!/bin/bash\ntouch %q\n' "$S/ran" > "$S/user/install"
+chmod +x "$S/bin/sudo" "$S/bin/install" "$S/user/install"
+installer() { PATH="$S/user:$S/bin:$PATH" "$C/src/net/mac/install.sh" "$@" 2>&1; }
 # A job a VM asked for (OMACVM_ADMIN_PROMPT=none) never becomes root, not even
 # with a sudo that needs no password: exit 3, sudo never asked.
 rc=0; out=$(OMACVM_ADMIN_PROMPT=none installer --remove) || rc=$?
@@ -186,6 +184,7 @@ rm -f "$SYS"/*/org.omacvm.netd*
 out=$(installer --app "$APP") || { echo "FAIL install: $out"; exit 1; }
 want_req "$SYS/PrivilegedHelperTools/org.omacvm.netd --requirement $QREQ --user $(id -u) 0o644" "$(job)" "install: launchd gets the installer's job, not one swapped in while the password is asked"
 want_req ok "$(installer --status --app "$APP" | head -1)" "... and the service is up"
+want_req none "$([[ -e $S/ran ]] && echo "a command ran" || echo none)" "... with root's tools from the system, not from the user's PATH"
 plist "$QREQ" 4242
 /usr/libexec/PlistBuddy -c "Add :ProgramArguments: string --user" -c "Add :ProgramArguments: string $(id -u)" "$SYS/LaunchDaemons/org.omacvm.netd.plist"
 out=$(installer --remove) || { echo "FAIL remove, with another Mac user: $out"; exit 1; }
@@ -198,14 +197,14 @@ want_req "no job, none" "$(job), $([[ -e $S/ran ]] && echo "a command ran" || ec
 
 # The app's button (FastNetwork.swift runScript) gives install.sh a fixed
 # environment: any program of the Mac user can set the app's own (launchctl
-# setenv), and bash runs the file BASH_ENV names.
+# setenv), and bash runs the file BASH_ENV names. It runs the copy beside the
+# app's own program (its Resources), so OMACVM_RESOURCES isn't read either.
 SRC=$HERE/../../../app/app/Sources/OmacVM
-mkdir -p "$S/res/omacvm/src/net/mac" "$S/swift"
-printf '#!/bin/bash\necho "$PATH $HOME admin=$OMACVM_ADMIN_PROMPT root=$OMACVM_NETD_TEST_ROOT"\n' > "$S/res/omacvm/src/net/mac/install.sh"
-chmod +x "$S/res/omacvm/src/net/mac/install.sh"
+mkdir -p "$S/omacvm/src/net/mac" "$S/swift"
+printf '#!/bin/bash\necho "$PATH $HOME admin=$OMACVM_ADMIN_PROMPT root=$OMACVM_NETD_TEST_ROOT"\n' > "$S/omacvm/src/net/mac/install.sh"
+chmod +x "$S/omacvm/src/net/mac/install.sh"
 echo 'echo "BASH_ENV ran"' > "$S/bashenv"
 { echo 'import Foundation
-enum Paths { static let resources = URL(fileURLWithPath: CommandLine.arguments[1]) }
 enum FastNetwork {'
   sed -n '/private static var installer:/p; /private static func runScript(/,/^    }$/p' "$SRC/FastNetwork.swift"
   echo '    static func run(gui: Bool) -> String { runScript([], gui: gui)?.out ?? "did not run" }
@@ -215,5 +214,5 @@ print(FastNetwork.run(gui: true) + FastNetwork.run(gui: false), terminator: "")'
 xcrun swiftc -o "$S/button" "$SRC/ControlRun.swift" "$S/swift/main.swift"
 H=$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)') P=/usr/bin:/bin:/usr/sbin:/sbin
 want_req "$P $H admin=gui root=
-$P $H admin= root=" "$(PATH="$S/bin:$PATH" HOME=$S BASH_ENV=$S/bashenv OMACVM_NETD_TEST_ROOT=$S/root OMACVM_ADMIN_PROMPT=gui "$S/button" "$S/res")" \
+$P $H admin= root=" "$(PATH="$S/bin:$PATH" HOME=$S BASH_ENV=$S/bashenv OMACVM_NETD_TEST_ROOT=$S/root OMACVM_ADMIN_PROMPT=gui "$S/button")" \
   "the app's button: a fixed environment for install.sh, nothing of the app's own"
