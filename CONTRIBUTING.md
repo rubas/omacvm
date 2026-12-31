@@ -128,14 +128,16 @@ Delete test VMs when you're done.
 
 Need more than one test VM? Build one, shut it down and clone it. A clone takes
 seconds and only the disk space it changes. Every further build takes 9 GB or
-more. In the VMs folder (`~/OmacVM` unless set in the app):
+more. In the VMs folder (`~/OmacVM` unless set in the app), with a free port:
 
 ```bash
-from="OmacVM Test-base" to="OmacVM Test-<topic>" port=52391   # a free port
+from="OmacVM Test-base" to="OmacVM Test-<topic>" port=52391
 cp -Rc "$from" "$to"
-rm -rf "$to"/{fast-network,logs}   # fast-network has the VM's network address
+rm -rf "$to"/{fast-network,logs}
 sed -i '' -e "s/^NAME=.*/NAME='$to'/" -e "s/^SSH_PORT=.*/SSH_PORT='$port'/" "$to/vm.env"
 ```
+
+`fast-network` holds the network address of the VM it came from.
 
 ## Pull requests
 
