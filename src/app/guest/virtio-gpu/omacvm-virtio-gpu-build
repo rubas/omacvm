@@ -286,8 +286,8 @@ kernel_state() {   # KERNEL: "built for K ..." (0), or "not built for K: why" / 
   why="not built yet"
   if [[ ! -d $mods/$k/build ]]; then why="no kernel headers"
   elif [[ -s $root/$k/error ]]; then why="build failed: $(head -n1 "$root/$k/error")"; fi
-  # A build from other patches, which the loader goes on using.
-  if [[ -f $root/$k/virtio-gpu.ko ]]; then echo "out of date for $k (another patch), the new one: $why"
+  # A whole build from other patches, which the loader goes on using.
+  if [[ -s $root/$k/stamp ]]; then echo "out of date for $k (another patch), the new one: $why"
   else echo "not built for $k: $why"; fi
   return 1
 }
