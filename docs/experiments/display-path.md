@@ -9,7 +9,7 @@ measured and dropped, and the gap that is left. The bench tool is
 ## How the numbers were taken
 
 - Watts are the whole Mac's, from the battery gauge's accumulators (SystemLoad, on the adapter, not
-  charging), means over windows of 180-300 s. The Mac mini has no battery: its watts are the SMC's system
+  charging), means over windows of 180-300 s. On a Mac without a battery they are the SMC's system
   power (key PSTR), read every 100 ms by [display-path/socpower.c](display-path/socpower.c). GPU time per
   process (milliseconds of GPU work per second) is the process's AGX `accumulatedGPUTime`.
 - MacBook Air M2: brightness 0, the 60 Hz panel, unless a row says 120 Hz (a virtual display).
