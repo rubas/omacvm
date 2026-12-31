@@ -1,0 +1,129 @@
+From: OmacVM
+Subject: [PATCH] virtio-gpu: a limit on a device's mapping lists
+
+What: the lists of mapped guest pages QEMU keeps for a virtio-gpu device's
+resources take at most 256 MiB together. An attach that needs more is refused
+like one QEMU cannot map (RESOURCE_ATTACH_BACKING -> ERR_UNSPEC); freeing a
+resource makes room again. Blobs with guest pages no longer keep a second list
+of the pages' addresses beside it: only a snapshot reads that one, a GL device
+cannot be saved, and this QEMU never freed it. The list of a blob that has both
+guest pages and a Vulkan heap or an IOSurface goes back when the blob is freed:
+virglrenderer did not keep it, so it was lost.
+
+Why: no guest-controlled allocation without a limit (docs/adr/0034). A list
+has 16 bytes for each entry the guest sends, and one attach may send 262144
+(qemu-virtio-gpu-mapping-entries.patch), all of them the same page. So a
+resource of one page, 4 KiB in virglrenderer's budget
+(virgl-resource-memory-budget.patch), could cost QEMU 4 MiB, and nothing
+counted that. The programs in a VM cannot do it, as Linux sends each page of a
+buffer once; it takes a guest kernel that means to. Buffers sent that way reach
+the limit at 64 GB, even if no two of their pages are neighbours.
+
+Upstream: not sent. QEMU master still allows 16384 entries per attach, has no
+limit for a device either, and frees the addresses.
+Test: Tests/virgl/test-mapping-budget.sh (build time: the functions of the
+patched hw/display/virtio-gpu.c, up to the limit and back).
+
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+index a51ed16..40c835f 100644
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -885,8 +885,9 @@ static void virgl_cmd_resource_create_blob(VirtIOGPU *g,
+     res->base.dmabuf_fd = -1;
+ 
+     if (cblob.blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D) {
++        /* OmacVM: no list of addresses, only a snapshot would read it */
+         ret = virtio_gpu_create_mapping_iov(g, cblob.nr_entries, sizeof(cblob),
+-                                            cmd, &res->base.addrs,
++                                            cmd, NULL,
+                                             &res->base.iov, &res->base.iov_cnt);
+         if (ret < 0) {
+             cmd->error = VIRTIO_GPU_RESP_ERR_UNSPEC;
+@@ -925,6 +926,15 @@ static void virgl_cmd_resource_create_blob(VirtIOGPU *g,
+ 
+     res->base.dmabuf_fd = info.fd;
+ 
++    if (res->base.iov) {
++        /*
++         * OmacVM: virglrenderer does not keep the list of a blob in a Vulkan
++         * heap or an IOSurface, so nothing freed it. Refused if it has it.
++         */
++        virgl_renderer_resource_attach_iov(cblob.resource_id, res->base.iov,
++                                           res->base.iov_cnt);
++    }
++
+     /* Now live, cleaned up in virtio_gpu_virgl_resource_unref */
+     QTAILQ_INSERT_HEAD(&g->reslist, &res->base, next);
+     g_steal_pointer(&res);
+diff --git a/hw/display/virtio-gpu.c b/hw/display/virtio-gpu.c
+index 935a187..bfa02b3 100644
+--- a/hw/display/virtio-gpu.c
++++ b/hw/display/virtio-gpu.c
+@@ -875,6 +875,8 @@ static void virtio_gpu_set_scanout_blob(VirtIOGPU *g,
+ }
+ 
+ #define VIRTIO_GPU_MAX_MAPPING_ENTRIES (1024 * 1024 * 1024 / 4096)
++/* OmacVM: the mapping lists of all resources together (g->mapping_iov) */
++#define VIRTIO_GPU_MAX_MAPPING_IOV (256 * MiB / sizeof(struct iovec))
+ 
+ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
+                                   uint32_t nr_entries, uint32_t offset,
+@@ -925,13 +927,18 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
+         void *map;
+ 
+         do {
++            bool full = !(v % 16) &&
++                        g->mapping_iov >= VIRTIO_GPU_MAX_MAPPING_IOV;
++
+             len = l;
+-            map = dma_memory_map(VIRTIO_DEVICE(g)->dma_as, a, &len,
++            map = full ? NULL :
++                  dma_memory_map(VIRTIO_DEVICE(g)->dma_as, a, &len,
+                                  DMA_DIRECTION_TO_DEVICE,
+                                  MEMTXATTRS_UNSPECIFIED);
+             if (!map) {
+-                qemu_log_mask(LOG_GUEST_ERROR, "%s: failed to map MMIO memory for"
+-                              " element %d\n", __func__, e);
++                qemu_log_mask(LOG_GUEST_ERROR, "%s: %s element %d\n", __func__,
++                              full ? "no room in the mapping lists for"
++                                   : "failed to map MMIO memory for", e);
+                 virtio_gpu_cleanup_mapping_iov(g, *iov, v);
+                 g_free(ents);
+                 *iov = NULL;
+@@ -947,6 +954,7 @@ int virtio_gpu_create_mapping_iov(VirtIOGPU *g,
+                 if (addr) {
+                     *addr = g_renew(uint64_t, *addr, v + 16);
+                 }
++                g->mapping_iov += 16;
+             }
+             (*iov)[v].iov_base = map;
+             (*iov)[v].iov_len = len;
+@@ -976,6 +984,7 @@ void virtio_gpu_cleanup_mapping_iov(VirtIOGPU *g,
+                          DMA_DIRECTION_TO_DEVICE,
+                          iov[i].iov_len);
+     }
++    g->mapping_iov -= ROUND_UP(count, 16);
+     g_free(iov);
+ }
+ 
+@@ -1361,6 +1370,7 @@ static bool virtio_gpu_load_restore_mapping(VirtIOGPU *g,
+ {
+     int i;
+ 
++    g->mapping_iov += ROUND_UP(res->iov_cnt, 16);
+     for (i = 0; i < res->iov_cnt; i++) {
+         hwaddr len = res->iov[i].iov_len;
+         res->iov[i].iov_base =
+diff --git a/include/hw/virtio/virtio-gpu.h b/include/hw/virtio/virtio-gpu.h
+index 1e3618f..73d520d 100644
+--- a/include/hw/virtio/virtio-gpu.h
++++ b/include/hw/virtio/virtio-gpu.h
+@@ -206,6 +206,8 @@ struct VirtIOGPU {
+     QTAILQ_HEAD(, virtio_gpu_ctrl_command) fenceq;
+ 
+     uint64_t hostmem;
++    /* OmacVM: struct iovec allocated for the resources' guest pages */
++    uint64_t mapping_iov;
+ 
+     bool processing_cmdq;
+ 

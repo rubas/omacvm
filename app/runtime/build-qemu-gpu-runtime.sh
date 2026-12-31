@@ -771,6 +771,10 @@ patch -d "$source_dir" -p1 -f -i "$hidden_window_patch"
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-virtio-gpu-display-event-race.patch"
 # OmacVM: big buffers in fragmented guest memory attach (virtio-gpu).
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-virtio-gpu-mapping-entries.patch"
+# OmacVM: what QEMU keeps in memory for those entries has a limit.
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-virtio-gpu-mapping-budget.patch"
+"$native_dir/Tests/virgl/test-mapping-budget.sh" "$source_dir/hw/display/virtio-gpu.c" || \
+  die "hw/display/virtio-gpu.c: no limit on the mapping lists (test-mapping-budget.sh)"
 # OmacVM: no Dock, menu bar or hot corner from inside full screen (all displays);
 # the pointer guard's maths in its own header, unit tested here.
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-pointer-guard.patch"
