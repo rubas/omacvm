@@ -114,9 +114,9 @@ if grep -q '^tree() {' "$T/tree.sh"; then
     v=$(basename "$d") M=$T/mix-$v
     mkdir -p "$M" && rm -rf "${M:?}/stock" && cp -R "$d/drivers" "$M/stock"
     for mix in "deep" "deep cur" "deep dmg" "deep meta" "deep cur dmg" "deep cur meta" "deep dmg meta" "deep cur dmg meta"; do
-      [[ $mix == *dmg* ]] && own_fix "$d" && continue
       files=()
       for k in $mix; do files+=("${!k}"); done
+      [[ $mix == *dmg* ]] && own_fix "$d" && continue
       if tree "$M" "${files[@]}" > /dev/null 2>&1; then echo "ok   builder on $v: $mix"
       else echo "FAIL builder on $v: $mix does not apply"; fail=1; fi
     done
