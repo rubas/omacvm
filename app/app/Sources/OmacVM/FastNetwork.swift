@@ -241,12 +241,14 @@ enum FastNetwork {
     /// The app's copy of src/net/mac/install.sh with `args` (`gui`: macOS's
     /// password dialog when it needs root). nil when it could not run.
     private static func runScript(_ args: [String], gui: Bool) -> (status: Int32, out: String, err: String)? {
-        guard FileManager.default.isExecutableFile(atPath: installer.path) else { return nil }
+        guard FileManager.default.isExecutableFile(atPath: installer.path), let user = ControlRun.currentUser() else { return nil }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
         p.arguments = [installer.path] + args
-        var env = ProcessInfo.processInfo.environment
-        if gui { env["OMACVM_ADMIN_PROMPT"] = "gui" } else { env.removeValue(forKey: "OMACVM_ADMIN_PROMPT") }
+        // Nothing of the app's own environment: any program of the Mac user
+        // can set it (launchctl setenv), and this script becomes root.
+        var env = user.environment(path: "/usr/bin:/bin:/usr/sbin:/sbin")
+        if gui { env["OMACVM_ADMIN_PROMPT"] = "gui" }
         p.environment = env
         p.standardInput = FileHandle.nullDevice
         let out = Pipe(), err = Pipe()

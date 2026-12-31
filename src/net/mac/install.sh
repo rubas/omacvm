@@ -51,8 +51,8 @@
 # when sudo needs no password. OMACVM_ADMIN_PROMPT=none: never root, not even
 # with a sudo that needs no password (jobs a VM asked for through the Bridge):
 # exit 3 instead, the app asks on the Mac at the VM's next start.
-# OMACVM_NETD_TEST_ROOT (--status and --remove only, for tests): the
-# daemon's files under that folder instead of /.
+# OMACVM_NETD_TEST_ROOT (--status only, for tests): the daemon's files under
+# that folder instead of /.
 # Exit codes: 0 done, 1 failed, 2 usage, 3 needs a person (no password to ask
 # for), 4 the person cancelled the password dialog.
 set -euo pipefail
@@ -99,7 +99,8 @@ while (( $# )); do
     *) echo "net/mac/install.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
-if [[ $MODE == status || $MODE == remove ]] && [[ -n ${OMACVM_NETD_TEST_ROOT:-} ]]; then
+# Only for --status, which never becomes root: these paths go into root's script.
+if [[ $MODE == status && -n ${OMACVM_NETD_TEST_ROOT:-} ]]; then
   BIN=$OMACVM_NETD_TEST_ROOT$BIN PLIST=$OMACVM_NETD_TEST_ROOT$PLIST SOCK=$OMACVM_NETD_TEST_ROOT$SOCK
   STATE=$OMACVM_NETD_TEST_ROOT$STATE NAT=$OMACVM_NETD_TEST_ROOT$NAT
 fi
@@ -261,16 +262,17 @@ AS
 }
 
 x() { local s=$1; s=${s//&/&amp;}; s=${s//</&lt;}; printf '%s' "${s//>/&gt;}"; }
-# make_plist FILE REQUIREMENT UID...: the launchd job (at most 16 users, as
-# many as the daemon takes).
+# make_plist REQUIREMENT UID...: the launchd job's text (at most 16 users, as
+# many as the daemon takes). It goes to root as an argument, never as a file
+# of this user (nor a here-document, which bash keeps in one): another of
+# their processes could swap that while the password is asked.
 make_plist() {
-  local f=$1 req=$2 users; shift 2
+  local req=$1 users text; shift
   users=$(printf '%s\n' "$@" | grep -E '^[0-9]+$' | head -16 |
     while read -r u; do printf '    <string>--user</string><string>%s</string>\n' "$u"; done)
-  cat > "$f" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
+  text='<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
+<plist version="1.0">'"
 <dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
@@ -297,9 +299,8 @@ $users
   <key>ProcessType</key><string>Interactive</string>
   <key>StandardErrorPath</key><string>$LOG</string>
 </dict>
-</plist>
-EOF
-  plutil -lint -s "$f"
+</plist>"
+  plutil -lint -s - <<< "$text" && printf '%s\n' "$text"
 }
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -363,12 +364,12 @@ case $MODE in
       installed_users | grep -qx "$ME" || exit 0
       req=$(installed_req) && [[ -n $req ]] || { echo "omacvm-netd's settings are unreadable: not changed" >&2; exit 1; }
       # shellcheck disable=SC2086   # one uid per word
-      make_plist "$T/$LABEL.plist" "$req" $others
+      job=$(make_plist "$req" $others)
       as_root 'set -e
         launchctl bootout system/'"$LABEL"' 2>/dev/null || true
         '"$NAT_CLEAN"'
-        install -o root -g wheel -m 644 "$1" '"$PLIST"'
-        launchctl bootstrap system '"$PLIST" _ "$T/$LABEL.plist"
+        rm -f '"$PLIST"'; umask 022; printf "%s\n" "$1" > '"$PLIST"'
+        launchctl bootstrap system '"$PLIST" _ "$job"
       echo "==> fast network: off for this Mac user (other users of this Mac still have it)"
       exit 0
     fi
@@ -416,7 +417,7 @@ if [[ -z $DREQ ]]; then
 fi
 # This user, and the ones it was installed for before.
 # shellcheck disable=SC2046   # one uid per word
-make_plist "$T/$LABEL.plist" "$REQ" "$ME" $(installed_users | grep -vx "$ME" || true)
+JOB=$(make_plist "$REQ" "$ME" $(installed_users | grep -vx "$ME" || true))
 # The copy in $T is this user's: another of their processes could swap it after
 # the checks above. So root checks the file it installed (root's now) and only
 # then lets launchd run it. A new install also ends a vmnet back-off.
@@ -428,9 +429,9 @@ as_root 'set -e
   if ! /usr/bin/codesign --verify --strict ${3:+-R="$3"} '"$BIN"' 2>/dev/null; then
     rm -f '"$BIN"'; echo "the installed omacvm-netd failed its signature check: removed" >&2; exit 1
   fi
-  install -o root -g wheel -m 644 "$2" '"$PLIST"'
+  rm -f '"$PLIST"'; umask 022; printf "%s\n" "$2" > '"$PLIST"'
   rm -f '"$STATE"'
-  launchctl bootstrap system '"$PLIST" _ "$T/omacvm-netd" "$T/$LABEL.plist" "$DREQ"
+  launchctl bootstrap system '"$PLIST" _ "$T/omacvm-netd" "$JOB" "$DREQ"
 # launchd makes the socket a moment after the bootstrap.
 for _ in 1 2 3 4 5 6 7 8 9 10; do [[ $(status) == ok ]] && break; sleep 0.5; done
 [[ $(status) == ok ]] || { echo "the fast network did not start (launchctl print system/$LABEL; $LOG)" >&2; exit 1; }
