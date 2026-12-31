@@ -69,6 +69,8 @@ enum VMDisk {
         if let why = MoveFiles.openWhy(c) { throw HelperError.io(why) }
         let newBytes = Int64(newGB) * DiskSize.gib
         guard let disk = c.homeDisk, let now = info(c, home: true) else { throw HelperError.io("No \(HomeDisk.file) in \(c.folder.path).") }
+        // Longer again, a file cut short would pass the check at the next start, with its end empty.
+        if let why = c.homeCutShort { throw HelperError.io(why) }
         guard newBytes > now.maxBytes else { throw HelperError.io("The home disk is already \(DiskSize.text(now.maxBytes)).") }
         // QEMU has both disks open or neither.
         if inUse(c) { throw HelperError.io("\(HomeDisk.file) is in use (the VM runs?): shut the VM down first.") }
@@ -398,7 +400,7 @@ enum VMDisk {
 /// what the Mac has free (DiskSize.bounds). Larger: done at once (the guest
 /// grows into it at its start). Smaller: the VM starts, makes room and
 /// restarts once (VMDisk). `home`: the same row for the home disk of a VM
-/// that has one (data.img, docs/adr/0073), which only gets larger.
+/// that has one (data.img, docs/adr/0077), which only gets larger.
 struct DiskRow: View {
     @ObservedObject var state: AppState
     var home = false
@@ -418,7 +420,7 @@ struct DiskRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingRow(title: home ? "Home disk" : "Disk", subtitle: pending.text, subtitleIsError: pending.error,
+            SettingRow(title: home ? "Home disk" : "Disk", badge: home ? "experimental" : nil, subtitle: pending.text, subtitleIsError: pending.error,
                        probe: home ? "home-disk" : "disk") {
                 if let i = info {
                     UsageBar(fraction: Double(i.usedBytes) / Double(max(1, i.maxBytes)))
