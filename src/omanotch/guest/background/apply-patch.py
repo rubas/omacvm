@@ -256,7 +256,7 @@ def main():
 
     # A theme's frame around the desktop (after 4.6) goes around both, no line
     # between them; a click still lands where it did.
-    if "  component DesktopClicks: MouseArea {\n" in text:
+    if "Style.bar.frame" in text:
         text = replace_once(text, "        }\n      }\n\n      DesktopClicks { service: root }\n",
                             "        }\n      }\n\n      DesktopClicks { service: root; anchors.fill: notchCanvas }\n")
 
