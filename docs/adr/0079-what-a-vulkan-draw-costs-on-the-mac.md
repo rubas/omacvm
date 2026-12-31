@@ -7,8 +7,8 @@ Status: accepted, built (`kosmickrisp-draw-upload`, `venus-object-cache`).
 A Vulkan app in the VM has one thread on the Mac that takes each of its calls
 from a ring, checks it and makes it in KosmicKrisp. In an app with many draws
 that thread sets the frame rate. WebGL Aquarium with 30,000 fish (Chromium on
-Vulkan in a VM with 15 CPUs and 14 GB, 2560x1440, on an M5 Max with macOS
-27.3.1) ran at 45 fps, and the thread worked 18 ms on each frame.
+Vulkan in a VM with 15 CPUs and 14 GB, 2560x1440, on an Apple silicon Mac with
+macOS 27.3.1) ran at 45 fps, and the thread worked 18 ms on each frame.
 
 A profile showed three costs that have nothing to do with the app's drawing:
 
