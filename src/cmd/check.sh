@@ -719,15 +719,6 @@ if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
     warn "VM CPU clock saver" "on, but not available (${vcs% (*}): the VM's CPUs run as before"
   fi
 fi
-# The VM's timers this run (ADR 0083): QEMU's line says whether the vCPU threads
-# got macOS's latency tier 0; a runtime before it says nothing.
-if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
-  case $(grep -m1 -o 'OmacVM: vCPU timers: .*' "$miclog") in
-    *": on time "*) ok "VM timers" "on time (macOS's latency tier 0)" ;;
-    *"(OMACVM_VCPU_TIMERS)") ok "VM timers" "macOS's own way, late by up to a quarter of the wait (OMACVM_VCPU_TIMERS=default)" ;;
-    *": default ("*) warn "VM timers" "macOS refused latency tier 0: the VM's timers run late by up to a quarter of the wait" ;;
-  esac
-fi
 # Vulkan windows without a copy this run (ADR 0047, vkWindowsNoCopy: on by default
 # after 3.1.25). virglrenderer says so once Venus made its device; nothing when
 # the switch is off. MoltenVK (macOS 15) always copies: that is no warning.
