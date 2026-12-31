@@ -147,7 +147,7 @@ C=$S/cli SYS=$S/root/Library
 mkdir -p "$C/src/net/mac" "$C/src/lib"
 cp "$HERE/omacvm-netd.c" "$C/src/net/mac/"
 cp "$HERE/../../lib/app.sh" "$HERE/../../lib/version.sh" "$C/src/lib/"
-sed -E "s#/Library/(PrivilegedHelperTools|LaunchDaemons)|/var/(run|log)/#$S/root&#g; s#PATH=/usr/bin:#PATH=$S/bin:/usr/bin:#" "$HERE/install.sh" > "$C/src/net/mac/install.sh"
+sed -E "s#/Library/(PrivilegedHelperTools|LaunchDaemons)|/var/(run|log)/#$S/root&#g; s#PATH=/usr/bin:#PATH=$S/bin:/usr/bin:#; s#/usr/bin/codesign#$S/bin/codesign#" "$HERE/install.sh" > "$C/src/net/mac/install.sh"
 chmod +x "$C/src/net/mac/install.sh"
 cat > "$S/bin/sudo" <<SH
 #!/bin/bash
@@ -165,8 +165,9 @@ while (( $# )); do case $1 in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; don
 exec /usr/bin/install "${a[@]}"
 SH
 printf '#!/bin/bash\ncase $1 in bootstrap) touch %q ;; bootout) rm -f %q ;; *) [[ -e %q ]] ;; esac\n' "$S/up" "$S/up" "$S/up" > "$S/bin/launchctl"
+printf '#!/bin/bash\n[[ ${!#} != %q/* ]] || stat -f %%Lp "${!#}" > %q\nexec /usr/bin/codesign "$@"\n' "$S/root" "$S/checked" > "$S/bin/codesign"
 mkdir "$S/user"; printf '#!/bin/bash\ntouch %q\n' "$S/ran" > "$S/user/install"
-chmod +x "$S/bin/sudo" "$S/bin/install" "$S/user/install"
+chmod +x "$S/bin/sudo" "$S/bin/install" "$S/bin/codesign" "$S/user/install"
 installer() { PATH="$S/user:$S/bin:$PATH" "$C/src/net/mac/install.sh" "$@" 2>&1; }
 # A job a VM asked for (OMACVM_ADMIN_PROMPT=none) never becomes root, not even
 # with a sudo that needs no password: exit 3, sudo never asked.
@@ -183,6 +184,7 @@ except Exception: print(open(f).read() if os.path.exists(f) else "no job")' "$SY
 rm -f "$SYS"/*/org.omacvm.netd*
 out=$(installer --app "$APP") || { echo "FAIL install: $out"; exit 1; }
 want_req "$SYS/PrivilegedHelperTools/org.omacvm.netd --requirement $QREQ --user $(id -u) 0o644" "$(job)" "install: launchd gets the installer's job, not one swapped in while the password is asked"
+want_req "700 755" "$(cat "$S/checked") $(stat -f %Lp "$SYS/PrivilegedHelperTools/org.omacvm.netd")" "... only root reads the service's program until its signature check"
 want_req ok "$(installer --status --app "$APP" | head -1)" "... and the service is up"
 want_req none "$([[ -e $S/ran ]] && echo "a command ran" || echo none)" "... with root's tools from the system, not from the user's PATH"
 plist "$QREQ" 4242

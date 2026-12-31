@@ -419,16 +419,18 @@ fi
 # shellcheck disable=SC2046   # one uid per word
 JOB=$(make_plist "$REQ" "$ME" $(installed_users | grep -vx "$ME" || true))
 # The copy in $T is this user's: another of their processes could swap it after
-# the checks above. So root checks the file it installed (root's now) and only
-# then lets launchd run it. A new install also ends a vmnet back-off.
+# the checks above, also for a link to a file only root reads. So root checks
+# the file it installed (root's now), readable by no one else until then, and
+# only then lets launchd run it. A new install also ends a vmnet back-off.
 as_root 'set -e
   install -d -o root -g wheel -m 755 /Library/PrivilegedHelperTools
   launchctl bootout system/'"$LABEL"' 2>/dev/null || true
   '"$NAT_CLEAN"'
-  install -o root -g wheel -m 755 "$1" '"$BIN"'
+  install -o root -g wheel -m 700 "$1" '"$BIN"'
   if ! /usr/bin/codesign --verify --strict ${3:+-R="$3"} '"$BIN"' 2>/dev/null; then
     rm -f '"$BIN"'; echo "the installed omacvm-netd failed its signature check: removed" >&2; exit 1
   fi
+  chmod 755 '"$BIN"'
   rm -f '"$PLIST"'; umask 022; printf "%s\n" "$2" > '"$PLIST"'
   rm -f '"$STATE"'
   launchctl bootstrap system '"$PLIST" _ "$T/omacvm-netd" "$JOB" "$DREQ"
