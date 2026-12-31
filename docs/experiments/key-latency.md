@@ -9,7 +9,7 @@ front of the line in `~/.config/<browser>-flags.conf` and restart the browser: a
 
 ## How it was measured
 
-Mac mini M4 Pro, 2026-11-24. A test VM (6 vCPUs, 8 GB, Omarchy with Hyprland 0.57.2, Chromium 157, foot)
+An Apple silicon Mac, 2026-11-24. A test VM (6 vCPUs, Omarchy with Hyprland 0.57.2, Chromium 157, foot)
 ran full screen at 5120x2880 on a 120 Hz virtual display; the guest's mode is 120.061 Hz. QEMU was a
 build from before the direct present, with the frame check on (`OMACVM_TEST_PACE_CHECK=1`, which needed
 `OMACVM_GL_LOSSLESS=0`): as each frame goes on the window's layer, QEMU reads a marker cell from it and logs
