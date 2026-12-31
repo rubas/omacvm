@@ -93,7 +93,7 @@ VM runs, and goes back by itself when a new version does not start
   Omarchy's flags only, so run `omacvm apply --vm "<VM name>" --vm-type app`
   once afterwards, with the VM running, and restart Chrome: it puts back
   OmacVM's Chrome flags (scroll momentum, Mac input methods, video
-  encoding). Without them Chrome glides too much on a trackpad. Chrome
+  encoding, one waiting frame less). Without them Chrome glides too much on a trackpad. Chrome
   installed with OmacVM's `install-chrome.sh` (Google's .deb) blocks the
   AUR package ("exists in filesystem"): keep it, or remove
   `/opt/google/chrome` first. At the same version in the same VM,

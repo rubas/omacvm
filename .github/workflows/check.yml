@@ -1065,6 +1065,9 @@ jobs:
       - name: The guest scripts never follow the user's links in the home (a real user, as root)
         run: sudo src/tests/home-links.sh
 
+      - name: The browsers' flags files get --double-buffer-compositing once, and a commented one stays
+        run: src/tests/browser-one-frame.sh
+
       - name: The guest's udev rules parse (udevadm verify)
         run: udevadm verify --resolve-names=never src/vdec/guest/70-omacvm-vdec.rules src/ime/guest/70-omacvm-ime.rules src/drop/guest/70-omacvm-drop.rules src/fido/guest/70-omacvm-fido.rules
 

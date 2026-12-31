@@ -20,6 +20,7 @@ we found along the way. To set OmacVM up, start with the
 | [notes/findings.md](notes/findings.md) | Notes for developers: security reviews, measuring pitfalls, how the VM works inside |
 | [experiments/kosmickrisp.md](experiments/kosmickrisp.md) | Vulkan in the VM on KosmicKrisp (macOS 26+): what it took, numbers, and what still blocks Zink GL 3+, ANGLE on Vulkan and WebGPU |
 | [experiments/trackpad-scrolling.md](experiments/trackpad-scrolling.md) | How the macOS-native scroll momentum was tuned, over 29 rounds, with every measurement |
+| [experiments/key-latency.md](experiments/key-latency.md) | Where a key's time goes on the way to the screen at 120 Hz, and what one waiting frame less in Chromium brings and costs |
 | [experiments/scroll-analysis/](experiments/scroll-analysis/) | The analysis scripts for the scroll momentum |
 | [images/](images/) | The README's graphics (hand-written SVG with SMIL animation) and the demo video |
 
