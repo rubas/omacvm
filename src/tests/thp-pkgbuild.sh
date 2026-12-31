@@ -4,7 +4,7 @@
 # commented out inside source=()). On 7.3 the rewriter counted the commented-out line and stopped with "source
 # and md5sums differ in length": every memory-optimized kernel build failed. Since 7.4 ALARM lists sha256sums in
 # place of md5sums, and it stopped with "no md5sums=() in PKGBUILD". The written PKGBUILD is read back
-# by bash, as makepkg reads it. Its prepare() runs with the patch for the VM's spinlocks (ADR 0078): a patch
+# by bash, as makepkg reads it. Its prepare() runs with the patch for the VM's spinlocks (ADR 0081): a patch
 # that does not fit or compile is left out, never the kernel. No network: ALARM's PKGBUILD cut down to the lines
 # the rewriter changes, and a "kernel" of only the lines the patch looks for.
 #   src/tests/thp-pkgbuild.sh

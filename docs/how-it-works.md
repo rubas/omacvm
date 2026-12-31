@@ -84,7 +84,7 @@ Gestures, `notchcast` in the VM.
 - **The memory-optimized kernel** (`src/kernel/`, opt-in) is Arch Linux ARM's
   own `linux-aarch64`, rebuilt with transparent huge pages always on, MGLRU
   and spinlocks for a VM, which keep the VM working while other work fills the
-  Mac's cores ([ADR 0078](adr/0078-spinlocks-for-a-vm.md)); the stock kernel
+  Mac's cores ([ADR 0081](adr/0081-spinlocks-for-a-vm.md)); the stock kernel
   stays in GRUB as a fallback.
 - **Memory** (`src/memory/`): the guest keeps a small zram (a quarter of its
   memory, at most 8 GiB; Omarchy 4.5's own default is all of it) and reclaims

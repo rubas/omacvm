@@ -8,7 +8,7 @@ The result is the same kernel with the same config, except:
   * transparent huge pages "always" (instead of madvise) and MGLRU on: faster
     memory access and calmer reclaim in a VM that cannot hand memory back;
   * zswap defaults to zstd;
-  * spinlocks for a VM (linux-arm64-virt-spinlock.patch, ADR 0078), as long as the patch
+  * spinlocks for a VM (linux-arm64-virt-spinlock.patch, ADR 0081), as long as the patch
     fits ALARM's Linux and compiles; the kernel is built without them otherwise;
   * named linux-aarch64-thp, installed as /boot/vmlinuz-linux-aarch64-thp next
     to the stock kernel (which stays the fallback in the boot menu);

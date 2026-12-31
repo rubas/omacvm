@@ -1,4 +1,4 @@
-# 0078: Spinlocks for a VM in the memory-optimized kernel
+# 0081: Spinlocks for a VM in the memory-optimized kernel
 
 Status: proposed, built (`vm-spinlock`). On in the memory-optimized kernel,
 `nopvspin` on the kernel's command line turns it off.

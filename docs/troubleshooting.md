@@ -2276,5 +2276,5 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   /home/.omacvm-kernel/build.log`): the patch did not fit that Linux yet.
 - **To compare:** `nopvspin` on the kernel's command line turns them off.
 - **Where:** `src/kernel/linux-arm64-virt-spinlock.patch`,
-  `src/kernel/thp-pkgbuild.py`, [ADR 0078](adr/0078-spinlocks-for-a-vm.md); test
+  `src/kernel/thp-pkgbuild.py`, [ADR 0081](adr/0081-spinlocks-for-a-vm.md); test
   `src/tests/thp-pkgbuild.sh`.

@@ -15,7 +15,7 @@ x86. dmesg says "arm-pv: test-and-set spinlocks" while it is on.
 
 Upstream: not sent. thp-pkgbuild.py adds it to the memory-optimized kernel
 and leaves it out where it does not fit or compile.
-Test: src/tests/thp-pkgbuild.sh (the package with and without it); ADR 0078
+Test: src/tests/thp-pkgbuild.sh (the package with and without it); ADR 0081
 has the measurements.
 --- a/arch/arm64/include/asm/Kbuild
 +++ b/arch/arm64/include/asm/Kbuild

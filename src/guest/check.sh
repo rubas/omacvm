@@ -1356,7 +1356,7 @@ lru=$(cat /sys/kernel/mm/lru_gen/enabled 2>/dev/null)
 if [[ -n $lru && $lru != 0x0000 ]]; then ok "MGLRU" "$lru"
 elif [[ $k == *thp* ]]; then bad "MGLRU" "${lru:-unavailable}"
 else skip "MGLRU" "${lru:-not in this kernel} (part of the memory-optimized kernel)"; fi
-# Spinlocks for a VM (kernel/linux-arm64-virt-spinlock.patch, ADR 0078): without them a busy Mac can slow the VM to a crawl.
+# Spinlocks for a VM (kernel/linux-arm64-virt-spinlock.patch, ADR 0081): without them a busy Mac can slow the VM to a crawl.
 if ! grep -q ' virt_spin_lock_key$' /proc/kallsyms; then
   if [[ $k == *thp* ]]; then skip "VM spinlocks" "not in this kernel: built before OmacVM had them, or without them (the kernel build says why)"
   else skip "VM spinlocks" "not in this kernel (part of the memory-optimized kernel)"; fi
