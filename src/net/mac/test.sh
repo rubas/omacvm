@@ -147,10 +147,9 @@ fi
 # user). Before root starts, sudo puts another job into every .plist file it
 # is handed, as another program of this user could while the password is asked.
 C=$S/cli SYS=$S/root/Library
-mkdir -p "$C/src/net/mac" "$C/src/lib" "$C/src/release"
+mkdir -p "$C/src/net/mac" "$C/src/lib"
 cp "$HERE/omacvm-netd.c" "$C/src/net/mac/"
 cp "$HERE/../../lib/app.sh" "$HERE/../../lib/version.sh" "$C/src/lib/"
-cp "$HERE/../../release/keys.py" "$C/src/release/"
 sed -E "s#/Library/(PrivilegedHelperTools|LaunchDaemons)|/var/(run|log)/#$S/root&#g" "$HERE/install.sh" > "$C/src/net/mac/install.sh"
 chmod +x "$C/src/net/mac/install.sh"
 cat > "$S/bin/sudo" <<SH
@@ -168,7 +167,7 @@ a=()
 while (( $# )); do case $1 in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done
 exec /usr/bin/install "${a[@]}"
 SH
-printf '#!/bin/bash\n[[ $1 == print || $1 == bootstrap ]]\n' > "$S/bin/launchctl"
+printf '#!/bin/bash\ncase $1 in bootstrap) touch %q ;; bootout) rm -f %q ;; *) [[ -e %q ]] ;; esac\n' "$S/up" "$S/up" "$S/up" > "$S/bin/launchctl"
 chmod +x "$S/bin/sudo" "$S/bin/install"
 installer() { PATH="$S/bin:$PATH" "$C/src/net/mac/install.sh" "$@" 2>&1; }
 # A job a VM asked for (OMACVM_ADMIN_PROMPT=none) never becomes root, not even
@@ -184,17 +183,17 @@ try: print(*plistlib.load(open(f, "rb"))["ProgramArguments"], oct(os.stat(f).st_
 except Exception: print(open(f).read() if os.path.exists(f) else "no job")' "$SYS/LaunchDaemons/org.omacvm.netd.plist"
 }
 rm -f "$SYS"/*/org.omacvm.netd*
-out=$(installer --app "$APP") || echo "$out"
+out=$(installer --app "$APP") || { echo "FAIL install: $out"; exit 1; }
 want_req "$SYS/PrivilegedHelperTools/org.omacvm.netd --requirement $QREQ --user $(id -u) 0o644" "$(job)" "install: launchd gets the installer's job, not one swapped in while the password is asked"
 want_req ok "$(installer --status --app "$APP" | head -1)" "... and the service is up"
 plist "$QREQ" 4242
 /usr/libexec/PlistBuddy -c "Add :ProgramArguments: string --user" -c "Add :ProgramArguments: string $(id -u)" "$SYS/LaunchDaemons/org.omacvm.netd.plist"
-out=$(installer --remove) || echo "$out"
+out=$(installer --remove) || { echo "FAIL remove, with another Mac user: $out"; exit 1; }
 want_req "$SYS/PrivilegedHelperTools/org.omacvm.netd --requirement $QREQ --user 4242 0o644" "$(job)" "remove, with another Mac user on it: the same for that user's job"
 # The tests' folder (OMACVM_NETD_TEST_ROOT) names no files for root.
 plist "$QREQ" "$(id -u)"
 R="$S/x; touch $S/ran #"; mkdir -p "$R$SYS/PrivilegedHelperTools/org.omacvm.netd"
-out=$(OMACVM_NETD_TEST_ROOT=$R installer --remove) || echo "$out"
+out=$(OMACVM_NETD_TEST_ROOT=$R installer --remove) || { echo "FAIL remove: $out"; exit 1; }
 want_req "no job, none" "$(job), $([[ -e $S/ran ]] && echo "a command ran" || echo none)" "remove: the service is gone, and OMACVM_NETD_TEST_ROOT is not used by a run that becomes root"
 
 # The app's button (FastNetwork.swift runScript) gives install.sh a fixed
