@@ -50,6 +50,9 @@ Omanotch) pass the Mac's hardware to the VM, with a token.
   but for OmacVM's record of a feature switched outside OmacVM, which it fixes
   to the real state; without `--vm` it picks the person's VM). `--no-mac` on `build` and `apply`
   leaves the Mac's installed helpers as they are.
+- For more than one test VM on a Mac, build one and clone the rest
+  ([CONTRIBUTING.md](CONTRIBUTING.md#clone-a-test-vm)), also when several agents
+  work at once. Every further build takes about 12 GB more.
 - Ask before anything that changes the Mac side: `src/mac/install.sh`,
   `omacvm update`, `omacvm uninstall`, `build` or `apply` without `--no-mac`
   (`build` ends in `apply`). They replace or remove the person's Bridge,
