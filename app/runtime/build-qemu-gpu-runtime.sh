@@ -208,7 +208,9 @@ udp_patch_sha256=95e8ee890be78cdce70b3ee54a8adac27be02421be08b986ae987c74ef8cec8
 slirp_patch_sha256=20f3d424c79929fb82d240d0ee06b99e9f93ecfb9460579dc414303820d59f90
 slirp_source_root=libslirp-v4.9.4
 slirp_archive_name="$slirp_source_root.tar.gz"
-slirp_url="https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.4/$slirp_archive_name"
+# The QEMU project's mirror: freedesktop.org also gave this tag's archive with another top folder,
+# so another checksum (2026-12-31).
+slirp_url="https://gitlab.com/qemu-project/libslirp/-/archive/v4.9.4/$slirp_archive_name"
 slirp_sha256=3998863b020aeda34bddc567097c6efba55a78cdf6eeee6bcd42c11ef23967da
 meson_root=meson-1.9.0
 meson_archive_name="$meson_root.tar.gz"
