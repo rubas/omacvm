@@ -206,17 +206,19 @@ def tree(top):
                 out[rel] = open(p).read()
     return out
 
+patch = open(os.path.join(T, "7.4", LOCKS)).read()
+
 def prepare(name, compiles=True, change=lambda f: f):
     d = os.path.join(T, name)
     os.makedirs(d)
-    before = change(kernel(open(os.path.join(T, "7.4", LOCKS)).read()))
+    before = change(kernel(patch))
     for f, text in before.items():
         write(os.path.join(d, "linux-7.4", f), text)
     write(os.path.join(d, "linux-7.4/scripts/config"), "#!/bin/sh\necho CONFIG_LRU_GEN=y >> .config\n", 0o755)
     write(os.path.join(d, "bin/make"), '#!/bin/sh\ncase "$*" in *qspinlock.o*) echo "LDFLAGS=${LDFLAGS-unset}"; '
           'exit $((1 - COMPILES)) ;; esac\n', 0o755)
     write(os.path.join(d, "config"), "")
-    write(os.path.join(d, LOCKS), open(os.path.join(T, "7.4", LOCKS)).read())
+    write(os.path.join(d, LOCKS), patch)
     env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], COMPILES=str(int(compiles)), LDFLAGS="-Wl,-O1",
                srcdir=d, MAKEFLAGS="-j2")
     r = subprocess.run(["bash", "-c", 'source "$1" >/dev/null 2>&1; set -eE; trap "echo ERR; exit 4" ERR; cd "$srcdir"; prepare',

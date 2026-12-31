@@ -32,12 +32,12 @@ is in Linux's generic code, but arm64 leaves it empty.
   virtualization starts a guest at EL2. Linux decides it before it starts the
   second CPU, and `dmesg` says `arm-pv: test-and-set spinlocks`.
 - **`nopvspin`** turns it off, the name that a KVM guest on x86 has for it.
-- **The patch can't cost anyone a kernel.** `thp-pkgbuild.py` adds it to Arch
-  Linux ARM's package. `prepare()` applies it and compiles the two files it
-  changes before the long build starts. When it doesn't fit a new Linux or
-  doesn't compile, `prepare()` takes it out again and the kernel is built as
-  before. The build says which of the two it was, and `omacvm check` has a
-  "VM spinlocks" line.
+- **When the patch no longer fits, the kernel is built without it.**
+  `thp-pkgbuild.py` adds it to Arch Linux ARM's package. `prepare()` applies
+  it and compiles the two files it changes before the long build starts. When
+  it doesn't fit a new Linux or doesn't compile, `prepare()` leaves it out and
+  the kernel is built as before. The build says which of the two it was, and
+  `omacvm check` has a "VM spinlocks" line.
 - **No kernel build only for this.** A VM gets it with its next one.
 
 ## Measured
@@ -66,8 +66,10 @@ Huge pages "always", as this kernel sets them:
 The build with huge pages on "madvise", which Omarchy 4.6 sets at boot, took
 11.0 and 16.5 s before and 9.7 and 14.2 s after on the calm Mac. On the busy
 one it was stopped after 50 s twice before and took 14.5 and 16.3 s after.
+These runs used one kernel with a switch between the two locks.
 
-One spinlock taken by all 18 vCPUs without a pause:
+One spinlock that all 18 vCPUs take over and over, held for 0.3 µs with about
+0.6 µs between two takes (huge pages "always"):
 
 | | calm, before | calm, after | busy, before | busy, after |
 |---|---|---|---|---|
@@ -75,7 +77,8 @@ One spinlock taken by all 18 vCPUs without a pause:
 | wait, p99 | 6.1 ms (3.8 to 17.7) | 0.03 ms | 66 ms (49 to 71) | 0.02 ms (0.02 to 0.03) |
 | longest wait | 36 ms (11 to 154) | 57 ms (32 to 98) | 94 ms (66 to 103) | 111 ms (57 to 129) |
 
-Lock torture (`locktorture`, 36 writers and 36 readers) on the same VM:
+Lock torture (`locktorture`, 36 writers, for `rw_lock_irq` also 36 readers) on
+the same VM:
 `spin_lock_irq` for 3 minutes calm, then `spin_lock_irq` for 4,
 `rw_lock_irq` for 2.5 and `raw_spin_lock_irq` for 2.5 minutes with the 8
 busy threads. No failure, no stall and no lockup in 12 minutes.
@@ -84,15 +87,15 @@ busy threads. No failure, no stall and no lockup in 12 minutes.
 
 - The lock is no longer fair, and in theory a vCPU can wait without limit. The
   longest waits stayed about as long as with the queue. There a waiter waits
-  for every vCPU in front of it, here for its luck.
+  for every vCPU in front of it, here until it wins the lock.
 - Code that asks if someone waits for a spinlock (`spin_is_contended()`,
   `cond_resched_lock()`) always hears no, so a long loop under a lock doesn't
   step aside early. It is the same in the VMs on x86 that use the fallback.
 - Mutexes and rwsems still spin in a queue of their own (`osq_lock`). They
-  leave it early only when the hypervisor says that a vCPU isn't running, and
-  HVF doesn't say it.
-- BPF's own spinlocks keep the queue. They have a timeout and a hook of their
-  own.
+  leave it early when the scheduler wants the vCPU for another task, or when
+  the hypervisor says that the vCPU in front isn't running, which HVF doesn't.
+- BPF's resilient spinlocks (`bpf_res_spin_lock`) keep the queue. They have a
+  timeout and a hook of their own.
 - When Linux changes these files, the patch stops fitting and new kernels are
   back to the queue until someone updates it. Only the end of the build and
   `omacvm check` say so.

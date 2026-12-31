@@ -2266,10 +2266,10 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   taken the core from the vCPU that is next, all the others wait for it.
 - **Fix:** the [memory-optimized kernel](features.md) has spinlocks for a VM
   since the release after 3.9.0. A VM that has the kernel gets them with its
-  next kernel build. To build the same version again at once, run Update VM
-  first, then in the VM:
+  next kernel build. To build at once, run Update VM first, then in the VM:
   `sudo OMACVM_REBUILD_KERNEL=1 bash /usr/local/share/omacvm/kernel/build-thp-kernel.sh "$USER"`,
-  then restart it.
+  then restart it. That builds Arch Linux ARM's current release, also one you
+  chose Later for.
 - **With another kernel**, fewer vCPUs than the Mac has cores make it rarer.
 - **Check:** `omacvm check`, "VM spinlocks". When it says that the kernel is
   without them, the end of the last kernel build says why (`grep OmacVM:
