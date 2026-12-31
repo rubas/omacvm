@@ -93,6 +93,16 @@ both settings. At least 253 MB stayed available with the option off and at
 least 199 MB with it on. All 72 opened. The most their textures pinned was
 about 1020 MB off against 300 MB on.
 
+We repeated the tests on the same Mac in the same 8 GB VM with 18 vCPUs
+instead of 12, one for each of the Mac's cores. Pinned pages stayed the same.
+At idle they were 811 and 812 MB off against 350 MB on. With the browser they
+were 453 MB off against 98 and 99 MB on. All 72 windows opened again in both
+settings. Available memory dropped to 292 MB with the option off and to 2 MB
+with it on. A first map of a texture during another program's copies worked in
+all 4000 rounds in both settings. Eighteen test programs ran at once, each
+doing 300 of those rounds while a video played. All 18 passed with the option
+off and with it on.
+
 - A texture that needs its pages gets them late, so the first map or transfer
   pays the time to allocate them. That happens about once in a session.
 - The VM's memory is no longer the main limit on how many textures a program
