@@ -50,6 +50,13 @@ in more words.
   the Mac, a small kernel build in the VM takes 11 to 16 s instead of 22 s to more than 50 s, depending
   on the VM's huge pages setting. It comes with the VM's next kernel build, and `omacvm check` shows
   it as "VM spinlocks".
+- **Vulkan apps in the VM that draw a lot are up to twice as fast** on macOS 26 and newer: each draw
+  copies less on the Mac, and the Mac finds the app's objects faster. WebGL Aquarium with 30,000 fish
+  in Chromium on Vulkan goes from 47 to 102 fps on an M5 Max. Programs on OpenGL stay as they were.
+- **A busy Mac slows Vulkan apps in the VM less**: their threads on the Mac now go before most other work
+  there. With every core of an M5 Max busy, WebGL Aquarium in Chromium on Vulkan goes from 70 to 80 fps.
+- **A Vulkan app that prepares its shaders on a low-priority thread no longer slows the whole VM**: all
+  of QEMU got that priority and kept it until the VM's next start.
 
 ## 3.9.0
 
