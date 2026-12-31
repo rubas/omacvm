@@ -694,6 +694,7 @@ media_line() {
 driver_line() {   # THE BUILDER'S STATUS LINE
   case ${1%%this start: *} in
     "") printf 'skip\t%s\n' "omacvm-virtio-gpu-build does not answer (Update VM)" ;;
+    "out of date for "*"build failed: "*) printf 'warn\t%s\n' "$1: the VM keeps the one from before. Update VM tries again; a new kernel can need a newer OmacVM" ;;
     *"build failed: "*) printf 'warn\t%s\n' "$1: a kernel without it has no 10-bit colour, pointer layer or HDR recordings. Update VM tries again; a new kernel can need a newer OmacVM" ;;
     *" without "*) printf 'warn\t%s\n' "$1: a new kernel can need a newer OmacVM for what is left out" ;;
     *"not built for "*|*"out of date for "*) printf 'skip\t%s\n' "$1" ;;

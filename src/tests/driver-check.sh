@@ -37,9 +37,12 @@ expect "built, loaded: ok" "omacvm cursor_plane=1" ok "this start: omacvm cursor
 echo "cursor_plane: cursor_plane does not apply to 7.5.1" > "$d/without"
 expect "a patch left out: warn with its name" "omacvm without cursor_plane" warn "without cursor_plane: cursor_plane does not apply"
 rm "$d/without"; echo "older patches" > "$d/stamp"
-expect "built from older patches: skip" "stock stamp out of date" skip "out of date"
+expect "built from older patches: skip" "omacvm" skip "out of date"
+echo "curl: (6) Could not resolve host: git.kernel.org" > "$d/error"
+expect "  and the new build failed: warn, the older one stays" "omacvm" warn "Could not resolve host: git.kernel.org (this start: omacvm): the VM keeps the one from before"
+rm "$d/error"
 rm -r "$T/lib/modules/$K/build"
-expect "no kernel headers: skip" "stock stamp out of date" skip "no kernel headers"
+expect "no kernel headers: skip" "omacvm" skip "no kernel headers"
 got=$(driver_line "")
 [[ $got == skip* ]] && echo "ok   no builder in the VM: skip" || { echo "FAIL no builder: got '$got'"; fail=1; }
 grep -q 'warn "Graphics driver"' "$check" || { echo "FAIL: check.sh has no \"Graphics driver\" line"; fail=1; }
