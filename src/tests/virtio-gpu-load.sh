@@ -1,8 +1,8 @@
 #!/bin/bash
 # OmacVM.app's virtio-gpu driver, offline. omacvm-virtio-gpu-load loads it
 # for a start that asks for an option it has (SMBIOS omacvm.deepcolor=1, an
-# older app's omacvm.hdr=1, omacvm.pointerplane=2) or for its damage fix
-# (omacvm.damage=1, "Draw only what changed"), after its dependencies; else the
+# older app's omacvm.hdr=1, omacvm.pointerplane=2, omacvm.lazypages=1) or for its
+# damage fix (omacvm.damage=1, "Draw only what changed"), after its dependencies; else the
 # stock driver, and it says why. An older app's omacvm.vsynclock=1 (Frames in
 # step with the Mac, 3.2.3-3.2.6, removed in 3.2.7) asks for nothing. omacvm-smbios reads the
 # strings as omacvm-app-host did. The modprobe rule falls back to the stock
@@ -57,7 +57,7 @@ echo "modinfo $*" >> "$CALLS"
 case "$1 $2" in
   "-F depends") echo "drm,virtio_dma_buf" ;;
   "-F vermagic") echo "$FAKE_KERNEL SMP preempt mod_unload aarch64" ;;
-  "-F parm") for p in ${FAKE_PARMS-deep_color cursor_plane}; do echo "$p:an option (bool)"; done ;;
+  "-F parm") for p in ${FAKE_PARMS-deep_color cursor_plane lazy_pages}; do echo "$p:an option (bool)"; done ;;
 esac
 EOF
 printf '#!/bin/bash\necho "$FAKE_KERNEL"\n' > "$T/bin/uname"
@@ -73,7 +73,7 @@ command -v sha256sum >/dev/null || printf '#!/bin/bash\nexec shasum -a 256 "$@"\
 chmod +x "$T/bin"/*
 export PATH=$T/bin:$PATH
 
-PATCH_SUM=$(cat "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" | sha256sum | cut -d' ' -f1)
+PATCH_SUM=$(cat "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" "$G/virtio-gpu/linux-virtio-gpu-lazy-pages.patch" | sha256sum | cut -d' ' -f1)
 
 # One SMBIOS type 11 structure (OEM strings): type, length 5, handle, count,
 # then the strings. The count byte runs straight into the first string.
@@ -90,7 +90,7 @@ PY
 # A guest with the driver built for $K, the strings given.
 guest() {   # STRING...
   rm -rf "$T/root" && mkdir -p "$T/root/$VG/$K"
-  cp "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" "$T/root/$VG/"
+  cp "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" "$G/virtio-gpu/linux-virtio-gpu-lazy-pages.patch" "$T/root/$VG/"
   echo "not a real module" > "$T/root/$VG/$K/virtio-gpu.ko"
   echo "$PATCH_SUM $K" > "$T/root/$VG/$K/stamp"
   echo ours > "$T/root/$VG/$K/damage"
@@ -164,6 +164,25 @@ load; expect "HDR + omacvm.damage=1: ours, 10-bit" "omacvm" "$(said)"
 has "HDR + omacvm.damage=1: insmod with deep_color=1 only (the damage fix is no option)" "insmod $KO opt=1 deep_color=1;" "$(calls)"
 guest omacvm.damage=0
 load; expect "omacvm.damage=0: stock" "stock not asked for this start" "$(said)"
+
+# Textures without guest memory (omacvm.lazypages=1, the app's lazyTextures, on by default): ours
+# with lazy_pages=1, on a kernel with its own damage fix too.
+guest omacvm.lazypages=1 omacvm.screen=3024x1964; nofix
+load; expect "omacvm.lazypages=1, the kernel's own damage fix: ours at 8 bits, its option said" "omacvm 8-bit lazy_pages=1" "$(said)"
+expect "omacvm.lazypages=1: its dependencies, then ours with lazy_pages=1" "$P1${DEPS}insmod $KO lazy_pages=1 opt=1;" "$(calls)"
+guest omacvm.lazypages=1 omacvm.damage=1 omacvm.deepcolor=1 omacvm.pointerplane=2
+load; expect "lazy textures with every other switch: ours, each option said" "omacvm cursor_plane=1 lazy_pages=1" "$(said)"
+has "lazy textures with every other switch: insmod with all three" "insmod $KO cursor_plane=1 lazy_pages=1 opt=1 deep_color=1;" "$(calls)"
+guest omacvm.lazypages=1 omacvm.damage=1
+FAKE_PARMS="deep_color cursor_plane" load
+expect "omacvm.lazypages=1, a build without lazy_pages: ours for the damage fix, and it says so" "omacvm 8-bit without lazy_pages" "$(said)"
+has "a build without lazy_pages: insmod without it" "insmod $KO opt=1;" "$(calls)"
+guest omacvm.lazypages=1; nofix
+FAKE_PARMS="deep_color cursor_plane" load
+expect "only omacvm.lazypages=1, a build without lazy_pages: stock, and why" "stock built without lazy_pages for $K" "$(said)"
+guest omacvm.lazypages=0
+load; expect "omacvm.lazypages=0: stock" "stock not asked for this start" "$(said)"
+has "the app sends the string the loader takes" '"type=11,value=omacvm.lazypages=1"' "$(cat "$R/app/app/Sources/OmacVM/Runner.swift")"
 
 guest omacvm.deepcolor=1 omacvm.vkwindows=1
 load; expect "asked (the first string), built: exit 0" 0 $?
@@ -324,7 +343,7 @@ mkdir -p "$T/r"
 OMACVM_VIRTIO_GPU_TEST_ROOT=$T/r "$BUILD" --remove > /dev/null   # nothing there: fine
 rule_line=$(sed -n 's/^install virtio_gpu //p' "$BUILD")
 expect "the rule: the loader if it is there; without it (the initramfs) nothing for a start that asks for ours, else the stock driver" \
-  'if [ -x /usr/local/lib/omacvm/virtio-gpu/omacvm-virtio-gpu-load ]; then /usr/local/lib/omacvm/virtio-gpu/omacvm-virtio-gpu-load $CMDLINE_OPTS || /sbin/modprobe --ignore-install virtio_gpu $CMDLINE_OPTS; elif grep -qs -e omacvm.deepcolor=1 -e omacvm.hdr=1 -e omacvm.pointerplane=2 -e omacvm.damage=1 /sys/firmware/dmi/entries/11-*/raw; then :; else /sbin/modprobe --ignore-install virtio_gpu $CMDLINE_OPTS; fi' \
+  'if [ -x /usr/local/lib/omacvm/virtio-gpu/omacvm-virtio-gpu-load ]; then /usr/local/lib/omacvm/virtio-gpu/omacvm-virtio-gpu-load $CMDLINE_OPTS || /sbin/modprobe --ignore-install virtio_gpu $CMDLINE_OPTS; elif grep -qs -e omacvm.deepcolor=1 -e omacvm.hdr=1 -e omacvm.pointerplane=2 -e omacvm.damage=1 -e omacvm.lazypages=1 /sys/firmware/dmi/entries/11-*/raw; then :; else /sbin/modprobe --ignore-install virtio_gpu $CMDLINE_OPTS; fi' \
   "$rule_line"
 run_rule() {   # LOADER (a path) SMBIOS-ROOT: runs the rule with the loader, modprobe and SMBIOS swapped for stand-ins
   local cmd=${rule_line//\$CMDLINE_OPTS/opt=1}
@@ -340,12 +359,14 @@ smbios "$T/ro" omacvm.pointerplane=2
 smbios "$T/ro1" omacvm.pointerplane=1
 smbios "$T/rv" omacvm.vsynclock=1
 smbios "$T/rd" omacvm.damage=1
+smbios "$T/rl" omacvm.lazypages=1
 run_rule "$T/r/missing" "$T/rn"; expect "rule: no loader (the initramfs), an 8-bit start: the stock driver (boot messages on screen)" "0 $STOCK" "$? $(calls)"
 run_rule "$T/r/missing" "$T/rs"; expect "rule: no loader (the initramfs), a 10-bit start: nothing yet (the real root loads it)" "0 " "$? $(calls)"
 run_rule "$T/r/missing" "$T/ro"; expect "rule: no loader (the initramfs), a pointer-plane start: nothing yet" "0 " "$? $(calls)"
 run_rule "$T/r/missing" "$T/ro1"; expect "rule: no loader (the initramfs), an older app's pointer plane: the stock driver" "0 $STOCK" "$? $(calls)"
 run_rule "$T/r/missing" "$T/rv"; expect "rule: no loader (the initramfs), an old app's frames-in-step start (omacvm.vsynclock=1): the stock driver" "0 $STOCK" "$? $(calls)"
 run_rule "$T/r/missing" "$T/rd"; expect "rule: no loader (the initramfs), a Draw only what changed start: nothing yet" "0 " "$? $(calls)"
+run_rule "$T/r/missing" "$T/rl"; expect "rule: no loader (the initramfs), a start with lazy textures: nothing yet" "0 " "$? $(calls)"
 run_rule "$T/r/missing" "$T/none"; expect "rule: no loader, no SMBIOS: the stock driver" "0 $STOCK" "$? $(calls)"
 printf '#!/bin/sh\necho "loader $*" >> "$CALLS"\n' > "$T/r/ok"; chmod +x "$T/r/ok"
 run_rule "$T/r/ok" "$T/rs"; expect "rule: the loader, and nothing else when it loaded a driver" "0 loader opt=1;" "$? $(calls)"
@@ -357,7 +378,7 @@ B=$T/b
 builder() { OMACVM_VIRTIO_GPU_TEST_ROOT=$B "$BUILD" "$@" 2>&1; }
 mkdir -p "$B/tmp" "$B/$VG/$K" "$B/lib/modules/$K/build" "$B/lib/modules/$K/kernel" "$B/lib/modules/$K/updates" \
   "$B/lib/modules/7.1.4-1-aarch64-ARCH/kernel" "$B/$VG/7.0.9-1-aarch64-ARCH" "$B/etc/omacvm"
-cp "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" "$B/$VG/"
+cp "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" "$G/virtio-gpu/linux-virtio-gpu-lazy-pages.patch" "$B/$VG/"
 echo "module" > "$B/$VG/$K/virtio-gpu.ko"; echo "$PATCH_SUM $K" > "$B/$VG/$K/stamp"
 echo "old" > "$B/lib/modules/$K/updates/virtio-gpu.ko"; : > "$B/etc/omacvm/virtio-gpu-deep-color"
 : > "$CALLS"
@@ -434,11 +455,11 @@ has "a .0 kernel: fetched from tag v7.3" "--unprivileged 7.3.0-1-aarch64-ARCH 7.
 out=$(builder --kernel ../x); expect "not a kernel name: exit 1" "1 omacvm-virtio-gpu: not a kernel name: ../x" "$? $out"
 
 out=$(builder --remove); expect "remove: exit 0" 0 $?
-expect "remove: builds and rule go, the scripts' folder stays" "linux-virtio-gpu-cursor-plane.patch linux-virtio-gpu-damage-clips.patch linux-virtio-gpu-deep-color.patch linux-virtio-gpu-hdr-metadata.patch -" \
+expect "remove: builds and rule go, the scripts' folder stays" "linux-virtio-gpu-cursor-plane.patch linux-virtio-gpu-damage-clips.patch linux-virtio-gpu-deep-color.patch linux-virtio-gpu-hdr-metadata.patch linux-virtio-gpu-lazy-pages.patch -" \
   "$(ls "$B/$VG" | tr '\n' ' ')$([[ -e $RULE ]] && echo rule || echo -)"
 
 rm -rf "$B" && mkdir -p "$B/$VG" "$B/lib/modules/$K/kernel"
-cp "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" "$B/$VG/"
+cp "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" "$G/virtio-gpu/linux-virtio-gpu-lazy-pages.patch" "$B/$VG/"
 builder --hook > /dev/null
 expect "no build anywhere: no modprobe rule" "-" "$([[ -e $RULE ]] && echo rule || echo -)"
 
@@ -446,7 +467,7 @@ expect "no build anywhere: no modprobe rule" "-" "$([[ -e $RULE ]] && echo rule 
 # build is left out and said; the damage fix only on a kernel without it; deep colour alone
 # failing is no build.
 U=$T/u; mkdir -p "$U/bin" "$U/root/$VG" "$U/lib/modules/$K/build"
-cp "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" "$U/root/$VG/"
+cp "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" "$G/virtio-gpu/linux-virtio-gpu-lazy-pages.patch" "$U/root/$VG/"
 cat > "$U/bin/curl" <<'EOS'
 #!/bin/bash
 while (( $# )); do
@@ -481,43 +502,49 @@ unpriv() {   # runs the build's unprivileged step; stdout: the module, stderr to
   PATH=$U/bin:$PATH OMACVM_VIRTIO_GPU_TEST_ROOT=$U/root "$BUILD" --unprivileged "$K" 7.2.9 "$U/w" 2> "$U/err"
 }
 said_b() { grep -E 'built without|damage fix:|no build:' "$U/err" | tr '\n' ';'; }
-out=$(unpriv); expect "unprivileged: all fit: built with all four, deep colour first" "0 deep-color cursor-plane damage-clips hdr-metadata " "$? $out"
+out=$(unpriv); expect "unprivileged: all fit: built with all five, deep colour first" "0 deep-color cursor-plane damage-clips hdr-metadata lazy-pages " "$? $out"
 expect "unprivileged: all fit: nothing left out, the damage fix is ours" "omacvm-virtio-gpu: damage fix: ours;" "$(said_b)"
 out=$(FAKE_HAS_FIX=1 unpriv)
-expect "a kernel with the damage fix (7.4): not patched again" "0 deep-color cursor-plane hdr-metadata " "$? $out"
+expect "a kernel with the damage fix (7.4): not patched again" "0 deep-color cursor-plane hdr-metadata lazy-pages " "$? $out"
 expect "a kernel with the damage fix: said, nothing left out, the word the loader reads (kernel)" "omacvm-virtio-gpu: damage fix: kernel;" "$(said_b)"
 out=$(FAKE_HAS_FIX=neither unpriv)
-expect "neither the old line nor Linux 7.4's fix: not patched" "0 deep-color cursor-plane hdr-metadata " "$? $out"
+expect "neither the old line nor Linux 7.4's fix: not patched" "0 deep-color cursor-plane hdr-metadata lazy-pages " "$? $out"
 expect "neither line: left out, and the damage fix is unknown (not taken for the kernel's own)" \
   "omacvm-virtio-gpu: built without damage_clips: 7.2.9's virtgpu_plane.c has neither the line it replaces nor Linux 7.4's fix;omacvm-virtio-gpu: damage fix: unknown;" "$(said_b)"
 out=$(FAKE_PATCH_FAIL=damage-clips unpriv)
-expect "damage patch does not apply: built with the others" "0 deep-color cursor-plane hdr-metadata " "$? $out"
+expect "damage patch does not apply: built with the others" "0 deep-color cursor-plane hdr-metadata lazy-pages " "$? $out"
 expect "damage patch does not apply: says so" "omacvm-virtio-gpu: built without damage_clips: damage_clips does not apply to 7.2.9;" "$(said_b)"
 out=$(FAKE_PATCH_FAIL=cursor-plane unpriv)
-expect "cursor patch does not apply: deep colour, the damage fix and the HDR metadata" "0 deep-color damage-clips hdr-metadata " "$? $out"
+expect "cursor patch does not apply: deep colour and the others" "0 deep-color damage-clips hdr-metadata lazy-pages " "$? $out"
 expect "cursor patch does not apply: says so" \
   "omacvm-virtio-gpu: built without cursor_plane: cursor_plane does not apply to 7.2.9;omacvm-virtio-gpu: damage fix: ours;" "$(said_b)"
 out=$(FAKE_MAKE_FAIL=damage-clips unpriv)
-expect "damage fix does not build: built with the others" "0 deep-color cursor-plane hdr-metadata " "$? $out"
+expect "damage fix does not build: built with the others" "0 deep-color cursor-plane hdr-metadata lazy-pages " "$? $out"
 expect "damage fix does not build: says so" "omacvm-virtio-gpu: built without damage_clips: damage_clips does not build on 7.2.9;" "$(said_b)"
 out=$(FAKE_MAKE_FAIL=cursor-plane unpriv)
-expect "cursor plane does not build: only it goes out; deep colour, the damage fix and the HDR metadata stay" "0 deep-color damage-clips hdr-metadata " "$? $out"
+expect "cursor plane does not build: only it goes out; deep colour and the others stay" "0 deep-color damage-clips hdr-metadata lazy-pages " "$? $out"
 expect "cursor plane does not build: said" \
   "omacvm-virtio-gpu: built without cursor_plane: cursor_plane does not build on 7.2.9;omacvm-virtio-gpu: damage fix: ours;" "$(said_b)"
 out=$(FAKE_MAKE_FAIL="cursor-plane damage-clips" unpriv)
 expect "both extra ones do not build: deep colour alone" "0 deep-color " "$? $out"
 expect "both extra ones do not build: each said" \
-  "omacvm-virtio-gpu: built without cursor_plane: left out, the build on 7.2.9 failed with two or more of the extra patches;omacvm-virtio-gpu: built without damage_clips: left out, the build on 7.2.9 failed with two or more of the extra patches;omacvm-virtio-gpu: built without hdr_metadata: left out, the build on 7.2.9 failed with two or more of the extra patches;" "$(said_b)"
+  "omacvm-virtio-gpu: built without cursor_plane: left out, the build on 7.2.9 failed with two or more of the extra patches;omacvm-virtio-gpu: built without damage_clips: left out, the build on 7.2.9 failed with two or more of the extra patches;omacvm-virtio-gpu: built without hdr_metadata: left out, the build on 7.2.9 failed with two or more of the extra patches;omacvm-virtio-gpu: built without lazy_pages: left out, the build on 7.2.9 failed with two or more of the extra patches;" "$(said_b)"
 out=$(FAKE_PATCH_FAIL="cursor-plane damage-clips" unpriv)
-expect "neither applies: deep colour and the HDR metadata" "0 deep-color hdr-metadata " "$? $out"
+expect "neither applies: deep colour, the HDR metadata and the lazy pages" "0 deep-color hdr-metadata lazy-pages " "$? $out"
 out=$(FAKE_PATCH_FAIL=hdr-metadata unpriv)
-expect "HDR metadata patch does not apply: built with the others" "0 deep-color cursor-plane damage-clips " "$? $out"
+expect "HDR metadata patch does not apply: built with the others" "0 deep-color cursor-plane damage-clips lazy-pages " "$? $out"
 expect "HDR metadata patch does not apply: says so (the check's HDR recordings line reads it)" \
   "omacvm-virtio-gpu: built without hdr_metadata: hdr_metadata does not apply to 7.2.9;omacvm-virtio-gpu: damage fix: ours;" "$(said_b)"
 out=$(FAKE_MAKE_FAIL=hdr-metadata unpriv)
-expect "HDR metadata does not build: only it goes out" "0 deep-color cursor-plane damage-clips " "$? $out"
+expect "HDR metadata does not build: only it goes out" "0 deep-color cursor-plane damage-clips lazy-pages " "$? $out"
 expect "HDR metadata does not build: said" \
   "omacvm-virtio-gpu: built without hdr_metadata: hdr_metadata does not build on 7.2.9;omacvm-virtio-gpu: damage fix: ours;" "$(said_b)"
+out=$(FAKE_PATCH_FAIL=lazy-pages unpriv)
+expect "lazy pages patch does not apply: built with the others" "0 deep-color cursor-plane damage-clips hdr-metadata " "$? $out"
+expect "lazy pages patch does not apply: says so (the check's Texture memory line reads the loader's word)" \
+  "omacvm-virtio-gpu: built without lazy_pages: lazy_pages does not apply to 7.2.9;omacvm-virtio-gpu: damage fix: ours;" "$(said_b)"
+out=$(FAKE_MAKE_FAIL=lazy-pages unpriv)
+expect "lazy pages do not build: only they go out" "0 deep-color cursor-plane damage-clips hdr-metadata " "$? $out"
 out=$(FAKE_PATCH_FAIL=deep-color unpriv); rc=$?
 expect "deep colour does not apply: no build (exit 1, no module)" "1 " "$rc $out"
 expect "deep colour does not apply: the last line says why" "omacvm-virtio-gpu: no build: deep_color does not apply to 7.2.9" "$(tail -n1 "$U/err")"
@@ -538,6 +565,13 @@ DEEP=$(cat "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch")
 has "deep colour: the option, read-only" "module_param_named(deep_color, virtio_gpu_deep_color, bool, 0444);" "$DEEP"
 has "deep colour: the primary plane's 10-bit formats only with it" "} else if (vgdev->has_virgl_3d && virtio_gpu_deep_color) {" "$DEEP"
 has "deep colour: a 10-bit framebuffer only with it" "!(vgdev->has_virgl_3d && virtio_gpu_deep_color &&" "$DEEP"
+LAZY=$(cat "$G/virtio-gpu/linux-virtio-gpu-lazy-pages.patch")
+has "lazy pages: the option, read-only" "module_param_named(lazy_pages, virtio_gpu_lazy_pages, bool, 0444);" "$LAZY"
+has "lazy pages: only 3D resources that are no buffers, only with it" "return virtio_gpu_lazy_pages && params->virgl && params->target != 0 &&" "$LAZY"
+for f in "+	.pin = virtio_gpu_shmem_pin," "+	.vmap = virtio_gpu_shmem_vmap," "+	.mmap = virtio_gpu_shmem_mmap,"; do
+  has "lazy pages: the pages come first in ${f#+?}" "$f" "$LAZY"
+done
+expect "lazy pages: and in both transfer ioctls" 2 "$(grep -c '^+.*ret = virtio_gpu_object_populate_locked(bo);' <<< "$LAZY")"
 DAMAGE=$(cat "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch")
 has "damage fix: keeps the damage for rendered buffers, a full update for dumb ones (Linux 7.4)" \
   "old_plane_state->fb != new_plane_state->fb && bo->dumb;" "$DAMAGE"
@@ -553,15 +587,16 @@ has "damage fix: the builder knows Linux 7.4's own fix (the line the patch puts 
 # removes the copy an earlier version put there.
 has "build: deep colour first" \
   "$(printf '%s\n' '  local -a use=("$patch_file") left=()')" "$(cat "$BUILD")"
-has "build: then the cursor plane, the damage fix and the HDR metadata" '  for p in "$cursor_file" "$damage_file" "$meta_file"; do' "$(cat "$BUILD")"
-has "build: a stale stamp when any patch changes" 'cat "$patch_file" "$cursor_file" "$damage_file" "$meta_file" 2>/dev/null | sha256sum' "$(cat "$BUILD")"
-has "loader: the same stamp" '"$root/linux-virtio-gpu-deep-color.patch" "$root/linux-virtio-gpu-cursor-plane.patch" "$root/linux-virtio-gpu-damage-clips.patch" "$root/linux-virtio-gpu-hdr-metadata.patch" 2>/dev/null | sha256sum' "$(cat "$LOAD")"
+has "build: then the cursor plane, the damage fix, the HDR metadata and the lazy pages" '  for p in "$cursor_file" "$damage_file" "$meta_file" "$lazy_file"; do' "$(cat "$BUILD")"
+has "build: a stale stamp when any patch changes" 'cat "$patch_file" "$cursor_file" "$damage_file" "$meta_file" "$lazy_file" 2>/dev/null | sha256sum' "$(cat "$BUILD")"
+has "loader: the same stamp" '"$root/linux-virtio-gpu-deep-color.patch" "$root/linux-virtio-gpu-cursor-plane.patch" "$root/linux-virtio-gpu-damage-clips.patch" "$root/linux-virtio-gpu-hdr-metadata.patch" "$root/linux-virtio-gpu-lazy-pages.patch" 2>/dev/null | sha256sum' "$(cat "$LOAD")"
 lacks "build: no vsync lock" "vsync" "$(cat "$BUILD")"
 lacks "loader: no vsync_lock option" "vsync_lock" "$(cat "$LOAD")"
 lacks "loader: OMACVM_VSYNCLOCK not read" "OMACVM_VSYNCLOCK" "$(cat "$LOAD")"
 has "install.sh installs the cursor-plane patch" 'install -Dm644 virtio-gpu/linux-virtio-gpu-cursor-plane.patch $VG/linux-virtio-gpu-cursor-plane.patch' "$(cat "$G/install.sh")"
 has "install.sh installs the damage patch" 'install -Dm644 virtio-gpu/linux-virtio-gpu-damage-clips.patch $VG/linux-virtio-gpu-damage-clips.patch' "$(cat "$G/install.sh")"
 has "install.sh installs the HDR metadata patch" 'install -Dm644 virtio-gpu/linux-virtio-gpu-hdr-metadata.patch $VG/linux-virtio-gpu-hdr-metadata.patch' "$(cat "$G/install.sh")"
+has "install.sh installs the lazy pages patch" 'install -Dm644 virtio-gpu/linux-virtio-gpu-lazy-pages.patch $VG/linux-virtio-gpu-lazy-pages.patch' "$(cat "$G/install.sh")"
 META=$(cat "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch")
 has "HDR metadata: on the connectors only with virgl 3D and deep_color (no option of its own)" "$(printf '%s\n' '+	if (vgdev->has_virgl_3d && virtio_gpu_deep_color)' '+		drm_connector_attach_hdr_output_metadata_property(connector);')" "$META"
 lacks "install.sh no longer installs the vsync-lock patch" 'install -Dm644 virtio-gpu/linux-virtio-gpu-vsync-lock.patch' "$(cat "$G/install.sh")"

@@ -359,6 +359,14 @@ for want in false true; do
   done
 done
 defaults delete "$D" partialPresent
+# (g3) Textures without VM memory (lazyTextures, no switch in the window): a start asks the VM for
+# it (SMBIOS omacvm.lazypages=1) unless the key is off or in GPU safe mode.
+expect "lazyTextures: a start asks by default" true "$(run lazy)"
+defaults write "$D" gpuSafeMode -bool true
+expect "lazyTextures: not in GPU safe mode" false "$(run lazy)"
+defaults delete "$D" gpuSafeMode; defaults write "$D" lazyTextures -bool false
+expect "lazyTextures -bool false: not asked" false "$(run lazy)"
+defaults delete "$D" lazyTextures
 # (h) Ghostty on the Mac's GPU: a start tells the VM (SMBIOS omacvm.glzink=1) only with the switch
 # on, GPU safe mode off, Venus at that start and KosmicKrisp as its Vulkan driver; GPU safe mode
 # leaves the switch as set.
@@ -392,6 +400,9 @@ grep -q 'partial = Settings.partialPresentStart(hdr: hdr.on)' "$RUNNER" &&
   grep -q 'OmacVM: partial present: \\(partial.on ? "on" : "off") (\\(partial.why))' "$RUNNER" &&
   echo "ok   Runner: OMACVM_GL_PRESENT_DAMAGE=1 from this start's answer (HDR from the same start), the qemu.log line" ||
   { echo "FAIL Runner: OMACVM_GL_PRESENT_DAMAGE not from Settings.partialPresentStart(hdr:), or no qemu.log line"; fail=1; }
+grep -A1 -F 'if Settings.lazyTexturesStart {' "$RUNNER" | grep -q 'value=omacvm.lazypages=1' &&
+  echo "ok   Runner: omacvm.lazypages=1 from Settings.lazyTexturesStart" ||
+  { echo "FAIL Runner: omacvm.lazypages=1 not from Settings.lazyTexturesStart"; fail=1; }
 grep -q 'direct = Settings.presentDirectStart()' "$RUNNER" &&
   grep -q 'env\["OMACVM_GL_PRESENT_DIRECT"\] = direct.on ? "1" : nil' "$RUNNER" &&
   grep -q 'OmacVM: direct present: \\(direct.on ? "on" : "off") (\\(direct.why))' "$RUNNER" &&

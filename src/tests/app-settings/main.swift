@@ -2,6 +2,7 @@
 //   t dump                 the settings as the window reads them (SettingsDump)
 //   t start                what a start of a VM reads: Extra brightness and HDR for it
 //   t partial HDR          what a start reads for Partial present (HDR: 1 for an HDR start)
+//   t lazy                 whether a start asks for textures without VM memory (lazyTextures)
 //   t ghostty VENUS DRIVER what a start reads for Ghostty on the Mac's GPU, with or without Venus
 //                          (1/0) on that Vulkan driver (kosmickrisp, moltenvk, listed)
 //   t retire               what a launch does with retired switches (Settings.removeRetiredSwitches)
@@ -37,6 +38,7 @@ MainActor.assumeIsolated {
         print("partial \(p.on) (\(p.why))")
         exit(0)
     }
+    if a[1] == "lazy" { print(Settings.lazyTexturesStart); exit(0) }   // Runner.arguments
     if a[1] == "ghostty", a.count > 3 {   // Ghostty on the Mac's GPU at a start (Runner.arguments)
         let d: VulkanDriverKind = a[3] == "kosmickrisp" ? .kosmicKrisp : a[3] == "moltenvk" ? .moltenVK : .listed
         let g = Settings.ghosttyGPUStart(venus: a[2] == "1", driver: d)

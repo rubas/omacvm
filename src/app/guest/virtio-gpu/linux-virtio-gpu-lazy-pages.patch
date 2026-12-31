@@ -1,0 +1,303 @@
+From: OmacVM
+Subject: [PATCH] drm/virtio: guest pages for a texture at its first use
+
+Module option lazy_pages, off by default (the stock behaviour).
+
+A rendered texture's pixels live on the host, but the driver also allocates
+and pins its full size in guest memory when it is made. Mesa's virgl moves
+pixels through staging buffers of its own, so about 95 % of those pages stay
+zeros: 440 to 870 MB of a VM with a 5K display. With lazy_pages=1 a 3D
+resource that is not a buffer starts with one zeroed page as its backing and
+gets its own pages before anything in the guest can look at them:
+- the transfer ioctls, both ways
+- mmap, of the resource and of its dma-buf
+- another driver that attaches the dma-buf (pin) or maps it in the kernel
+  (vmap), such as V4L2 or a USB display
+The pages come under the object's reservation, held from the detach of the
+one page to the attach of the new ones. Every command stream that names the
+object takes it too, so none reaches the host while the resource has no
+backing. The host refuses a copy from such a resource and the app's GL
+context is then lost. Without memory the caller gets -ENOMEM, as it did when
+the texture was made, what was allocated goes back and the next use tries
+again.
+
+Not lazy, as before: buffers (the host reads and writes their pages from the
+command stream), blobs, dumb buffers with the cursors and the console, and a
+device behind the DMA API.
+
+Left out: a client that transfers from the host in its command stream
+(VIRGL_CCMD_TRANSFER3D) into a texture it never mapped. The data would go to
+the one page, or fail past 4 KiB. Mesa only sends the other direction there,
+after mapping. A host on OpenGL ES also copies textures through their backing
+(vrend_resource_copy_fallback), so the option is for a host on desktop GL,
+which OmacVM.app always is: the app asks for it (SMBIOS omacvm.lazypages=1).
+
+Upstream: not sent yet.
+Test: src/tests/virtio-gpu-patches.sh (applies to v7.2.11 and v7.3 after the
+other patches), src/tests/virtio-gpu-load.sh (the option per start) and
+src/tests/e2e/lazy-pages.c, which runs every path above in a VM.
+--- a/drivers/gpu/drm/virtio/virtgpu_drv.h
++++ b/drivers/gpu/drm/virtio/virtgpu_drv.h
+@@ -110,6 +110,9 @@
+ struct virtio_gpu_object {
+ 	struct drm_gem_shmem_object base;
+ 	struct sg_table *sgt;
++	/* lazy_pages: this page backs the resource until lazy is cleared */
++	struct page *placeholder;
++	bool lazy;
+ 	uint32_t hw_res_handle;
+ 	bool dumb;
+ 	bool created;
+@@ -522,6 +525,8 @@
+ 			     struct virtio_gpu_object **bo_ptr,
+ 			     struct virtio_gpu_fence *fence);
+ 
++int virtio_gpu_object_populate_locked(struct virtio_gpu_object *bo);
++
+ bool virtio_gpu_is_shmem(struct virtio_gpu_object *bo);
+ 
+ int virtio_gpu_resource_id_get(struct virtio_gpu_device *vgdev,
+--- a/drivers/gpu/drm/virtio/virtgpu_ioctl.c
++++ b/drivers/gpu/drm/virtio/virtgpu_ioctl.c
+@@ -261,6 +261,10 @@
+ 	if (ret != 0)
+ 		goto err_put_free;
+ 
++	ret = virtio_gpu_object_populate_locked(bo);
++	if (ret)
++		goto err_unlock;
++
+ 	if (virtio_gpu_is_shmem(bo) && virtio_gpu_use_dma_api(vgdev->vdev)) {
+ 		/*
+ 		 * The sync on completion restores the whole mapping, so an
+@@ -341,6 +345,10 @@
+ 		if (ret != 0)
+ 			goto err_put_free;
+ 
++		ret = virtio_gpu_object_populate_locked(bo);
++		if (ret)
++			goto err_unlock;
++
+ 		/*
+ 		 * A transfer the other way may have queued without yet syncing
+ 		 * its mapping. Pushing the guest pages into it now would
+--- a/drivers/gpu/drm/virtio/virtgpu_object.c
++++ b/drivers/gpu/drm/virtio/virtgpu_object.c
+@@ -25,6 +25,7 @@
+ 
+ #include <linux/dma-mapping.h>
+ #include <linux/moduleparam.h>
++#include <linux/shmem_fs.h>
+ 
+ #include <drm/drm_print.h>
+ 
+@@ -33,6 +34,10 @@
+ static int virtio_gpu_virglrenderer_workaround = 1;
+ module_param_named(virglhack, virtio_gpu_virglrenderer_workaround, int, 0400);
+ 
++static bool virtio_gpu_lazy_pages;
++MODULE_PARM_DESC(lazy_pages, "Allocate a 3D texture's guest pages at its first map or transfer");
++module_param_named(lazy_pages, virtio_gpu_lazy_pages, bool, 0444);
++
+ int virtio_gpu_resource_id_get(struct virtio_gpu_device *vgdev, uint32_t *resid)
+ {
+ 	if (virtio_gpu_virglrenderer_workaround) {
+@@ -57,6 +62,16 @@
+ 	return 0;
+ }
+ 
++static void virtio_gpu_object_lazy_fini(struct virtio_gpu_object *bo)
++{
++	if (!bo->placeholder)
++		return;
++
++	if (!bo->lazy)
++		drm_gem_shmem_unpin(&bo->base);
++	__free_page(bo->placeholder);
++}
++
+ static void virtio_gpu_resource_id_put(struct virtio_gpu_device *vgdev, uint32_t id)
+ {
+ 	if (!virtio_gpu_virglrenderer_workaround)
+@@ -78,6 +93,7 @@
+ 
+ 	virtio_gpu_resource_id_put(vgdev, bo->hw_res_handle);
+ 	if (virtio_gpu_is_shmem(bo)) {
++		virtio_gpu_object_lazy_fini(bo);
+ 		drm_gem_shmem_free(&bo->base);
+ 	} else if (virtio_gpu_is_vram(bo)) {
+ 		struct virtio_gpu_object_vram *vram = to_virtio_gpu_vram(bo);
+@@ -133,18 +149,106 @@
+ 	return 0;
+ }
+ 
++/*
++ * The guest pages of a lazy object, before the CPU, a transfer or another
++ * device looks at them. A command stream that names the object needs its
++ * reservation too, so none gets to the host between the detach and the
++ * attach, where the resource has no backing. Without memory the object stays
++ * lazy and the caller gets the error.
++ */
++int virtio_gpu_object_populate_locked(struct virtio_gpu_object *bo)
++{
++	struct virtio_gpu_device *vgdev = bo->base.base.dev->dev_private;
++	struct virtio_gpu_mem_entry *ents;
++	struct scatterlist *sg;
++	struct sg_table *sgt;
++	unsigned int nents;
++	int ret, si;
++
++	dma_resv_assert_held(bo->base.base.resv);
++
++	if (!bo->lazy)
++		return 0;
++
++	ret = drm_gem_shmem_pin_locked(&bo->base);
++	if (ret)
++		goto err_truncate;
++
++	sgt = drm_gem_shmem_get_sg_table(&bo->base);
++	if (IS_ERR(sgt)) {
++		ret = PTR_ERR(sgt);
++		goto err_unpin;
++	}
++
++	nents = sgt->orig_nents;
++	ents = kvmalloc_objs(struct virtio_gpu_mem_entry, nents);
++	if (ents) {
++		for_each_sgtable_sg(sgt, sg, si) {
++			ents[si].addr = cpu_to_le64(sg_phys(sg));
++			ents[si].length = cpu_to_le32(sg->length);
++			ents[si].padding = 0;
++		}
++	}
++	sg_free_table(sgt);
++	kfree(sgt);
++	if (!ents) {
++		ret = -ENOMEM;
++		goto err_unpin;
++	}
++
++	virtio_gpu_object_detach(vgdev, bo, NULL);
++	virtio_gpu_object_attach(vgdev, bo, ents, nents);
++	bo->lazy = false;
++	return 0;
++
++err_unpin:
++	drm_gem_shmem_unpin_locked(&bo->base);
++err_truncate:
++	/* The pages it did get are still in the file: back, others need them. */
++	shmem_truncate_range(file_inode(bo->base.base.filp), 0, (loff_t)-1);
++	return ret;
++}
++
++static int virtio_gpu_shmem_pin(struct drm_gem_object *obj)
++{
++	int ret = virtio_gpu_object_populate_locked(gem_to_virtio_gpu_obj(obj));
++
++	return ret ? ret : drm_gem_shmem_object_pin(obj);
++}
++
++static int virtio_gpu_shmem_vmap(struct drm_gem_object *obj,
++				 struct iosys_map *map)
++{
++	int ret = virtio_gpu_object_populate_locked(gem_to_virtio_gpu_obj(obj));
++
++	return ret ? ret : drm_gem_shmem_object_vmap(obj, map);
++}
++
++/* Called without the reservation, unlike the two above. */
++static int virtio_gpu_shmem_mmap(struct drm_gem_object *obj,
++				 struct vm_area_struct *vma)
++{
++	int ret;
++
++	dma_resv_lock(obj->resv, NULL);
++	ret = virtio_gpu_object_populate_locked(gem_to_virtio_gpu_obj(obj));
++	dma_resv_unlock(obj->resv);
++
++	return ret ? ret : drm_gem_shmem_object_mmap(obj, vma);
++}
++
+ static const struct drm_gem_object_funcs virtio_gpu_shmem_funcs = {
+ 	.free = virtio_gpu_free_object,
+ 	.open = virtio_gpu_gem_object_open,
+ 	.close = virtio_gpu_gem_object_close,
+ 	.print_info = drm_gem_shmem_object_print_info,
+ 	.export = virtgpu_gem_prime_export,
+-	.pin = drm_gem_shmem_object_pin,
++	.pin = virtio_gpu_shmem_pin,
+ 	.unpin = drm_gem_shmem_object_unpin,
+ 	.get_sg_table = drm_gem_shmem_object_get_sg_table,
+-	.vmap = drm_gem_shmem_object_vmap,
++	.vmap = virtio_gpu_shmem_vmap,
+ 	.vunmap = drm_gem_shmem_object_vunmap,
+-	.mmap = drm_gem_shmem_object_mmap,
++	.mmap = virtio_gpu_shmem_mmap,
+ 	.vm_ops = &drm_gem_shmem_vm_ops,
+ };
+ 
+@@ -210,6 +314,43 @@
+ 	return 0;
+ }
+ 
++/*
++ * A texture's pixels live on the host. Mesa moves them through staging
++ * buffers of their own, so the texture's guest pages stay zeros. With
++ * lazy_pages=1 a resource starts with one zeroed page as its backing instead
++ * (the host refuses a copy from a resource without any). Buffers get their
++ * pages at once, the host reads and writes those directly (target 0 is
++ * PIPE_BUFFER).
++ */
++static bool virtio_gpu_object_is_lazy(struct virtio_gpu_device *vgdev,
++				      struct virtio_gpu_object_params *params)
++{
++	return virtio_gpu_lazy_pages && params->virgl && params->target != 0 &&
++	       params->size > PAGE_SIZE && !virtio_gpu_use_dma_api(vgdev->vdev);
++}
++
++static int virtio_gpu_object_lazy_init(struct virtio_gpu_object *bo,
++				       struct virtio_gpu_mem_entry **ents,
++				       unsigned int *nents)
++{
++	*ents = kvmalloc_objs(struct virtio_gpu_mem_entry, 1);
++	if (!(*ents))
++		return -ENOMEM;
++
++	bo->placeholder = alloc_page(GFP_KERNEL | __GFP_ZERO);
++	if (!bo->placeholder) {
++		kvfree(*ents);
++		return -ENOMEM;
++	}
++	bo->lazy = true;
++
++	(*ents)->addr = cpu_to_le64(page_to_phys(bo->placeholder));
++	(*ents)->length = cpu_to_le32(PAGE_SIZE);
++	(*ents)->padding = 0;
++	*nents = 1;
++	return 0;
++}
++
+ int virtio_gpu_object_create(struct virtio_gpu_device *vgdev,
+ 			     struct virtio_gpu_object_params *params,
+ 			     struct virtio_gpu_object **bo_ptr,
+@@ -238,7 +379,10 @@
+ 
+ 	bo->dumb = params->dumb;
+ 
+-	ret = virtio_gpu_object_shmem_init(vgdev, bo, &ents, &nents);
++	if (virtio_gpu_object_is_lazy(vgdev, params))
++		ret = virtio_gpu_object_lazy_init(bo, &ents, &nents);
++	else
++		ret = virtio_gpu_object_shmem_init(vgdev, bo, &ents, &nents);
+ 	if (ret != 0)
+ 		goto err_put_id;
+ 
+@@ -285,6 +429,7 @@
+ 	kvfree(ents);
+ err_put_id:
+ 	virtio_gpu_resource_id_put(vgdev, bo->hw_res_handle);
++	virtio_gpu_object_lazy_fini(bo);
+ err_free_gem:
+ 	drm_gem_shmem_free(shmem_obj);
+ 	return ret;

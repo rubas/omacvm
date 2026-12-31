@@ -6,10 +6,13 @@
 # from the app's HDR switch, omacvm.hdr=1 from an older app's hidden one,
 # omacvm.pointerplane=2 from the switch "Pointer on its own layer",
 # omacvm.damage=1 from "Draw only what changed" (the build's Linux 7.4 damage fix: the
-# compositor's damage reaches QEMU, which then shows only what changed); else,
+# compositor's damage reaches QEMU, which then shows only what changed),
+# omacvm.lazypages=1 from the app's lazyTextures (on by default: textures take
+# guest memory only when something reads it here); else,
 # and on any failure, the stock driver. The VM never goes without one.
 # Each switch adds its own module option: 10-bit deep_color=1 (the 10-bit
-# formats; without it the driver offers what the stock one does), the pointer
+# formats; without it the driver offers what the stock one does), the textures
+# lazy_pages=1, the pointer
 # layer cursor_plane=1, but not with omacvm.hwcursor=1 (the Mac pointer needs
 # the hotspot that this plane does not get). An app of 3.2.3-3.2.6 may send
 # omacvm.vsynclock=1 (Frames in step with the Mac, removed in 3.2.7): it asks
@@ -20,7 +23,8 @@
 # pointer over its main window only: no plane then, Hyprland draws the
 # pointer (with the plane, other displays had none, #554).
 # /run/omacvm/virtio-gpu says which: "omacvm" (10-bit) or "omacvm 8-bit",
-# then " cursor_plane=1" with the plane, then " without
+# then " cursor_plane=1" with the plane and " lazy_pages=1" with the textures
+# (each when asked and built), then " without
 # NAME" for each asked option this kernel's build does not have (its patch
 # did not fit), or "stock WHY".
 #   omacvm-virtio-gpu-load [module options]
@@ -44,17 +48,19 @@ say() {
 # deep: 10-bit asked (deep_color=1); plane: the pointer layer asked
 # (cursor_plane=1) by an app that shows it on every display, never with the
 # Mac pointer; old: asked by an app that does not (=1); fix: the damage fix
-# asked (Draw only what changed). Unreadable strings: nothing asked.
-deep=0 plane=0 old=0 fix=0 why=""
+# asked (Draw only what changed); lazy: textures without guest pages asked
+# (lazy_pages=1). Unreadable strings: nothing asked.
+deep=0 plane=0 old=0 fix=0 lazy=0 why=""
 if host=$(python3 -I "$here/../omacvm-smbios" "$P/sys/firmware/dmi/entries" 2>/dev/null); then
   grep -qxE 'OMACVM_(DEEPCOLOR|HDR)=1' <<< "$host" && deep=1
   grep -qx 'OMACVM_POINTERPLANE=2' <<< "$host" && ! grep -qx 'OMACVM_HWCURSOR=1' <<< "$host" && plane=1
   grep -qx 'OMACVM_POINTERPLANE=1' <<< "$host" && old=1
   grep -qx 'OMACVM_DAMAGE=1' <<< "$host" && fix=1
+  grep -qx 'OMACVM_LAZYPAGES=1' <<< "$host" && lazy=1
 fi
 if [[ ! -f $ko ]]; then
   why="not built for $kernel"
-elif [[ $(cat "$root/$kernel/stamp" 2>/dev/null) != "$(cat "$root/linux-virtio-gpu-deep-color.patch" "$root/linux-virtio-gpu-cursor-plane.patch" "$root/linux-virtio-gpu-damage-clips.patch" "$root/linux-virtio-gpu-hdr-metadata.patch" 2>/dev/null | sha256sum 2>/dev/null | cut -d' ' -f1) $kernel" ]]; then
+elif [[ $(cat "$root/$kernel/stamp" 2>/dev/null) != "$(cat "$root/linux-virtio-gpu-deep-color.patch" "$root/linux-virtio-gpu-cursor-plane.patch" "$root/linux-virtio-gpu-damage-clips.patch" "$root/linux-virtio-gpu-hdr-metadata.patch" "$root/linux-virtio-gpu-lazy-pages.patch" 2>/dev/null | sha256sum 2>/dev/null | cut -d' ' -f1) $kernel" ]]; then
   why="stamp out of date"
 else
   # Only the options this build has: a patch that did not fit this kernel is
@@ -62,8 +68,8 @@ else
   # unknown option. (No list at all from modinfo: as before, all asked options.)
   have=$(modinfo -F parm "$ko" 2>/dev/null | cut -d: -f1)
   without=""
-  for o in deep plane; do
-    case $o in deep) n=deep_color ;; plane) n=cursor_plane ;; esac
+  for o in deep plane lazy; do
+    case $o in deep) n=deep_color ;; plane) n=cursor_plane ;; lazy) n=lazy_pages ;; esac
     if [[ -n $have ]] && (( ${!o} )) && ! grep -qx "$n" <<< "$have"; then printf -v "$o" 0; without+=" without $n"; fi
   done
   # The damage fix: ours in the build, or the kernel's own (the stock driver
@@ -76,16 +82,17 @@ else
       *) fix=0; without+=" without damage_clips" ;;
     esac
   fi
-  if (( deep || plane || fix )); then
+  if (( deep || plane || fix || lazy )); then
     for dep in $(modinfo -F depends "$ko" 2>/dev/null | tr ',' ' '); do
       modprobe -q "$dep" 2>/dev/null
     done
     opts=()
     (( plane )) && opts+=(cursor_plane=1)
+    (( lazy )) && opts+=(lazy_pages=1)
     opts+=("$@")
     (( deep )) && opts+=(deep_color=1)
     if err=$(insmod "$ko" ${opts[@]+"${opts[@]}"} 2>&1); then
-      s=omacvm; (( deep )) || s="omacvm 8-bit"; (( plane )) && s+=" cursor_plane=1"
+      s=omacvm; (( deep )) || s="omacvm 8-bit"; (( plane )) && s+=" cursor_plane=1"; (( lazy )) && s+=" lazy_pages=1"
       say "$s$without"
       exit 0
     fi

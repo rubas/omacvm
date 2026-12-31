@@ -179,6 +179,12 @@ final class Runner {
         if tiles.on || partial.on {
             a += ["-smbios", "type=11,value=omacvm.damage=1"]
         }
+        // Textures without memory in the VM (Settings.lazyTexturesStart, on by
+        // default): the guest loads OmacVM's virtio-gpu driver with lazy_pages=1
+        // (omacvm-virtio-gpu-load).
+        if Settings.lazyTexturesStart {
+            a += ["-smbios", "type=11,value=omacvm.lazypages=1"]
+        }
         let console = c.folder.appendingPathComponent("logs/console.log").path
         a += ["-device", "virtio-serial-pci,id=vser0",
               "-chardev", "file,id=hvc0,path=\(q(console))",

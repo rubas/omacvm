@@ -712,6 +712,26 @@ damage_line() {   # BUILD-DAMAGE LOADER-WORD ASKED(1/0)
     printf 'skip\t%s\n' "OmacVM's driver for this kernel has no damage fix (${st:-no word from omacvm-virtio-gpu-load}; omacvm-virtio-gpu-build --status says why): every frame goes to the Mac whole"
   fi
 }
+# The "Texture memory" line: whether textures take the VM's memory only when a
+# program in the VM reads or writes them there (OmacVM's driver with
+# lazy_pages=1, ADR 0078) instead of their full size at once. From the loader's
+# word and whether this start asked for it (omacvm.lazypages=1: the app's
+# lazyTextures, on by default, not in GPU safe mode). Only a build that has it
+# and did not load warns. "STATUS<TAB>DETAIL". src/tests/texture-memory-check.sh.
+texture_memory_line() {   # LOADER-WORD ASKED(1/0)
+  local st=$1 full="every texture takes its full size in VM memory"
+  if [[ $st == *lazy_pages=1* ]]; then
+    printf 'ok\t%s\n' "OmacVM's driver allocates VM memory for a texture only when a program in the VM reads or writes it"
+  elif [[ ${2:-0} != 1 ]]; then
+    printf 'skip\t%s\n' "on-demand allocation was not requested for this boot (lazyTextures is off, GPU safe mode is on or the app is an older version): $full"
+  elif [[ $st == "stock not built for"* || $st == "stock stamp out of date"* ]]; then
+    printf 'skip\t%s\n' "OmacVM's driver is not built for this kernel yet (${st#stock }; Update VM builds it and needs internet once): $full until then"
+  elif [[ $st == *"without lazy_pages"* ]]; then
+    printf 'skip\t%s\n' "OmacVM's driver is built for this kernel, but without on-demand allocation because the change does not fit this kernel version (omacvm-virtio-gpu-build --status says why)"
+  else
+    printf 'warn\t%s\n' "on-demand allocation was requested and built into OmacVM's driver, but the VM is running without it (${st:-no word from omacvm-virtio-gpu-load}; omacvm-virtio-gpu-build --status says more)"
+  fi
+}
 # hdr_copy_note ANSWER: the HDR line's part about Hyprland's SDR copy of each frame for
 # screen sharing; ANSWER is `hyprctl getoption render:keep_unmodified_copy`. omacvm_app.lua
 # sets 0: a copy only while something captures. 2 (or an older Hyprland without the
@@ -1144,6 +1164,13 @@ app)
     ok) ok "Changed parts" "$dd" ;;
     warn) warn "Changed parts" "$dd" ;;
     *) skip "Changed parts" "$dd" ;;
+  esac
+  asked=0; grep -qx 'OMACVM_LAZYPAGES=1' /run/omacvm/host.env 2>/dev/null && asked=1
+  IFS=$'\t' read -r ts td < <(texture_memory_line "$(cat /run/omacvm/virtio-gpu 2>/dev/null)" "$asked")
+  case $ts in
+    ok) ok "Texture memory" "$td" ;;
+    warn) warn "Texture memory" "$td" ;;
+    *) skip "Texture memory" "$td" ;;
   esac
   # Pointer on its own layer (the app's experimental switch): this start asked
   # for it (omacvm.pointerplane=2; =1 from an app that shows it on its main

@@ -540,7 +540,7 @@ log line, QEMU memory 5.5 GB at the start and 4.5 GB at the end (5.7 GB peak).
 | Memory | Owner | Lifetime | Guest sees |
 |---|---|---|---|
 | Guest RAM | QEMU (HVF mapping, 16 KiB pages) | VM | itself |
-| Classic resources (non-blob) | guest pages as backing + a host GL texture/buffer owned by vrend | until `RESOURCE_UNREF` | its own backing pages; transfers copy |
+| Classic resources (non-blob) | guest pages as backing + a host GL texture/buffer owned by vrend; with OmacVM's `lazy_pages=1` (default on) a texture has one placeholder page until something in the guest reads or writes it there (ADR 0078) | until `RESOURCE_UNREF` | its own backing pages; transfers copy |
 | Scanout texture | vrend; QEMU only borrows it per frame | until the guest replaces the scanout | nothing extra |
 | Present IOSurfaces (3 per window) | QEMU Cocoa code | window; reused when not in use by Core Animation | nothing |
 | Blob resources, host-visible (Venus) | MoltenVK `MTLHeap` in QEMU's process | until unref; mapped into the hostmem BAR | a window in the hostmem PCI BAR (4 GiB of address space, costs no RAM until used) |

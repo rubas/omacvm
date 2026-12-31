@@ -1047,6 +1047,9 @@ jobs:
       - name: omacvm check's "Changed parts" line says whether the compositor's damage reaches the Mac
         run: src/tests/damage-check.sh
 
+      - name: omacvm check's "Texture memory" line says whether textures take the VM's memory only on demand
+        run: src/tests/texture-memory-check.sh
+
       - name: omacvm check's "media controls" line (AirPods and media controls; no port, agent down, switch, what plays)
         run: src/tests/media-check.sh
 

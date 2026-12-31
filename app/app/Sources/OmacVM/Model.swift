@@ -846,6 +846,15 @@ enum Settings {
         if hdr { return (false, "HDR start: not checked on an HDR display yet") }
         return (true, "only what the VM changed is drawn into the window's picture")
     }
+    /// Textures without memory in the VM (ADR 0078; on by default): a texture's
+    /// pixels are on the Mac's GPU, but Linux's virtio-gpu driver also pins its
+    /// full size in the VM's memory. OmacVM's driver does that only once the
+    /// VM reads or writes the texture there (SMBIOS omacvm.lazypages=1, module
+    /// option lazy_pages=1).
+    /// Hidden: defaults write org.omacvm.app lazyTextures -bool false
+    static var lazyTextures: Bool { UserDefaults.standard.object(forKey: "lazyTextures") as? Bool ?? true }
+    /// The same for one start of the VM: not in GPU safe mode.
+    static var lazyTexturesStart: Bool { lazyTextures && !gpuSafeMode }
     /// Ghostty on the Mac's GPU (experimental, off by default; ADR 0064's
     /// amendment): a start with Vulkan on KosmicKrisp tells the VM (SMBIOS
     /// omacvm.glzink=1) and its EGL vendor library starts Ghostty on Zink

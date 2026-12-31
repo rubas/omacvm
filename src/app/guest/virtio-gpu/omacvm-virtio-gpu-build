@@ -8,6 +8,8 @@
 # With deep_color the connectors also take the compositor's HDR output
 # metadata (linux-virtio-gpu-hdr-metadata.patch): screen recorders that read
 # the screen over KMS then know a PQ screen is HDR.
+# With lazy_pages (linux-virtio-gpu-lazy-pages.patch) a texture takes guest
+# memory only when something maps or transfers it.
 # Without the options it is the stock driver plus that fix. Built for each
 # kernel into /usr/local/lib/omacvm/virtio-gpu/<kernel>/, where depmod does
 # not see it. The modprobe rule written here hands virtio_gpu to
@@ -30,9 +32,9 @@
 #   omacvm-virtio-gpu-build --remove    the builds and the modprobe rule go
 # A kernel without headers is skipped; a build whose stamp (the patches'
 # sha256 and the kernel) is current is not built again. Deep colour is the
-# base; the cursor plane and the damage fix go on top: one
-# that does not apply or build on a kernel is left out of that kernel's build
-# (its file "without" and --status say which), and the others stay.
+# base; the cursor plane, the damage fix, the HDR metadata and the lazy pages
+# go on top: one that does not apply or build on a kernel is left out of that
+# kernel's build (its file "without" and --status say which), and the others stay.
 set -euo pipefail
 # Tests only: a made-up file system under this folder, stand-ins on the PATH.
 P=${OMACVM_VIRTIO_GPU_TEST_ROOT:-}
@@ -44,6 +46,7 @@ patch_file=$root/linux-virtio-gpu-deep-color.patch
 cursor_file=$root/linux-virtio-gpu-cursor-plane.patch
 damage_file=$root/linux-virtio-gpu-damage-clips.patch
 meta_file=$root/linux-virtio-gpu-hdr-metadata.patch
+lazy_file=$root/linux-virtio-gpu-lazy-pages.patch
 # The build's own user id: no account, no other process runs as it (nobody
 # is shared by other services, which could change the sources mid-build).
 builder=64917
@@ -53,7 +56,7 @@ trap 'rm -rf ${work:+"$work"} ${stage:+"$stage"}' EXIT
 
 say() { echo "omacvm-virtio-gpu: $*"; }
 
-stamp_for() { echo "$(cat "$patch_file" "$cursor_file" "$damage_file" "$meta_file" 2>/dev/null | sha256sum 2>/dev/null | cut -d' ' -f1) $1"; }
+stamp_for() { echo "$(cat "$patch_file" "$cursor_file" "$damage_file" "$meta_file" "$lazy_file" 2>/dev/null | sha256sum 2>/dev/null | cut -d' ' -f1) $1"; }
 
 current() {   # KERNEL: built, and from this patch
   [[ -f $root/$1/virtio-gpu.ko && $(cat "$root/$1/stamp" 2>/dev/null) == "$(stamp_for "$1")" ]]
@@ -81,7 +84,7 @@ fetch_and_make() {   # KERNEL VERSION WORK
   cp -R "$3/drivers" "$3/stock"
   # Deep colour (HDR) is the base. On top, in this order: the cursor plane
   # (experimental), Linux 7.4's damage fix (only on a kernel with the line
-  # it replaces) and the HDR output metadata.
+  # it replaces), the HDR output metadata and the textures' lazy pages.
   # One that does not apply or build is left out and said (for --status and
   # the loader), so a newer kernel never takes HDR or the others down with it.
   local -a use=("$patch_file") left=() try
@@ -95,7 +98,7 @@ fetch_and_make() {   # KERNEL VERSION WORK
     damage=unknown
     left+=("damage_clips: $version's virtgpu_plane.c has neither the line it replaces nor Linux 7.4's fix")
   fi
-  for p in "$cursor_file" "$damage_file" "$meta_file"; do
+  for p in "$cursor_file" "$damage_file" "$meta_file" "$lazy_file"; do
     [[ $p != "$damage_file" || $damage == ours ]] || continue
     if tree "$3" "${use[@]}" "$p"; then use+=("$p")
     else left+=("$(option_of "$p"): $(option_of "$p") does not apply to $version"); fi
@@ -157,6 +160,7 @@ option_of() {   # PATCH FILE: its name in the build's "without" list
     "$cursor_file") echo cursor_plane ;;
     "$damage_file") echo damage_clips ;;
     "$meta_file") echo hdr_metadata ;;
+    "$lazy_file") echo lazy_pages ;;
     *) echo deep_color ;;
   esac
 }
@@ -173,8 +177,8 @@ build() {   # KERNEL: 0 = built, current or no headers; 1 = failed
   version=${kernel%%-*}
   [[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { failed "$kernel" "unexpected kernel version"; return 1; }
   if [[ $version == *.*.0 ]]; then version=${version%.0}; fi   # tag v7.2, not v7.2.0
-  [[ -f $patch_file && -f $cursor_file && -f $damage_file && -f $meta_file ]] ||
-    { failed "$kernel" "no $patch_file, $cursor_file, $damage_file or $meta_file"; return 1; }
+  [[ -f $patch_file && -f $cursor_file && -f $damage_file && -f $meta_file && -f $lazy_file ]] ||
+    { failed "$kernel" "no $patch_file, $cursor_file, $damage_file, $meta_file or $lazy_file"; return 1; }
   left=$((budget - SECONDS))
   (( left > 10 )) || { failed "$kernel" "no time left in this run (${budget} s for all kernels)"; return 1; }
   if ! { work=$(mktemp -d "$P/tmp/omacvm-virtio-gpu.XXXXXX") && stage=$(mktemp -d "$P/tmp/omacvm-virtio-gpu.XXXXXX") &&
@@ -239,12 +243,12 @@ rule_text() {
 # OmacVM.app (omacvm-virtio-gpu-build): virtio_gpu goes through
 # omacvm-virtio-gpu-load, which loads OmacVM's driver only for a start with
 # one of the app's switches on (10-bit colour, the pointer on its own
-# layer, draw only what changed), else the stock
+# layer, draw only what changed, lazy textures), else the stock
 # one (and the stock one if it fails). In the initramfs (no loader there;
 # mkinitcpio's kms hook puts virtio_gpu in it) such a start loads nothing yet:
 # udev loads it again from the real root, through the loader. Every other
 # start: the stock one, as before.
-install virtio_gpu if [ -x /usr/local/lib/omacvm/virtio-gpu/omacvm-virtio-gpu-load ]; then /usr/local/lib/omacvm/virtio-gpu/omacvm-virtio-gpu-load $CMDLINE_OPTS || /sbin/modprobe --ignore-install virtio_gpu $CMDLINE_OPTS; elif grep -qs -e omacvm.deepcolor=1 -e omacvm.hdr=1 -e omacvm.pointerplane=2 -e omacvm.damage=1 /sys/firmware/dmi/entries/11-*/raw; then :; else /sbin/modprobe --ignore-install virtio_gpu $CMDLINE_OPTS; fi
+install virtio_gpu if [ -x /usr/local/lib/omacvm/virtio-gpu/omacvm-virtio-gpu-load ]; then /usr/local/lib/omacvm/virtio-gpu/omacvm-virtio-gpu-load $CMDLINE_OPTS || /sbin/modprobe --ignore-install virtio_gpu $CMDLINE_OPTS; elif grep -qs -e omacvm.deepcolor=1 -e omacvm.hdr=1 -e omacvm.pointerplane=2 -e omacvm.damage=1 -e omacvm.lazypages=1 /sys/firmware/dmi/entries/11-*/raw; then :; else /sbin/modprobe --ignore-install virtio_gpu $CMDLINE_OPTS; fi
 EOF
 }
 
