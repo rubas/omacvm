@@ -694,7 +694,7 @@ media_line() {
 driver_line() {   # THE BUILDER'S STATUS LINE
   case ${1%%this start: *} in
     "") printf 'skip\t%s\n' "omacvm-virtio-gpu-build does not answer (Update VM)" ;;
-    *"build failed: "*) printf 'warn\t%s\n' "$1: no 10-bit colour, pointer layer or HDR recordings on this kernel. Update VM tries again; a new kernel can need a newer OmacVM" ;;
+    *"build failed: "*) printf 'warn\t%s\n' "$1: a kernel without it has no 10-bit colour, pointer layer or HDR recordings. Update VM tries again; a new kernel can need a newer OmacVM" ;;
     *" without "*) printf 'warn\t%s\n' "$1: a new kernel can need a newer OmacVM for what is left out" ;;
     *"not built for "*|*"out of date for "*) printf 'skip\t%s\n' "$1" ;;
     *) printf 'ok\t%s\n' "$1" ;;
@@ -1161,7 +1161,7 @@ app)
   # kernel's own fix, which 7.4 and newer have also without a build of ours).
   asked=0; grep -qx 'OMACVM_DAMAGE=1' /run/omacvm/host.env 2>/dev/null && asked=1
   fix=$(cat "/usr/local/lib/omacvm/virtio-gpu/$(uname -r)/damage" 2>/dev/null)
-  if [[ -z $fix && $(printf '7.4\n%s\n' "$(uname -r)" | sort -V | head -n1) == 7.4 ]]; then fix=kernel; fi
+  if [[ -z $fix ]] && (( $(vercmp "$(uname -r)" 7.4) >= 0 )); then fix=kernel; fi
   IFS=$'\t' read -r ds dd < <(damage_line "$fix" "$(cat /run/omacvm/virtio-gpu 2>/dev/null)" "$asked")
   case $ds in
     ok) ok "Changed parts" "$dd" ;;
