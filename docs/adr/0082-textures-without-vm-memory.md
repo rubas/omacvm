@@ -72,7 +72,7 @@ kernel, that kernel's driver builds without it and the other patches stay.
 
 ## Consequences
 
-On 2026-12-31 we tested a VM with 12 vCPUs and 8 GB on an M5 Max with 36 GB,
+On 2026-12-31 we tested a VM with 12 vCPUs and 8 GB on an Apple silicon Mac,
 running Omarchy 4.6.3, Linux 7.3.7 and Mesa 26.3.1 at 5120x2880, scale 2,
 with the window hidden. Starts ran in the order on, off, off, on at Mac load
 5 to 8. The table shows pinned graphics pages in the VM in MB, with zero
