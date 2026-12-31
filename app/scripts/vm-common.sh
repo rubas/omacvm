@@ -421,13 +421,15 @@ printable() {
 }
 
 # run_logged LOGFILE CMD...: CMD's output to LOGFILE, its "==>" and progress
-# lines to us. Lines starting with "| " are raw output (src/vm/progress.sh):
-# only for the log, the app shows its tail.
+# lines to us, and the warning that the VM's kernel has no OmacVM graphics
+# driver (app/guest/install.sh), which the app shows at the end. Lines
+# starting with "| " are raw output (src/vm/progress.sh): only for the log, the
+# app shows its tail.
 run_logged() {
   local f=$1 rc; shift
   set +e
   "$@" 2>&1 | tee "$f" | printable | grep --line-buffered -v '^| ' |
-    grep --line-buffered -E '^==>|^\{"omacvm_progress": 1, |ERROR|[Ee]rror:|failed'
+    grep --line-buffered -E '^==>|^WARN: .* graphics driver|^\{"omacvm_progress": 1, |ERROR|[Ee]rror:|failed'
   rc=${PIPESTATUS[0]}
   set -e
   return "$rc"

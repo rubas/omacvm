@@ -63,7 +63,13 @@ rm -f $VG/linux-virtio-gpu-vsync-lock.patch
 ln -sf $VG/omacvm-virtio-gpu-build /usr/local/bin/omacvm-virtio-gpu-build
 install -Dm644 virtio-gpu/95-omacvm-virtio-gpu.hook /etc/pacman.d/hooks/95-omacvm-virtio-gpu.hook
 $VG/omacvm-virtio-gpu-build --hook > /var/log/omacvm-virtio-gpu.log 2>&1 || true
-echo "OmacVM.app: virtio-gpu driver $($VG/omacvm-virtio-gpu-build --status 2>/dev/null || true)"
+# A build that failed (a new kernel the patches do not fit): the app shows this
+# "WARN:" line after the setup or Update VM (run_logged lets it through).
+vg=$($VG/omacvm-virtio-gpu-build --status 2>/dev/null || true)
+case $vg in
+  *"build failed: "*) echo "WARN: The VM works, but without OmacVM's graphics driver (${vg%% (this start: *})" ;;
+  *) echo "OmacVM.app: virtio-gpu driver $vg" ;;
+esac
 # Hyprland's aquamarine with cursor hotspots, for the app's hidden macPointer
 # (the Mac's own cursor shows the pointer): Omarchy's pinned recipe of the
 # installed version (aquamarine/recipes) with one patch, the library kept in

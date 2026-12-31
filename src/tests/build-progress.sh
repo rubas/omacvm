@@ -66,6 +66,15 @@ OMACVM_SRC=src
 check "no progress line unless asked" "[[ -z \$(unset OMACVM_PROGRESS; progress_line download x 1 2; bytes_watch x 2 /dev/null) ]]"
 check "progress line when asked" "OMACVM_PROGRESS=1 progress_line download x 1 2 | grep -q '^{\"omacvm_progress\": 1, '"
 check "progress.sh sent only when asked" "[[ \$(unset OMACVM_PROGRESS; vm_script base-install.sh | grep -c '^pac_progress()') == 0 && \$(OMACVM_PROGRESS=1 vm_script base-install.sh | grep -c '^pac_progress()') == 1 ]]"
+# A new VM on a kernel OmacVM's driver does not fit: the guest's own line
+# (app/guest/install.sh) reaches the app as a warning, other output does not.
+eval "$(fn printable app/scripts/vm-common.sh; fn run_logged app/scripts/vm-common.sh)"
+eval "driver_word() { local vg=\$1
+$(sed -n '/^case \$vg in$/,/^esac$/p' src/app/guest/install.sh)
+}"
+said() { (run_logged "$t/guest.log" driver_word "$1" || true); }
+check "a failed driver build reaches the app" "said 'not built for 7.5: build failed: x does not apply to 7.5 (this start: stock)' | grep -qx \"WARN: The VM works, but without OmacVM's graphics driver (not built for 7.5: build failed: x does not apply to 7.5)\""
+check "a built driver is only in the log" "[[ -z \$(said 'built for 7.4 (this start: stock)') ]] && grep -q 'built for 7.4' '$t/guest.log'"
 # In a terminal the watcher returns at once, so stopping it must not end a
 # set -e script (3.0.1 e2e: prebuilt-vm.sh exit 1 right after the download).
 for f in app/scripts/prebuilt-vm.sh app/scripts/vm-common.sh; do
