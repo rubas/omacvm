@@ -42,8 +42,8 @@ is in Linux's generic code, but arm64 leaves it empty.
 
 ## Measured
 
-On 2026-12-31, on an M5 Max with 18 cores (6 Super, 12 Performance) and 36 GB,
-macOS 27.3.1. The VM had 18 vCPUs, 12 GB and a hidden window, Omarchy 4.6 and
+On 2026-12-31, on an Apple silicon Mac with 18 cores and macOS 27.3.1. The VM
+had 18 vCPUs, 12 GB and a hidden window, Omarchy 4.6 and
 Linux 7.4 from the same package with and without the patch, MGLRU on. "Busy"
 is 8 threads of ordinary priority that spin on the Mac. Other jobs on that Mac
 used 0.3 to 13 cores beside the test. Median with the lowest and highest, 3

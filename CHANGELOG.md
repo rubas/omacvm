@@ -46,8 +46,8 @@ in more words.
 - **The VM keeps working while the Mac is busy, with the memory-optimized kernel**: when other
   programs filled the Mac's cores, the VM could slow to a crawl, as Linux's locks made every CPU of the
   VM wait for the one next in line, also while macOS was not running that one. The kernel now has the
-  fallback for VMs that Linux has on x86 (ADR 0081). With 18 vCPUs on an M5 Max and 8 busy threads on
-  the Mac, a small kernel build in the VM takes 11 to 16 s instead of 22 s to more than 50 s, depending
+  fallback for VMs that Linux has on x86 (ADR 0081). With 18 vCPUs on an 18-core Mac and 8 busy threads
+  on it, a small kernel build in the VM takes 11 to 16 s instead of 22 s to more than 50 s, depending
   on the VM's huge pages setting. It comes with the VM's next kernel build, and `omacvm check` shows
   it as "VM spinlocks".
 - **Vulkan apps in the VM that draw a lot are up to twice as fast** on macOS 26 and newer: each draw
