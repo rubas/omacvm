@@ -32,6 +32,14 @@ For KosmicKrisp:
    Metal passes counts on (`virgl-venus-encoder-cap.patch`).
 2. Patch the pinned Mesa.
 
+For the lookups:
+
+1. A table of the objects named last, one slot per low bits of the id, behind
+   the context's dispatch lock (ADR 0065's fourth amendment).
+2. Keep the hash table, but with a cheaper hash and without the mutex where the
+   dispatch lock is held. Nothing can go stale. Aquarium gained 7 %, the table
+   17 %.
+
 ## Decision
 
 - `mesa-kosmickrisp-draw-upload.patch` on the pinned Mesa. A draw uploads the
@@ -39,6 +47,10 @@ For KosmicKrisp:
   buffer has in its layouts. A command pool keeps up to 128 MB of recording
   buffers (4 MB before) and once a second frees half of those that no recording
   needed. A newer Mesa is a change of its own.
+- `virgl-venus-object-cache.patch`. Ids leave the object table in one function,
+  and it clears the slot too. Only a thread that holds the dispatch lock reads or
+  fills the slots. The runtime's build stops when a second place takes ids out
+  of the table.
 
 ## Consequences
 
@@ -50,6 +62,7 @@ a busy loop per core of the Mac:
 |---|---|---|---|
 | before | 47 fps | 38 fps | 17.1 ms a frame |
 | draw upload | 87 fps | 70 fps | 8.2 ms |
+| draw upload, object slots | 102 fps | 79 fps | 7.0 ms |
 
 - A draw natively on KosmicKrisp, with a new root table each time: 0.28 to 0.15
   us of the recording thread at 3,000 draws a frame, 0.43 to 0.14 us at 20,000
@@ -64,5 +77,10 @@ a busy loop per core of the Mac:
 - A shader reads past the upload only if the count of its dynamic buffers is
   wrong. A driver that fills the rest with 0xaa passed 48,691 of those cases the
   same way, and one that uploads an entry too few failed 791 of 1,135.
+- 99.98 % of Aquarium's lookups found their object in the 1024 slots. With 4096 it
+  ran at the same frame rate.
+- The `t-object-cache-` cases of `Tests/virgl/test-venus-commands.c` run at every
+  runtime build, on MoltenVK, and on KosmicKrisp too when the runtime has it and
+  the Mac runs macOS 26 or newer.
 - Not measured: a Mac with fewer CPU or GPU cores, macOS 26 and a VM window in
   front.
