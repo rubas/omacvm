@@ -3,6 +3,15 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## Unreleased
+
+- **The VM keeps working while the Mac is busy, with the memory-optimized kernel**: when other
+  programs filled the Mac's cores, the VM could slow to a crawl, as Linux's locks made every CPU of the
+  VM wait for the one next in line, also while macOS was not running that one. The kernel now has the
+  fallback for VMs that Linux has on x86 (ADR 0078). With 18 vCPUs on an M5 Max and 8 busy threads on
+  the Mac, a small kernel build in the VM takes 11 s instead of 22 to 31 s. It comes with the VM's
+  next kernel build, and `omacvm check` shows it as "VM spinlocks".
+
 ## 3.9.0
 
 New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a

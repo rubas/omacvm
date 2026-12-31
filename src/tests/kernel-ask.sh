@@ -38,7 +38,8 @@ expect "unknown CPUs: as 4" "40 60" "$(est '')"
 # ---------- build-thp-kernel.sh: keep, current, none yet ----------
 # Its folder and guest/pkg-add next to it (the build's first step, here the end).
 K=$T/omacvm; mkdir -p "$K/kernel" "$K/guest"
-cp "$R/src/kernel/build-thp-kernel.sh" "$R/src/kernel/alarm.sh" "$R/src/kernel/thp-pkgbuild.py" "$K/kernel/"
+cp "$R/src/kernel/build-thp-kernel.sh" "$R/src/kernel/alarm.sh" "$R/src/kernel/thp-pkgbuild.py" \
+  "$R/src/kernel/linux-arm64-virt-spinlock.patch" "$K/kernel/"
 printf '#!/bin/bash\necho "BUILD STARTS: pkg-add $*"\nexit 1\n' > "$K/guest/pkg-add"
 printf '#!/bin/bash\n[[ $1 == -Q && -n ${FAKE_HAVE:-} ]] && { echo "linux-aarch64-thp $FAKE_HAVE"; exit 0; }\nexit 1\n' > "$T/bin/pacman"
 printf '#!/bin/bash\necho 8\n' > "$T/bin/nproc"
