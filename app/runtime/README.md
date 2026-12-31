@@ -355,6 +355,11 @@ commit 82927e9. Changes here:
   The charge goes with the storage: it lasts until the last holder is gone
   (the memory, memory imported from it, the guest's blob), so a kept dma-buf
   fd or mapping still counts. Checked by `Tests/virgl/test-venus-budget-storage.c`
+- `patches/virgl-venus-thread-qos.patch`: the Venus threads run at
+  user-initiated, so a busy Mac holds a VM app's Vulkan back less (WebGL
+  Aquarium on Vulkan, M5 Max with a busy loop per core: 70 -> 80 fps). vkr no
+  longer calls `setpriority`, which on macOS gave all of QEMU the nice value of
+  an app's pipeline thread. Checked by `Tests/virgl/test-venus-threads.c`
 - `patches/virgl-venus-lost-context-count.patch`: a Venus context vkr's ring
   thread ends counts in the status file (`OMACVM_GPU_MEMORY_STATUS`) like a GL
   one: lost, the app's name, why `venus` (or `guard` after a budget refusal of
@@ -368,12 +373,7 @@ commit 82927e9. Changes here:
   hash search (WebGL Aquarium on Vulkan, M5 Max: 87 -> 102 fps). Only a thread
   that holds the context's dispatch lock uses it, and an id that leaves the
   object table leaves it too. Checked by `Tests/virgl/test-venus-commands.c`
-  (t-object-cache-), ADR 0078
-- `patches/virgl-venus-thread-qos.patch`: the Venus threads run at
-  user-initiated, so a busy Mac holds a VM app's Vulkan back less (the same with
-  a busy loop per core: 70 -> 80 fps). vkr no longer calls `setpriority`, which on
-  macOS gave all of QEMU the nice value of an app's pipeline thread. Checked by
-  `Tests/virgl/test-venus-threads.c`, ADR 0078
+  (t-object-cache-), ADR 0079
 - `patches/qemu-cocoa-idle-refresh.patch`: QEMU's refresh tick (every 8 ms on
   a 120 Hz display, for every output) slows to 500 ms after a second without
   work for it (2D updates, new scanouts, the extra outputs' windows) and comes
@@ -474,7 +474,7 @@ commit 82927e9. Changes here:
   access to it slow (WebGPU matmul in a VM on an M2: ~256 -> ~757 GFLOPS, MoltenVK ~895).
   `mesa-kosmickrisp-draw-upload.patch` copies about half as much per draw and
   keeps the memory it records into from one frame to the next (recording a
-  draw on an M5 Max: 0.43 -> 0.14 us), ADR 0078
+  draw on an M5 Max: 0.43 -> 0.14 us), ADR 0079
 - `patches/virgl-test-shader-fault.patch`: test runtimes only
   (`OMACVM_RUNTIME_TEST_HOOKS=1 ./build-qemu-gpu-runtime.sh`): refuse shaders
   whose GLSL contains `OMACVM_VIRGL_TEST_FAIL_GLSL`. Such a runtime is marked

@@ -21,7 +21,7 @@ that asks for its base group read a table of an earlier draw, which may be freed
 Why: a draw with a changed root table took 0.28 us of the recording thread at
 3,000 draws a frame, 0.43 us at 20,000 and 0.47 us at 60,000. It takes 0.15,
 0.14 and 0.14 us now (M5 Max, macOS 27.3.1, medians of 5 runs of 40 frames,
-before and after in turns, load 14 to 26). ADR 0078 has the numbers in a VM.
+before and after in turns, load 14 to 26). ADR 0079 has the numbers in a VM.
 Memory: frames of 60,000 draws in one command buffer hold 91 MB of Metal memory
 (149 MB before), with three command buffers in turn 232 MB (408 MB before). After
 6 seconds of small frames it is back at 24 MB, the same as before.

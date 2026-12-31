@@ -8,14 +8,18 @@ on macOS.
 Why: they ran at the default class, like the vCPUs and most programs on the
 Mac, so on a busy Mac the app in the VM waited for each of them. With a busy
 loop per core of an M5 Max WebGL Aquarium in the VM went from 70 to 80 fps
-(medians of 4 and 3 runs in turns). On a quiet Mac it stays the same.
+(medians of 4 and 3 runs in turns, on a KosmicKrisp that copies less per draw).
+On a quiet Mac it stays the same. Not user-interactive like QEMU's main loop,
+which moves the VM's input and part of its sound (ADR 0036): an app that draws
+without a pause must not take its place.
 Mesa sends the nice value of a thread that records and submits nothing but makes
 a pipeline, as the compile threads of games do. setpriority(PRIO_PROCESS, 0) is
 per thread on Linux. On macOS it changes the whole process and only root can set
 it back. In the VM one pipeline from such a thread at nice 10 left QEMU at nice
 10 until its end, and now it stays at 0.
 Upstream: merge request 1737 (open) sets the class of the same threads but the
-ring monitor. main no longer calls setpriority on macOS (5e54bfe).
+ring monitor. main no longer calls setpriority on macOS (5e54bfe) and gives a
+ring with a positive nice value the utility class.
 Tests: Tests/virgl/test-venus-threads.c, contexts and priorities: the class of
 each of the threads, and QEMU's own priority after a ring with nice 10.
 
@@ -141,7 +145,7 @@ index 305c8d6..b88ca31 100644
  void virgl_thread_budget_give(void);
  int virgl_thread_budget_used(void);
  
-+/* OmacVM (virgl-venus-thread-qos.patch, ADR 0078): the calling thread, one of those above,
++/* OmacVM (virgl-venus-thread-qos.patch): the calling thread, one of those above,
 + * runs at user-initiated from now on, as an app in the VM waits for it. That is above the
 + * default class of the vCPUs and most programs on the Mac and below QEMU's main loop and
 + * sound (ADR 0036, 0045). */

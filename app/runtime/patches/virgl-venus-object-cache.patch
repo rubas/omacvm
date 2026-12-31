@@ -97,7 +97,7 @@ index 353a876..9ee62c8 100644
     const uint8_t *end;
  };
  
-+/* OmacVM (virgl-venus-object-cache.patch, ADR 0078): the objects a context named last, a
++/* OmacVM (virgl-venus-object-cache.patch, ADR 0079): the objects a context named last, a
 + * slot per low bits of the id (the guest's Mesa counts ids up, so objects made together
 + * have their own slots). An entry is always in the object table too:
 + * vkr_context_drop_id_locked takes an id out of both. Only a thread that holds the
