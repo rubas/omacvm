@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Mac Apps
+Comment=Apps from another Mac as windows in Omarchy
+Exec=omacvm-mac choose app
+Icon=omacvm-mac-app
+Terminal=false
+Categories=Utility;
+Keywords=macos;safari;textedit;xcode;
+StartupWMClass=omacvm-mac-app
+Actions=last;
+
+[Desktop Action last]
+Name=Open the last one
+Exec=omacvm-mac open app

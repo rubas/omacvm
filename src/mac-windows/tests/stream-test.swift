@@ -32,6 +32,7 @@ final class Pictures: Source {
     func fit(_ window: CGSize, scale: Double) {}
     func input(_ type: FromGuest, _ fields: inout Fields) throws {}
     func press(_ action: String) {}
+    func close() -> Bool { true }
     func type(_ text: Data) {}
     func copy(_ text: Data) {}
     func clipboard() -> String? { nil }

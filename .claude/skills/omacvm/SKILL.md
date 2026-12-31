@@ -49,8 +49,10 @@ sections 7-8 before fixing anything by hand.
   apply again.
 - iPhone simulators in the VM (`mac-windows`): this Mac needs Xcode and Remote
   Login, which the person switches on. Then enable it and restart the VM once.
-  For another Mac with Xcode, `omacvm-mac use HOST` in the VM. The rest is in
-  `docs/mac-windows.md`.
+  For another Mac with Xcode, `omacvm-mac use HOST` in the VM. That Mac's apps
+  open in windows too (`omacvm-mac open app NAME`). The first one asks for two
+  permissions on that Mac's own screen, and only the person may give them. The
+  rest is in `docs/mac-windows.md`.
 - A VM from before 3.4.0 (Omarchy 4.0): OmacVM.app's **Move to Omarchy 4.5**
   card (app only, opt-in, backup and Undo); no omacvm command does it.
 - Update: `./omacvm update` (or `--vm NAME`).
