@@ -197,7 +197,8 @@ Rules:
   (IOSurface path). The CAOpenGLLayer fallback does: the main thread draws
   inside `drawInCGLContext` holding the BQL.
 - Venus threads do not take the BQL; they talk to the main loop only
-  through the proxy's fence fd and resource callbacks.
+  through the proxy's fence fd and resource callbacks. They run at
+  user-initiated QoS, above the vCPUs and never above the main loop (ADR 0078).
 - Only the vCPU threads ever join the VM CPU clock saver's work interval
   (ADR 0073, experimental): macOS then sets their clock by their own load.
   The main loop, vrend-sync, the present queue, the display link and the
@@ -712,6 +713,10 @@ Patches (all in `app/runtime/patches`, one per concern):
   Only a thread that holds the dispatch lock uses the slots, and ids leave both
   tables in one function (`vkr_context_drop_id_locked`). The `t-object-cache-`
   cases of `Tests/virgl/test-venus-commands.c`.
+- `virgl-venus-thread-qos.patch` (ADR 0078): every Venus thread runs at
+  user-initiated. A ring that comes with a positive nice value stays at the
+  default class, and nothing calls `setpriority`, which on macOS slowed all of
+  QEMU. `Tests/virgl/test-venus-threads.c` (`contexts`, `priorities`).
 - `virgl-set-type-without-egl.patch`: Vulkan windows. Hyprland imports a
   Venus image (a Metal heap) as a dma-buf (`PIPE_RESOURCE_SET_TYPE` in its
   virgl context). macOS OpenGL cannot import it, and the old EINVAL ended

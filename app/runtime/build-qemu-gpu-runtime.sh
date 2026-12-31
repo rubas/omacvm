@@ -2051,6 +2051,11 @@ patch -d "$virgl_source" -p1 -f -i "$native_dir/patches/virgl-venus-object-cache
 [[ $(grep -rhF --include='*.[ch]' '_mesa_hash_table_remove(ctx->object_table' "$virgl_source/src/venus" | grep -c .) == 1 ]] && \
   grep -q 'likely(vkr_locked_context == dec->ctx)' "$virgl_source/src/venus/vkr_cs.h" || \
   die "vkr_context.h, vkr_cs.h: an id leaves the object table past vkr_context_drop_id_locked, or the slots are read without the dispatch lock (object-cache patch)"
+# The Venus threads at user-initiated, so a busy Mac does not hold a VM app's Vulkan back, and no
+# setpriority, which on macOS changes all of QEMU for good (ADR 0078).
+patch -d "$virgl_source" -p1 -f -i "$native_dir/patches/virgl-venus-thread-qos.patch"
+[[ $(grep -rhF --include='*.c' 'virgl_thread_set_qos();' "$virgl_source/src" "$virgl_source/server" | grep -c .) == 5 ]] || \
+  die "vkr_ring.c, vkr_queue.c, vkr_context.c, proxy_context.c, render_client.c: a Venus thread stays at the default priority (thread-qos patch)"
 # The tap set capset bit 19 for its own CORE_PROFILE_ONLY; upstream's bit 19 is
 # QUERY_FORMAT_MODIFIER (GBM only), and Mesa 26.3 then sent GET_PIPE_RESOURCE_LAYOUT for every
 # shared texture, which this build refuses: every desktop GL context was lost. After the

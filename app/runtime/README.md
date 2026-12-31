@@ -369,6 +369,11 @@ commit 82927e9. Changes here:
   that holds the context's dispatch lock uses it, and an id that leaves the
   object table leaves it too. Checked by `Tests/virgl/test-venus-commands.c`
   (t-object-cache-), ADR 0078
+- `patches/virgl-venus-thread-qos.patch`: the Venus threads run at
+  user-initiated, so a busy Mac holds a VM app's Vulkan back less (the same with
+  a busy loop per core: 70 -> 80 fps). vkr no longer calls `setpriority`, which on
+  macOS gave all of QEMU the nice value of an app's pipeline thread. Checked by
+  `Tests/virgl/test-venus-threads.c`, ADR 0078
 - `patches/qemu-cocoa-idle-refresh.patch`: QEMU's refresh tick (every 8 ms on
   a 120 Hz display, for every output) slows to 500 ms after a second without
   work for it (2D updates, new scanouts, the extra outputs' windows) and comes

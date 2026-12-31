@@ -21,6 +21,12 @@ A profile showed three costs that have nothing to do with the app's drawing:
 3. The Venus threads ran at the default priority, like the vCPUs and most
    programs on the Mac. On a busy Mac the app waited for each of them.
 
+vkr also called `setpriority(PRIO_PROCESS, 0)` with the nice value of an app's
+thread. Mesa sends it when a thread that records and submits nothing makes a
+pipeline, as the compile threads of games do. The call is per thread on Linux. On
+macOS it changes the whole process and only root can set it back, so one such
+thread slowed all of QEMU until the VM's next start.
+
 ## Options
 
 For KosmicKrisp:
@@ -40,6 +46,10 @@ For the lookups:
    dispatch lock is held. Nothing can go stale. Aquarium gained 7 %, the table
    17 %.
 
+For the threads: user-initiated, or user-interactive like QEMU's main loop. The
+main loop moves the VM's input and part of its sound (ADR 0036), and an app that
+draws without a pause must not take its place.
+
 ## Decision
 
 - `mesa-kosmickrisp-draw-upload.patch` on the pinned Mesa. A draw uploads the
@@ -51,6 +61,9 @@ For the lookups:
   and it clears the slot too. Only a thread that holds the dispatch lock reads or
   fills the slots. The runtime's build stops when a second place takes ids out
   of the table.
+- `virgl-venus-thread-qos.patch`. Every Venus thread runs at user-initiated. A
+  ring that comes with a positive nice value stays at the default class. Nothing
+  calls `setpriority` on macOS.
 
 ## Consequences
 
@@ -63,6 +76,19 @@ a busy loop per core of the Mac:
 | before | 47 fps | 38 fps | 17.1 ms a frame |
 | draw upload | 87 fps | 70 fps | 8.2 ms |
 | draw upload, object slots | 102 fps | 79 fps | 7.0 ms |
+| draw upload, thread priority | 86 fps | 80 fps | 8.2 ms |
+
+All three together, in a later session with a load of 14 to 31 before each run
+(medians of 3 or 4 runs in turns):
+
+| | quiet | busy | the ring's thread, quiet |
+|---|---|---|---|
+| before | 45 fps | 32 fps | 18.1 ms a frame |
+| draw upload | 86 fps | 64 fps | 8.2 ms |
+| all three | 106 fps | 87 fps | 6.6 ms |
+
+The gain is the Mac's CPU time. Its GPU with 32 cores was 37 % busy at 45 fps
+and 58 % at 106, so a smaller GPU sets the limit earlier.
 
 - A draw natively on KosmicKrisp, with a new root table each time: 0.28 to 0.15
   us of the recording thread at 3,000 draws a frame, 0.43 to 0.14 us at 20,000
@@ -79,8 +105,13 @@ a busy loop per core of the Mac:
   same way, and one that uploads an entry too few failed 791 of 1,135.
 - 99.98 % of Aquarium's lookups found their object in the 1024 slots. With 4096 it
   ran at the same frame rate.
-- The `t-object-cache-` cases of `Tests/virgl/test-venus-commands.c` run at every
+- The `t-object-cache-` cases of `Tests/virgl/test-venus-commands.c` and
+  `contexts` and `priorities` of `Tests/virgl/test-venus-threads.c` run at every
   runtime build, on MoltenVK, and on KosmicKrisp too when the runtime has it and
   the Mac runs macOS 26 or newer.
+- With the VM's window hidden QEMU's main loop has the same priority as the Venus
+  threads (37), although its class is higher.
+- An app in the VM whose second thread makes a pipeline at nice 10 left QEMU at
+  nice 10 before, and leaves it at 0 now.
 - Not measured: a Mac with fewer CPU or GPU cores, macOS 26 and a VM window in
   front.
