@@ -111,10 +111,10 @@ index daf48db..441c8dd 100644
  render_state_destroy_resource(uint32_t ctx_id, uint32_t res_id);
  
 diff --git a/src/proxy/proxy_context.c b/src/proxy/proxy_context.c
-index 7c7d805..45f7511 100644
+index 7c7d805..65bbaeb 100644
 --- a/src/proxy/proxy_context.c
 +++ b/src/proxy/proxy_context.c
-@@ -511,6 +511,23 @@ proxy_context_attach_resource(struct virgl_context *base, struct virgl_resource
+@@ -511,6 +511,26 @@ proxy_context_attach_resource(struct virgl_context *base, struct virgl_resource
     uint64_t res_size = res->map_size;
     bool close_res_fd = false;
     if (res_fd_type == VIRGL_RESOURCE_FD_INVALID) {
@@ -130,15 +130,18 @@ index 7c7d805..45f7511 100644
 +         };
 +         if (shared.share && proxy_socket_send_request(&ctx->socket, &shared, sizeof(shared)))
 +            proxy_context_resource_add(ctx, res_id);
-+         else
++         else {
 +            proxy_log("failed to attach res %d", res_id);
++            if (virgl_resource_share_take(shared.share, &share))
++               virgl_resource_share_release(&share);
++         }
 +         return;
 +      }
 +
        /* importable pipe resouce can only export as dma-buf */
        res_fd_type = virgl_resource_export_fd(res, &res_fd);
        if (res_fd_type != VIRGL_RESOURCE_FD_DMABUF) {
-@@ -557,6 +574,8 @@ proxy_context_destroy(struct virgl_context *base)
+@@ -557,6 +577,8 @@ proxy_context_destroy(struct virgl_context *base)
     /* ask the server process to terminate the context process */
     if (!proxy_client_destroy_context(ctx->client, ctx->base.ctx_id))
        proxy_log("failed to destroy ctx %d", ctx->base.ctx_id);
@@ -544,7 +547,7 @@ index ac6a956..fc6c73b 100644
        args->ret = VK_ERROR_INVALID_EXTERNAL_HANDLE;
        return;
 diff --git a/src/venus/vkr_image.c b/src/venus/vkr_image.c
-index 5dc9309..f43190a 100644
+index 5dc9309..0c4871a 100644
 --- a/src/venus/vkr_image.c
 +++ b/src/venus/vkr_image.c
 @@ -12,6 +12,10 @@
@@ -570,7 +573,7 @@ index 5dc9309..f43190a 100644
              ext_create_info->handleTypes |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLTEXTURE_BIT_EXT;
           }
        }
-@@ -253,6 +260,70 @@ vkr_image_subresource_ok(VkFormat format,
+@@ -253,6 +260,73 @@ vkr_image_subresource_ok(VkFormat format,
     return true;
  }
  
@@ -603,12 +606,13 @@ index 5dc9309..f43190a 100644
 +   }
 +}
 +
-+/* OmacVM (virgl-venus-classic-import.patch): what the host calls an aspect of the image:
-+ * PLANE_n for MEMORY_PLANE_n of one whose planes the guest imports one by one */
++/* OmacVM (virgl-venus-classic-import.patch): what the host calls an aspect: PLANE_n for
++ * MEMORY_PLANE_n of a multi-planar image with the emulated LINEAR modifier (drm_linear) */
 +static VkImageAspectFlags
-+vkr_image_host_aspect(const struct vkr_image *image, VkImageAspectFlags aspect)
++vkr_image_host_aspect(VkFormat format, bool drm_linear, VkImageAspectFlags aspect)
 +{
-+   for (uint32_t i = 0; image && image->drm_planes && i < image->plane_count; i++) {
++   const uint32_t planes = drm_linear ? vkr_format_plane_count(format) : 0;
++   for (uint32_t i = 0; planes > 1 && i < planes; i++) {
 +      if (aspect == VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT << i)
 +         return VK_IMAGE_ASPECT_PLANE_0_BIT << i;
 +   }
@@ -620,19 +624,21 @@ index 5dc9309..f43190a 100644
 +{
 +   VkBindImagePlaneMemoryInfo *plane =
 +      vkr_find_struct(bind->pNext, VK_STRUCTURE_TYPE_BIND_IMAGE_PLANE_MEMORY_INFO);
-+   if (plane)
-+      plane->planeAspect = vkr_image_host_aspect(image, plane->planeAspect);
++   if (image && plane)
++      plane->planeAspect =
++         vkr_image_host_aspect(image->format, image->drm_linear, plane->planeAspect);
 +}
 +
 +/* OmacVM (virgl-venus-classic-import.patch): what the format query says of such an image's
 + * dma-buf (DEDICATED_ONLY), for a guest that asks here (Zink) */
 +static void
-+vkr_image_dedicated_requirements(const struct vkr_image *image, VkMemoryRequirements2 *req)
++vkr_image_dedicated_requirements(const struct vkr_device *dev,
++                                 bool drm_linear,
++                                 VkMemoryRequirements2 *req)
 +{
 +   VkMemoryDedicatedRequirements *dedicated =
 +      vkr_find_struct(req->pNext, VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS);
-+   if (dedicated && image->drm_linear &&
-+       vkr_physical_device_dma_buf_is_host(image->device->physical_device)) {
++   if (dedicated && drm_linear && vkr_physical_device_dma_buf_is_host(dev->physical_device)) {
 +      dedicated->prefersDedicatedAllocation = VK_TRUE;
 +      dedicated->requiresDedicatedAllocation = VK_TRUE;
 +   }
@@ -641,7 +647,7 @@ index 5dc9309..f43190a 100644
  /* OmacVM (virgl-venus-image-limits.patch): what the host image was made with, and the
   * host's memory requirements of each plane bound on its own (one query each) */
  static void
-@@ -326,6 +397,10 @@ vkr_image_bind_ok(const struct vkr_image *image,
+@@ -326,6 +400,10 @@ vkr_image_bind_ok(const struct vkr_image *image,
        return false;
     }
     const uint32_t plane = plane_info ? vkr_image_plane_index(plane_info->planeAspect) : 0;
@@ -652,7 +658,7 @@ index 5dc9309..f43190a 100644
     /* plane info only for a DISJOINT image, needed with 2+ memory planes; a one-plane
      * DISJOINT|ALIAS image (VUID 01577) binds with PLANE_0 or without. memory[] is per plane. */
     const bool disjoint = image->flags & VK_IMAGE_CREATE_DISJOINT_BIT;
-@@ -354,6 +429,23 @@ vkr_image_hold_alias_memory(struct vkr_image *image, struct vkr_device_memory *m
+@@ -354,6 +432,23 @@ vkr_image_hold_alias_memory(struct vkr_image *image, struct vkr_device_memory *m
     image->alias_memory = mem;
  }
  
@@ -676,7 +682,7 @@ index 5dc9309..f43190a 100644
  /* OmacVM (virgl-venus-image-limits.patch): a create info a vkGetDeviceImage* query
   * takes, changed as vkCreateImage changes it (the same order: dma-buf handles, then the
   * emulated LINEAR modifier, then the check), so the driver judges what it would make */
-@@ -397,12 +489,15 @@ vkr_dispatch_vkCreateImage(struct vn_dispatch_context *dispatch,
+@@ -397,12 +492,15 @@ vkr_dispatch_vkCreateImage(struct vn_dispatch_context *dispatch,
        vkr_image_fix_create_info(dev, (VkImageCreateInfo *)args->pCreateInfo);
     }
  
@@ -692,7 +698,7 @@ index 5dc9309..f43190a 100644
  
     /* OmacVM: a description the driver would end QEMU on is not made. The error is the
      * one the format query gives for it (not in vkCreateImage's list in the spec, but
-@@ -437,8 +532,10 @@ vkr_dispatch_vkCreateImage(struct vn_dispatch_context *dispatch,
+@@ -437,8 +535,10 @@ vkr_dispatch_vkCreateImage(struct vn_dispatch_context *dispatch,
  
     const VkImageCreateInfo info = *args->pCreateInfo;
     struct vkr_image *image = vkr_image_create_and_add(dispatch->data, args);
@@ -704,7 +710,7 @@ index 5dc9309..f43190a 100644
  }
  
  static void
-@@ -469,12 +566,26 @@ vkr_dispatch_vkDestroyImage(struct vn_dispatch_context *dispatch,
+@@ -469,12 +569,26 @@ vkr_dispatch_vkDestroyImage(struct vn_dispatch_context *dispatch,
  
  static void
  vkr_dispatch_vkGetImageMemoryRequirements(
@@ -732,7 +738,7 @@ index 5dc9309..f43190a 100644
     vn_replace_vkGetImageMemoryRequirements_args_handle(args);
     vk->GetImageMemoryRequirements(args->device, args->image, args->pMemoryRequirements);
  }
-@@ -499,8 +610,9 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
+@@ -499,8 +613,9 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
               sizeof(args->pMemoryRequirements->memoryRequirements));
        return;
     }
@@ -743,7 +749,7 @@ index 5dc9309..f43190a 100644
        vkr_context_refuse(dispatch->data, false, "vkGetImageMemoryRequirements2",
                           "plane aspect 0x%x for an image of %u memory planes",
                           plane ? plane->planeAspect : 0, image ? image->plane_count : 0);
-@@ -510,7 +622,23 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
+@@ -510,7 +625,23 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
     }
  
     vn_replace_vkGetImageMemoryRequirements2_args_handle(args);
@@ -764,11 +770,11 @@ index 5dc9309..f43190a 100644
 +   } else {
 +      vk->GetImageMemoryRequirements2(args->device, args->pInfo, args->pMemoryRequirements);
 +   }
-+   vkr_image_dedicated_requirements(image, args->pMemoryRequirements);
++   vkr_image_dedicated_requirements(dev, image->drm_linear, args->pMemoryRequirements);
  }
  
  static void
-@@ -561,6 +689,7 @@ vkr_dispatch_vkBindImageMemory(struct vn_dispatch_context *dispatch,
+@@ -561,6 +692,7 @@ vkr_dispatch_vkBindImageMemory(struct vn_dispatch_context *dispatch,
     }
     if (alias)
        vkr_image_hold_alias_memory(image, mem);
@@ -776,7 +782,7 @@ index 5dc9309..f43190a 100644
  
     vn_replace_vkBindImageMemory_args_handle(args);
     args->ret =
-@@ -580,6 +709,7 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
+@@ -580,6 +712,7 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
        const VkBindImageMemoryInfo *bind = &args->pBindInfos[i];
        char why[192];
        bool alias = false;
@@ -784,7 +790,7 @@ index 5dc9309..f43190a 100644
        if (!vkr_image_bind_ok(vkr_image_from_handle(bind->image),
                               vkr_device_memory_from_handle(bind->memory), bind->memoryOffset,
                               bind->pNext, &alias, why, sizeof(why))) {
-@@ -598,6 +728,9 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
+@@ -598,6 +731,9 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
           }
        }
        aliases += alias;
@@ -794,25 +800,36 @@ index 5dc9309..f43190a 100644
     }
     for (uint32_t i = 0; aliases && i < args->bindInfoCount; i++) {
        struct vkr_image *image = vkr_image_from_handle(args->pBindInfos[i].image);
-@@ -621,6 +754,8 @@ vkr_dispatch_vkGetImageSubresourceLayout(
+@@ -621,6 +757,9 @@ vkr_dispatch_vkGetImageSubresourceLayout(
  
     /* OmacVM: only a subresource of the image */
     const struct vkr_image *image = vkr_image_from_handle(args->image);
 +   VkImageSubresource *sub = (VkImageSubresource *)args->pSubresource;
-+   sub->aspectMask = vkr_image_host_aspect(image, sub->aspectMask);
++   if (image)
++      sub->aspectMask = vkr_image_host_aspect(image->format, image->drm_linear, sub->aspectMask);
     char why[192] = "no image";
     if (!image || !vkr_image_subresource_ok(image->format, image->drm_linear, image->mip_levels,
                                             image->array_layers, args->pSubresource, why,
-@@ -647,6 +782,8 @@ vkr_dispatch_vkGetImageSubresourceLayout2(
+@@ -647,6 +786,9 @@ vkr_dispatch_vkGetImageSubresourceLayout2(
      * guest can send any command: an entry point of an API version or extension the device
      * does not have is a stub here, vkr_missing_entries.h) */
     const struct vkr_image *image = vkr_image_from_handle(args->image);
 +   VkImageSubresource *sub = (VkImageSubresource *)&args->pSubresource->imageSubresource;
-+   sub->aspectMask = vkr_image_host_aspect(image, sub->aspectMask);
++   if (image)
++      sub->aspectMask = vkr_image_host_aspect(image->format, image->drm_linear, sub->aspectMask);
     char why[192] = "no image";
     if (VKR_MISSING(vk, GetImageSubresourceLayout2))
        snprintf(why, sizeof(why), "the device has no vkGetImageSubresourceLayout2");
-@@ -824,6 +961,17 @@ vkr_dispatch_vkCreateImageView(struct vn_dispatch_context *dispatch,
+@@ -676,6 +818,8 @@ vkr_dispatch_vkGetDeviceImageSubresourceLayout(
+     * subresource of it */
+    VkImageCreateInfo *info = (VkImageCreateInfo *)args->pInfo->pCreateInfo;
+    const bool drm = info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
++   VkImageSubresource *sub = (VkImageSubresource *)&args->pInfo->pSubresource->imageSubresource;
++   sub->aspectMask = vkr_image_host_aspect(info->format, drm, sub->aspectMask);
+    char why[192] = "the device has no vkGetDeviceImageSubresourceLayout";
+    if (VKR_MISSING(vk, GetDeviceImageSubresourceLayout) ||
+        !vkr_image_device_info_ok(dev, info, why, sizeof(why)) ||
+@@ -824,6 +968,17 @@ vkr_dispatch_vkCreateImageView(struct vn_dispatch_context *dispatch,
  void
  vkr_image_object_release(struct vkr_object *obj)
  {
@@ -830,6 +847,28 @@ index 5dc9309..f43190a 100644
     struct vkr_image_view *view = (struct vkr_image_view *)obj;
     if (obj->type == VK_OBJECT_TYPE_IMAGE_VIEW && view->image) {
        struct vkr_image *image = view->image;
+@@ -945,10 +1100,11 @@ vkr_dispatch_vkGetDeviceImageMemoryRequirements(
+ 
+    /* OmacVM: the create info as vkCreateImage makes it, checked the same way (and the
+     * device has the call) */
++   VkImageCreateInfo *info = (VkImageCreateInfo *)args->pInfo->pCreateInfo;
++   const bool drm = info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+    char why[192] = "the device has no vkGetDeviceImageMemoryRequirements";
+    if (VKR_MISSING(vk, GetDeviceImageMemoryRequirements) ||
+-       !vkr_image_device_info_ok(dev, (VkImageCreateInfo *)args->pInfo->pCreateInfo, why,
+-                                 sizeof(why))) {
++       !vkr_image_device_info_ok(dev, info, why, sizeof(why))) {
+       vkr_context_refuse(dispatch->data, false, "vkGetDeviceImageMemoryRequirements", "%s",
+                          why);
+       memset(&args->pMemoryRequirements->memoryRequirements, 0,
+@@ -959,6 +1115,7 @@ vkr_dispatch_vkGetDeviceImageMemoryRequirements(
+    vn_replace_vkGetDeviceImageMemoryRequirements_args_handle(args);
+    vk->GetDeviceImageMemoryRequirements(args->device, args->pInfo,
+                                         args->pMemoryRequirements);
++   vkr_image_dedicated_requirements(dev, drm, args->pMemoryRequirements);
+ }
+ 
+ static void
 diff --git a/src/venus/vkr_image.h b/src/venus/vkr_image.h
 index 2c172d8..a54031f 100644
 --- a/src/venus/vkr_image.h
@@ -1184,7 +1223,7 @@ index 8d7556e..3e1dfa2 100644
  virgl_resource_export_fd(struct virgl_resource *res, int *fd)
  {
 diff --git a/src/virgl_resource.h b/src/virgl_resource.h
-index 9a3ac43..615f76b 100644
+index 9a3ac43..98d597f 100644
 --- a/src/virgl_resource.h
 +++ b/src/virgl_resource.h
 @@ -132,6 +132,19 @@ struct virgl_resource {
@@ -1216,7 +1255,7 @@ index 9a3ac43..615f76b 100644
  };
  
  int
-@@ -216,4 +231,23 @@ virgl_resource_drop_pipe(struct virgl_resource *res, struct pipe_resource *stand
+@@ -216,4 +231,24 @@ virgl_resource_drop_pipe(struct virgl_resource *res, struct pipe_resource *stand
  enum virgl_resource_fd_type
  virgl_resource_export_fd(struct virgl_resource *res, int *fd);
  
@@ -1228,8 +1267,9 @@ index 9a3ac43..615f76b 100644
 +virgl_resource_share_release(struct virgl_resource_share *share);
 +
 +/* A share on its way from the GL thread to the worker of a Venus context: the message names
-+ * it by the number park returns (0: out of memory, the share is released). A worker may end
-+ * before it reads the message: what it did not take goes with its owner (the context). */
++ * it by the number park returns (0: out of memory, the share is released). A message that
++ * isn't sent takes it back. A worker may end before it reads one: what it did not take goes
++ * with its owner (the context). */
 +uint64_t
 +virgl_resource_share_park(const void *owner, struct virgl_resource_share *share);
 +

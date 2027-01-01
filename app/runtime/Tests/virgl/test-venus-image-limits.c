@@ -316,11 +316,14 @@ static int sparse_case(VkSampleCountFlagBits samples)
 }
 
 /* vkGetDeviceImageMemoryRequirements: size 0 = refused */
+static VkMemoryDedicatedRequirements dedicated;
 static int devreq_case(VkImageCreateInfo info)
 {
+   dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS;
    VkDeviceImageMemoryRequirements dr = {
       .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS, .pCreateInfo = &info };
-   VkMemoryRequirements2 mr = { .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2 };
+   VkMemoryRequirements2 mr = { .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2,
+                                .pNext = &dedicated };
    struct vn_command_vkGetDeviceImageMemoryRequirements a = {
       .device = (VkDevice)dev, .pInfo = &dr, .pMemoryRequirements = &mr };
    printf("vkGetDeviceImageMemoryRequirements ...\n");
@@ -371,7 +374,7 @@ static struct vkr_image *made_image(VkImageCreateInfo info)
    return image;
 }
 
-static int layout_case(VkImageAspectFlags aspect, uint32_t level, uint32_t layer, int modifier)
+static int layout_case(VkImageAspectFlags aspect, uint32_t level, uint32_t layer, VkFormat modifier)
 {
    struct vkr_image *image;
    if (modifier) {
@@ -379,7 +382,7 @@ static int layout_case(VkImageAspectFlags aspect, uint32_t level, uint32_t layer
       VkImageDrmFormatModifierListCreateInfoEXT list = {
          .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT,
          .drmFormatModifierCount = 1, .pDrmFormatModifiers = &linear };
-      VkImageCreateInfo info = image_info(BGRA, DRM, S | TS | TD | CA);
+      VkImageCreateInfo info = image_info(modifier, DRM, modifier == BGRA ? S | TS | TD | CA : S);
       info.pNext = &list;
       image = made_image(info);
    } else {
@@ -952,6 +955,7 @@ static const struct test_case cases[] = {
    { "devreq-linear-d32", E_REFUSED },
    { "devreq-zink", E_WORKS },
    { "devreq-wsi", E_WORKS },
+   { "devreq-dedicated", E_WORKS },
    { "devreq-ok", E_WORKS },
    { "devlayout-level", E_REFUSED },
    { "devlayout-ok", E_WORKS },
@@ -996,6 +1000,7 @@ static const struct test_case cases[] = {
    { "layout-layer3", E_REFUSED },
    { "layout-ok", E_WORKS },
    { "layout-memory-plane0", E_WORKS },
+   { "layout-memory-plane1", E_WORKS },
    { "reqs-plane1", E_REFUSED },
    { "reqs-v1-disjoint", E_REFUSED_OR_SKIP },
    /* image views */
@@ -1057,6 +1062,8 @@ static const struct test_case cases[] = {
 
 static int run_case(const char *name)
 {
+   if (IS("devreq-dedicated"))
+      setenv("OMACVM_VK_WINDOWS", "iosurface", 1);
    setup();
    VkImageCreateInfo info = image_info(BGRA, OPT, S);
    VkSamplerCreateInfo si = base_sampler;
@@ -1246,6 +1253,13 @@ static int run_case(const char *name)
       return devreq_modifier_case(S | TS | TD | CA | IA);
    if (IS("devreq-wsi"))
       return devreq_modifier_case(S | TS | TD | CA);
+   if (IS("devreq-dedicated")) {
+      /* as the format query says it: a dma-buf is imported for one image only */
+      const int got = devreq_modifier_case(S | TS | TD | CA);
+      if (pdev->limits.kosmickrisp && !dedicated.requiresDedicatedAllocation)
+         broken("no dedicated allocation asked for");
+      return got;
+   }
    if (IS("devreq-ok"))
       return devreq_case(info);
    if (IS("devlayout-level"))
@@ -1316,7 +1330,10 @@ static int run_case(const char *name)
    if (IS("layout-ok"))
       return layout_case(VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 0);
    if (IS("layout-memory-plane0"))
-      return layout_case(VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, 0, 0, 1);
+      return layout_case(VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, 0, 0, BGRA);
+   if (IS("layout-memory-plane1"))
+      return layout_case(VK_IMAGE_ASPECT_MEMORY_PLANE_1_BIT_EXT, 0, 0,
+                         VK_FORMAT_G8_B8R8_2PLANE_420_UNORM);
    if (IS("reqs-v1-disjoint"))
       return disjoint_reqs_v1_case();
    if (IS("reqs-plane1"))

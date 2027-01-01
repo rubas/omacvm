@@ -116,6 +116,8 @@ rd() { PATH="$T:$PATH" HAVE=$1 OMACVM_MESA_ICD=$T/${2:-none}.json "$D/vulkan-vir
 rm "$OMACVM_VENUS_LIB"
 : > "$T/icd.json"
 [[ $(rd 1:26.2.3-1 icd) == 0 ]] && pass "--ready: OmacVM's Mesa (vulkan feature)" || fail "--ready said no with OmacVM's Mesa"
+echo "{ \"ICD\": { \"library_path\": \"$T/icd.json\" } }" > "$T/icd.json"
+[[ $(LDD_MISSING=libLLVM.so.22 rd 1:26.2.3-1 icd) == 1 ]] && pass "--ready: a library OmacVM's Mesa links is gone" || fail "--ready said yes to an OmacVM Mesa that cannot load"
 out=$(PATH="$T:$PATH" OMACVM_VENUS_PROBE="venus=0 blob_alignment=0" HAVE=$O OMACVM_MESA_ICD=$T/none.json "$D/vulkan-virtio.sh" --want 2>&1); rc=$?
 [[ $rc == 0 && -z $out ]] && pass "--want, driver there, no Venus yet: silent" || fail "--want with the driver: rc $rc, said '$out'"
 out=$(PATH="$T:$PATH" OMACVM_VENUS_PROBE="venus=0 blob_alignment=0" HAVE=1:26.3.1-2 OMACVM_MESA_ICD=$T/none.json "$D/vulkan-virtio.sh" --want 2>&1); rc=$?
