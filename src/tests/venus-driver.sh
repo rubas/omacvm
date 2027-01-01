@@ -35,11 +35,13 @@ def key(v):
 a, b = key(sys.argv[1]), key(sys.argv[2])
 print((a > b) - (a < b))
 EOF
-# ldd: what the driver links ($LDD_MISSING: a library that went away).
+# ldd: what the driver links, a line each as the real one writes them ($LDD_MISSING: a library that went away).
 cat > "$T/ldd" <<'EOF'
 #!/bin/bash
 echo "	libdrm.so.2 => /usr/lib/libdrm.so.2"
 [[ -z ${LDD_MISSING:-} ]] || echo "	$LDD_MISSING => not found"
+sleep 0.1
+echo "	libc.so.6 => /usr/lib/libc.so.6"
 EOF
 # GNU install -D (macOS's has no -D): the last argument is the target.
 cat > "$T/install" <<'EOF'

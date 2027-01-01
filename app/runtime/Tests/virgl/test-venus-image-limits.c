@@ -374,20 +374,29 @@ static struct vkr_image *made_image(VkImageCreateInfo info)
    return image;
 }
 
+/* the same as a LINEAR dma-buf; disjoint: not bound */
+static struct vkr_image *modifier_image(VkFormat format, bool disjoint)
+{
+   static const uint64_t linear = 0;
+   VkImageDrmFormatModifierListCreateInfoEXT list = {
+      .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT,
+      .drmFormatModifierCount = 1, .pDrmFormatModifiers = &linear };
+   VkImageCreateInfo info = image_info(format, DRM, format == BGRA ? S | TS | TD | CA : S);
+   info.pNext = &list;
+   if (!disjoint)
+      return made_image(info);
+   info.flags |= VK_IMAGE_CREATE_DISJOINT_BIT;
+   VkResult ret;
+   struct vkr_image *image = create_image(&info, &ret);
+   if (!image)
+      broken("the case's image was not made");
+   return image;
+}
+
 static int layout_case(VkImageAspectFlags aspect, uint32_t level, uint32_t layer, VkFormat modifier)
 {
-   struct vkr_image *image;
-   if (modifier) {
-      static const uint64_t linear = 0;
-      VkImageDrmFormatModifierListCreateInfoEXT list = {
-         .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT,
-         .drmFormatModifierCount = 1, .pDrmFormatModifiers = &linear };
-      VkImageCreateInfo info = image_info(modifier, DRM, modifier == BGRA ? S | TS | TD | CA : S);
-      info.pNext = &list;
-      image = made_image(info);
-   } else {
-      image = made_image(image_info(BGRA, LIN, S | TS | TD));
-   }
+   struct vkr_image *image =
+      modifier ? modifier_image(modifier, false) : made_image(image_info(BGRA, LIN, S | TS | TD));
    const VkImageSubresource sub = { aspect, level, layer };
    VkSubresourceLayout out = { 0 };
    struct vn_command_vkGetImageSubresourceLayout a = {
@@ -398,12 +407,10 @@ static int layout_case(VkImageAspectFlags aspect, uint32_t level, uint32_t layer
    return out.rowPitch ? WORKS : REFUSED;
 }
 
-static int reqs_plane_case(void)
+static int reqs_plane_case(struct vkr_image *image, VkImageAspectFlagBits aspect)
 {
-   struct vkr_image *image = made_image(image_info(BGRA, OPT, S));
    VkImagePlaneMemoryRequirementsInfo plane = {
-      .sType = VK_STRUCTURE_TYPE_IMAGE_PLANE_MEMORY_REQUIREMENTS_INFO,
-      .planeAspect = VK_IMAGE_ASPECT_PLANE_1_BIT };
+      .sType = VK_STRUCTURE_TYPE_IMAGE_PLANE_MEMORY_REQUIREMENTS_INFO, .planeAspect = aspect };
    VkImageMemoryRequirementsInfo2 info = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,
                                            .pNext = &plane, .image = (VkImage)image };
    VkMemoryRequirements2 out = { .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2 };
@@ -1002,6 +1009,7 @@ static const struct test_case cases[] = {
    { "layout-memory-plane0", E_WORKS },
    { "layout-memory-plane1", E_WORKS },
    { "reqs-plane1", E_REFUSED },
+   { "reqs-memory-plane1", E_WORKS },
    { "reqs-v1-disjoint", E_REFUSED_OR_SKIP },
    /* image views */
    { "view-levels", E_FATAL },
@@ -1337,7 +1345,10 @@ static int run_case(const char *name)
    if (IS("reqs-v1-disjoint"))
       return disjoint_reqs_v1_case();
    if (IS("reqs-plane1"))
-      return reqs_plane_case();
+      return reqs_plane_case(made_image(image_info(BGRA, OPT, S)), VK_IMAGE_ASPECT_PLANE_1_BIT);
+   if (IS("reqs-memory-plane1"))
+      return reqs_plane_case(modifier_image(VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, true),
+                             VK_IMAGE_ASPECT_MEMORY_PLANE_1_BIT_EXT);
    if (IS("view-levels"))
       return view_case(info, VK_IMAGE_VIEW_TYPE_2D, BGRA, COLOR(0, 3, 0, 1));
    if (IS("view-layers"))

@@ -547,7 +547,7 @@ index ac6a956..fc6c73b 100644
        args->ret = VK_ERROR_INVALID_EXTERNAL_HANDLE;
        return;
 diff --git a/src/venus/vkr_image.c b/src/venus/vkr_image.c
-index 5dc9309..0c4871a 100644
+index 5dc9309..307d49f 100644
 --- a/src/venus/vkr_image.c
 +++ b/src/venus/vkr_image.c
 @@ -12,6 +12,10 @@
@@ -738,10 +738,23 @@ index 5dc9309..0c4871a 100644
     vn_replace_vkGetImageMemoryRequirements_args_handle(args);
     vk->GetImageMemoryRequirements(args->device, args->image, args->pMemoryRequirements);
  }
-@@ -499,8 +613,9 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
+@@ -489,7 +603,7 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
+ 
+    /* OmacVM: a plane only for an image whose planes are bound one by one */
+    const struct vkr_image *image = vkr_image_from_handle(args->pInfo->image);
+-   const VkImagePlaneMemoryRequirementsInfo *plane =
++   VkImagePlaneMemoryRequirementsInfo *plane =
+       vkr_find_struct(args->pInfo->pNext, VK_STRUCTURE_TYPE_IMAGE_PLANE_MEMORY_REQUIREMENTS_INFO);
+    /* OmacVM (virgl-venus-chain-repeats.patch) */
+    char why[192];
+@@ -499,8 +613,13 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
               sizeof(args->pMemoryRequirements->memoryRequirements));
        return;
     }
++   /* OmacVM (virgl-venus-classic-import.patch) */
++   if (image && plane)
++      plane->planeAspect =
++         vkr_image_host_aspect(image->format, image->drm_linear, plane->planeAspect);
 +   const bool all = image && image->drm_planes && !plane;
     if (!image || (plane && vkr_image_plane_index(plane->planeAspect) >= image->plane_count) ||
 -       (!plane && image->plane_count > 1)) {
@@ -749,7 +762,7 @@ index 5dc9309..0c4871a 100644
        vkr_context_refuse(dispatch->data, false, "vkGetImageMemoryRequirements2",
                           "plane aspect 0x%x for an image of %u memory planes",
                           plane ? plane->planeAspect : 0, image ? image->plane_count : 0);
-@@ -510,7 +625,23 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
+@@ -510,7 +629,23 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
     }
  
     vn_replace_vkGetImageMemoryRequirements2_args_handle(args);
@@ -774,7 +787,7 @@ index 5dc9309..0c4871a 100644
  }
  
  static void
-@@ -561,6 +692,7 @@ vkr_dispatch_vkBindImageMemory(struct vn_dispatch_context *dispatch,
+@@ -561,6 +696,7 @@ vkr_dispatch_vkBindImageMemory(struct vn_dispatch_context *dispatch,
     }
     if (alias)
        vkr_image_hold_alias_memory(image, mem);
@@ -782,7 +795,7 @@ index 5dc9309..0c4871a 100644
  
     vn_replace_vkBindImageMemory_args_handle(args);
     args->ret =
-@@ -580,6 +712,7 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
+@@ -580,6 +716,7 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
        const VkBindImageMemoryInfo *bind = &args->pBindInfos[i];
        char why[192];
        bool alias = false;
@@ -790,7 +803,7 @@ index 5dc9309..0c4871a 100644
        if (!vkr_image_bind_ok(vkr_image_from_handle(bind->image),
                               vkr_device_memory_from_handle(bind->memory), bind->memoryOffset,
                               bind->pNext, &alias, why, sizeof(why))) {
-@@ -598,6 +731,9 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
+@@ -598,6 +735,9 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
           }
        }
        aliases += alias;
@@ -800,7 +813,7 @@ index 5dc9309..0c4871a 100644
     }
     for (uint32_t i = 0; aliases && i < args->bindInfoCount; i++) {
        struct vkr_image *image = vkr_image_from_handle(args->pBindInfos[i].image);
-@@ -621,6 +757,9 @@ vkr_dispatch_vkGetImageSubresourceLayout(
+@@ -621,6 +761,9 @@ vkr_dispatch_vkGetImageSubresourceLayout(
  
     /* OmacVM: only a subresource of the image */
     const struct vkr_image *image = vkr_image_from_handle(args->image);
@@ -810,7 +823,7 @@ index 5dc9309..0c4871a 100644
     char why[192] = "no image";
     if (!image || !vkr_image_subresource_ok(image->format, image->drm_linear, image->mip_levels,
                                             image->array_layers, args->pSubresource, why,
-@@ -647,6 +786,9 @@ vkr_dispatch_vkGetImageSubresourceLayout2(
+@@ -647,6 +790,9 @@ vkr_dispatch_vkGetImageSubresourceLayout2(
      * guest can send any command: an entry point of an API version or extension the device
      * does not have is a stub here, vkr_missing_entries.h) */
     const struct vkr_image *image = vkr_image_from_handle(args->image);
@@ -820,7 +833,7 @@ index 5dc9309..0c4871a 100644
     char why[192] = "no image";
     if (VKR_MISSING(vk, GetImageSubresourceLayout2))
        snprintf(why, sizeof(why), "the device has no vkGetImageSubresourceLayout2");
-@@ -676,6 +818,8 @@ vkr_dispatch_vkGetDeviceImageSubresourceLayout(
+@@ -676,6 +822,8 @@ vkr_dispatch_vkGetDeviceImageSubresourceLayout(
      * subresource of it */
     VkImageCreateInfo *info = (VkImageCreateInfo *)args->pInfo->pCreateInfo;
     const bool drm = info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
@@ -829,7 +842,7 @@ index 5dc9309..0c4871a 100644
     char why[192] = "the device has no vkGetDeviceImageSubresourceLayout";
     if (VKR_MISSING(vk, GetDeviceImageSubresourceLayout) ||
         !vkr_image_device_info_ok(dev, info, why, sizeof(why)) ||
-@@ -824,6 +968,17 @@ vkr_dispatch_vkCreateImageView(struct vn_dispatch_context *dispatch,
+@@ -824,6 +972,17 @@ vkr_dispatch_vkCreateImageView(struct vn_dispatch_context *dispatch,
  void
  vkr_image_object_release(struct vkr_object *obj)
  {
@@ -847,12 +860,14 @@ index 5dc9309..0c4871a 100644
     struct vkr_image_view *view = (struct vkr_image_view *)obj;
     if (obj->type == VK_OBJECT_TYPE_IMAGE_VIEW && view->image) {
        struct vkr_image *image = view->image;
-@@ -945,10 +1100,11 @@ vkr_dispatch_vkGetDeviceImageMemoryRequirements(
+@@ -945,10 +1104,13 @@ vkr_dispatch_vkGetDeviceImageMemoryRequirements(
  
     /* OmacVM: the create info as vkCreateImage makes it, checked the same way (and the
      * device has the call) */
 +   VkImageCreateInfo *info = (VkImageCreateInfo *)args->pInfo->pCreateInfo;
 +   const bool drm = info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
++   ((VkDeviceImageMemoryRequirements *)args->pInfo)->planeAspect =
++      vkr_image_host_aspect(info->format, drm, args->pInfo->planeAspect);
     char why[192] = "the device has no vkGetDeviceImageMemoryRequirements";
     if (VKR_MISSING(vk, GetDeviceImageMemoryRequirements) ||
 -       !vkr_image_device_info_ok(dev, (VkImageCreateInfo *)args->pInfo->pCreateInfo, why,
@@ -861,7 +876,7 @@ index 5dc9309..0c4871a 100644
        vkr_context_refuse(dispatch->data, false, "vkGetDeviceImageMemoryRequirements", "%s",
                           why);
        memset(&args->pMemoryRequirements->memoryRequirements, 0,
-@@ -959,6 +1115,7 @@ vkr_dispatch_vkGetDeviceImageMemoryRequirements(
+@@ -959,6 +1121,7 @@ vkr_dispatch_vkGetDeviceImageMemoryRequirements(
     vn_replace_vkGetDeviceImageMemoryRequirements_args_handle(args);
     vk->GetDeviceImageMemoryRequirements(args->device, args->pInfo,
                                          args->pMemoryRequirements);
@@ -1655,7 +1670,7 @@ index 5670491..b57703a 100644
  {
     const int32_t values[4] = { (int32_t)width, (int32_t)height, 4, (int32_t)fourcc };
 diff --git a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
-index 51626dc..ee99861 100644
+index 51626dc..59b4d31 100644
 --- a/src/vrend/vrend_renderer.c
 +++ b/src/vrend/vrend_renderer.c
 @@ -204,6 +204,9 @@ static void vrend_scanout_write_fb(struct vrend_context *ctx, struct vrend_sub_c
@@ -1668,7 +1683,17 @@ index 51626dc..ee99861 100644
  #endif
  
  /*
-@@ -227,6 +230,9 @@ void vrend_renderer_submit_begin(void)
+@@ -212,6 +215,9 @@ static void vrend_scanout_free(struct vrend_resource *res);
+  */
+ static inline void vrend_make_current_fenced(virgl_gl_context gl_context)
+ {
++#ifdef ENABLE_METAL
++   vrend_share_push(); /* what the context it leaves wrote, not flushed yet */
++#endif
+    vrend_renderer_scanout_fences_make();
+    vrend_clicbs->make_current(gl_context);
+ }
+@@ -227,6 +233,9 @@ void vrend_renderer_submit_begin(void)
  
  void vrend_renderer_submit_end(void)
  {
@@ -1678,7 +1703,7 @@ index 51626dc..ee99861 100644
     /* the submit's context is still current: fences after its scanout writes */
     vrend_renderer_scanout_fences_make();
  #ifdef __APPLE__
-@@ -238,6 +244,22 @@ void vrend_renderer_submit_end(void)
+@@ -238,6 +247,22 @@ void vrend_renderer_submit_end(void)
  #endif
  }
  
@@ -1701,7 +1726,7 @@ index 51626dc..ee99861 100644
  struct vrend_fence {
     /* When the sync thread is waiting on the fence and the main thread
      * destroys the context, ctx is set to NULL.  Otherwise, ctx is always
-@@ -6908,7 +6930,8 @@ static void vrend_draw_bind_vertex_binding(struct vrend_context *ctx,
+@@ -6908,7 +6933,8 @@ static void vrend_draw_bind_vertex_binding(struct vrend_context *ctx,
  static void vrend_resource_heap_refresh(struct vrend_sub_context *sub_ctx,
                                          struct vrend_resource *res)
  {
@@ -1711,7 +1736,7 @@ index 51626dc..ee99861 100644
        return;
     res->heap_serial = vrend_submit_serial;
  
-@@ -6967,6 +6990,82 @@ static void vrend_resource_heap_refresh(struct vrend_sub_context *sub_ctx,
+@@ -6967,6 +6993,82 @@ static void vrend_resource_heap_refresh(struct vrend_sub_context *sub_ctx,
        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack_buffer);
  }
  
@@ -1794,7 +1819,7 @@ index 51626dc..ee99861 100644
  #endif
  
  /* OmacVM (virgl-resource-logical-size.patch): a sampler the shader reads at its view's logical
-@@ -10245,6 +10344,12 @@ bool vrend_check_no_error_contained(struct vrend_context *ctx, const char *what)
+@@ -10245,6 +10347,12 @@ bool vrend_check_no_error_contained(struct vrend_context *ctx, const char *what)
     return true;
  }
  
@@ -1807,7 +1832,7 @@ index 51626dc..ee99861 100644
  const struct virgl_resource_pipe_callbacks *
  vrend_renderer_get_pipe_callbacks(void)
  {
-@@ -10253,6 +10358,9 @@ vrend_renderer_get_pipe_callbacks(void)
+@@ -10253,6 +10361,9 @@ vrend_renderer_get_pipe_callbacks(void)
        .attach_iov = vrend_pipe_resource_attach_iov,
        .detach_iov = vrend_pipe_resource_detach_iov,
        .export_fd = vrend_pipe_resource_export_fd,
@@ -1817,7 +1842,7 @@ index 51626dc..ee99861 100644
     };
  
     return &callbacks;
-@@ -11925,6 +12033,7 @@ static bool vrend_scanout_write(struct vrend_context *ctx, struct vrend_resource
+@@ -11925,6 +12036,7 @@ static bool vrend_scanout_write(struct vrend_context *ctx, struct vrend_resource
     struct vrend_scanout *s = res->scanout;
     bool moved = false;
  
@@ -1825,7 +1850,7 @@ index 51626dc..ee99861 100644
     if (!s)
        return false;
     s->gen++;
-@@ -11966,10 +12075,12 @@ static bool vrend_scanout_write(struct vrend_context *ctx, struct vrend_resource
+@@ -11966,10 +12078,12 @@ static bool vrend_scanout_write(struct vrend_context *ctx, struct vrend_resource
  /* Before a draw or clear into the bound framebuffer: its colour buffers are written. */
  static void vrend_scanout_write_fb(struct vrend_context *ctx, struct vrend_sub_context *sub_ctx)
  {
@@ -1839,7 +1864,7 @@ index 51626dc..ee99861 100644
        if (!surf || !surf->texture->scanout)
           continue;
        vrend_scanout_write(ctx, surf->texture);
-@@ -13367,6 +13478,9 @@ void vrend_renderer_resource_destroy(struct vrend_resource *res)
+@@ -13367,6 +13481,9 @@ void vrend_renderer_resource_destroy(struct vrend_resource *res)
     if (res->iosurface_rect)
        glDeleteTextures(1, &res->iosurface_rect);
     virgl_metal_iosurface_release(res->iosurface);
@@ -1849,7 +1874,7 @@ index 51626dc..ee99861 100644
     vrend_scanout_free(res);
  #endif
     free(res);
-@@ -14477,6 +14591,9 @@ static int vrend_renderer_transfer_send_iov(struct vrend_context *ctx,
+@@ -14477,6 +14594,9 @@ static int vrend_renderer_transfer_send_iov(struct vrend_context *ctx,
                                              const struct iovec *iov, int num_iovs,
                                              const struct vrend_transfer_info *info)
  {
@@ -1859,7 +1884,7 @@ index 51626dc..ee99861 100644
     if ((is_only_bit(res->storage_bits, VREND_STORAGE_GUEST_MEMORY) ||
         has_bit(res->storage_bits, VREND_STORAGE_HOST_SYSTEM_MEMORY)) && res->iov) {
        return vrend_copy_iovec(res->iov, res->num_iovs, info->box->x,
-@@ -15383,6 +15500,7 @@ void vrend_renderer_resource_copy_region(struct vrend_context *ctx,
+@@ -15383,6 +15503,7 @@ void vrend_renderer_resource_copy_region(struct vrend_context *ctx,
     vrend_video_ready(src_res);
     vrend_video_ready(dst_res);
  #ifdef ENABLE_METAL
@@ -1867,7 +1892,7 @@ index 51626dc..ee99861 100644
     vrend_scanout_write(ctx, dst_res);
  #endif
  
-@@ -15969,6 +16087,7 @@ void vrend_renderer_blit(struct vrend_context *ctx,
+@@ -15969,6 +16090,7 @@ void vrend_renderer_blit(struct vrend_context *ctx,
     vrend_video_ready(src_res);
     vrend_video_ready(dst_res);
  #ifdef ENABLE_METAL
@@ -1875,7 +1900,7 @@ index 51626dc..ee99861 100644
     vrend_scanout_write(ctx, dst_res);
  #endif
  
-@@ -18523,6 +18642,14 @@ void vrend_renderer_borrow_texture_for_scanout(struct pipe_resource *pres)
+@@ -18523,6 +18645,14 @@ void vrend_renderer_borrow_texture_for_scanout(struct pipe_resource *pres)
  #endif
     assert(tex->base.target == GL_TEXTURE_2D);
     assert(!util_format_is_depth_or_stencil(tex->base.base.format));
@@ -1890,7 +1915,7 @@ index 51626dc..ee99861 100644
  
     glBindTexture(GL_TEXTURE_2D, tex->base.gl_id);
  
-@@ -18568,6 +18695,14 @@ vrend_resource_iosurface_bind(struct vrend_resource *gr, enum virgl_formats form
+@@ -18568,6 +18698,14 @@ vrend_resource_iosurface_bind(struct vrend_resource *gr, enum virgl_formats form
     if (util_format_get_blocksize(format) == 4 && (glformat == GL_BGRA || glformat == GL_RGBA) &&
         (gltype == GL_UNSIGNED_BYTE || gltype == GL_UNSIGNED_INT_8_8_8_8_REV))
        mode = glformat == GL_RGBA ? 1 : 0;
@@ -1905,7 +1930,7 @@ index 51626dc..ee99861 100644
     else if (util_format_get_blocksize(format) == 8 && glformat == GL_RGBA && gltype == GL_HALF_FLOAT)
        mode = 2;
     else
-@@ -18592,6 +18727,104 @@ vrend_resource_iosurface_bind(struct vrend_resource *gr, enum virgl_formats form
+@@ -18592,6 +18730,104 @@ vrend_resource_iosurface_bind(struct vrend_resource *gr, enum virgl_formats form
     gr->iosurface_mode = mode;
  }
  

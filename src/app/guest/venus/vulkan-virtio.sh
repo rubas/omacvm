@@ -61,7 +61,7 @@ ldd_missing() {   # [LIB]
 current() {   # VERSION
   [[ -n $1 ]] && (( $(vercmp "$1" "$OURS") >= 0 )) || return 1
   ! old_name || return 1
-  [[ ! -e $LIB ]] || ! command -v ldd >/dev/null || ! ldd "$LIB" 2>/dev/null | grep -q 'not found'
+  ! ldd_missing
 }
 # Our build is due: no driver, an older one, or ours with libraries missing
 # (never over a newer distro Mesa: that is pacman's to fix).

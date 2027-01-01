@@ -168,14 +168,24 @@ static int transfers(void)
       .bind = VIRGL_BIND_SAMPLER_VIEW | VIRGL_BIND_RENDER_TARGET, .width = W, .height = H,
       .depth = 1, .array_size = 1,
    };
+   struct virgl_renderer_resource_create_args other = args;
+   other.handle = 2;
+   /* sub-context 1 copies resource 2 over the texture, and another one is current at the end */
+   uint32_t copy[] = {
+      VIRGL_CMD0(VIRGL_CCMD_CREATE_SUB_CTX, 0, 1), 1, VIRGL_CMD0(VIRGL_CCMD_SET_SUB_CTX, 0, 1), 1,
+      VIRGL_CMD0(VIRGL_CCMD_RESOURCE_COPY_REGION, 0, VIRGL_CMD_RESOURCE_COPY_REGION_SIZE),
+      1, 0, 0, 0, 0, 2, 0, 0, 0, 0, W, H, 1, VIRGL_CMD0(VIRGL_CCMD_SET_SUB_CTX, 0, 1), 0,
+   };
    struct virgl_resource_share share;
    cgl_renderer_callbacks.create_gl_context = shared_context;
    if (virgl_renderer_init(&cookie, 0, &cgl_renderer_callbacks) ||
-       virgl_renderer_context_create(1, 4, "test") || virgl_renderer_resource_create(&args, NULL, 0)) {
+       virgl_renderer_context_create(1, 4, "test") || virgl_renderer_resource_create(&args, NULL, 0) ||
+       virgl_renderer_resource_create(&other, NULL, 0)) {
       printf("FAIL: no renderer\n");
       return 1;
    }
    virgl_renderer_ctx_attach_resource(1, 1);
+   virgl_renderer_ctx_attach_resource(1, 2);
    uint64_t memory;
    uint8_t *base = virgl_resource_share(virgl_resource_lookup(1), &share)
                       ? virgl_metal_iosurface_memory(share.iosurface, &memory) : NULL;
@@ -208,6 +218,13 @@ static int transfers(void)
       virgl_renderer_transfer_write_iov(1, ctx, 0, W * 4, 0, &box, (20 * W + 10) * 4, &from, 1);
       compare(ctx ? "a part uploaded by a context" : "a part uploaded", base, share.stride, pictures[1],
               pictures[0], W, H);
+      from.iov_base = pictures[1 + ctx];
+      virgl_renderer_transfer_write_iov(2, 0, 0, W * 4, 0, &all, 0, &from, 1);
+      if (virgl_renderer_submit_cmd(copy, 1, sizeof(copy) / 4)) {
+         printf("FAIL: the submit\n");
+         failures++;
+      }
+      compare("a submit's copy", base, share.stride, pictures[1 + ctx], NULL, W, H);
    }
    virgl_resource_share_release(&share);
    virgl_renderer_cleanup(&cookie);
