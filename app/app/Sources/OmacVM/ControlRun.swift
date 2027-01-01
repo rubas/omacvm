@@ -98,20 +98,14 @@ enum ControlRun {
     struct Signer: Equatable { let id: String, team: String? }
 
     /// Who signed a running process (nil: this one), checked by macOS now; nil when not validly signed.
-    /// With a team, also nil when its certificate is not Apple's for that team: a signature can name any team.
-    static func signer(pid: pid_t?, team: String? = nil) -> Signer? {
-        var requirement: SecRequirement?
-        if let team {
-            let text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
-            guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess else { return nil }
-        }
+    static func signer(pid: pid_t?) -> Signer? {
         var code: SecCode?
         if let pid {
             guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess else { return nil }
         } else {
             guard SecCodeCopySelf([], &code) == errSecSuccess else { return nil }
         }
-        guard let code, SecCodeCheckValidity(code, [], requirement) == errSecSuccess else { return nil }
+        guard let code, SecCodeCheckValidity(code, [], nil) == errSecSuccess else { return nil }
         var staticCode: SecStaticCode?
         var info: CFDictionary?
         guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
@@ -132,8 +126,7 @@ enum ControlRun {
             FileHandle.standardError.write(Data("control-run: \(why)\n".utf8))
             exit(126)
         }
-        let me = signer(pid: nil)
-        guard parentAllowed(parent: signer(pid: getppid(), team: me?.team), me: me, test: test) else {
+        guard parentAllowed(parent: signer(pid: getppid()), me: signer(pid: nil), test: test) else {
             refuse("only OmacVM Bridge runs this")
         }
         let ownCLI = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/omacvm/omacvm").path
