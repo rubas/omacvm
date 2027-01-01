@@ -26,6 +26,11 @@ ptr=/run/omacvm/mac-pointer.env
 install -d -m755 /run/omacvm
 python3 -I /usr/local/lib/omacvm/omacvm-smbios > "$out.tmp"
 chmod 644 "$out.tmp"; mv "$out.tmp" "$out"
+# The camera housing for Omarchy's own bar.
+cutouts=/usr/share/omarchy-platform/display-cutouts.json
+install -d -m755 /usr/share/omarchy-platform
+/usr/local/lib/omacvm/omacvm-display-cutouts "$out" > "$cutouts.tmp"
+chmod 644 "$cutouts.tmp"; mv "$cutouts.tmp" "$cutouts"
 rm -f "$ptr"
 if grep -qx 'OMACVM_HWCURSOR=1' "$out" &&
    env=$(/usr/local/lib/omacvm/aquamarine/omacvm-aquamarine-build --env 2>/dev/null); then

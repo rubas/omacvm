@@ -44,6 +44,7 @@ install -m755 omacvm-display-sync omacvm-app-host omacvm-clipboard omacvm-displa
 # What the Mac tells the VM at start (SMBIOS strings), for omacvm-app-host and
 # the virtio-gpu driver's loader.
 install -Dm755 omacvm-smbios /usr/local/lib/omacvm/omacvm-smbios
+install -Dm755 omacvm-display-cutouts /usr/local/lib/omacvm/omacvm-display-cutouts
 # OmacVM's virtio-gpu driver (Linux 7.4's damage fix on older kernels, the
 # 10-bit formats, the cursor plane option), built now and by a pacman
 # hook for new kernels (as a user id of its own, from kernel.org; a kernel

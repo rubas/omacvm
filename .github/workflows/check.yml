@@ -765,6 +765,7 @@ jobs:
         run: |
           python3 src/app/guest/tests/test_omacvm_displays.py
           python3 src/app/guest/tests/test_idle_waits.py
+          python3 src/app/guest/tests/test_display_cutouts.py
           python3 src/app/guest/tests/test_monitor_widget.py
           python3 src/omanotch/guest/tests/test_display_panel.py
           python3 src/camera/guest/tests/test_frames.py
