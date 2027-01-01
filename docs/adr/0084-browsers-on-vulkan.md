@@ -44,12 +44,19 @@ Option 2.
   format, the size and the row pitch. Only textures a Venus context attaches pay
   for it.
 - vrend copies the texture into the IOSurface at the end of a submit or an upload
-  that wrote it, before the guest's fence. It copies the other way before it
-  reads the texture. Both copies run on the GPU and keep every byte.
+  that wrote it. It waits for that copy on the CPU, because a fence that Apple's
+  OpenGL makes in another context signals before the copy is done (20 % of 200
+  uploads read the old picture, 2027-01-01). It copies the other way before it reads
+  the texture. Both copies run on the GPU and keep every byte.
 - `mesa-kosmickrisp-linear-attachments.patch`: KosmicKrisp draws into linear
-  images (Mesa !44990, still in review).
+  images (Mesa !44990, still in review). Ours also makes the input attachment views of
+  an image that has only the input usage.
 - A decoded picture is one image with two planes in two buffers. ANGLE binds them
   one by one, and vkr makes the image `DISJOINT` for that.
+- When the Mac's driver loses a device, `virgl-venus-device-lost-backoff.patch` lets
+  the VM make new ones at once the first two times in 30 minutes. It used to hold them
+  for 10 seconds from the first. Chrome asks again at once, and without an answer it
+  draws on the CPU until it is closed.
 - The feature `browser-vulkan` puts two switches into the flags files of Chrome,
   Chromium and Brave. A unit checks before each desktop start that the app shares
   pictures (`omacvm.vkbrowser=1`) and that the VM has a Venus driver, and takes

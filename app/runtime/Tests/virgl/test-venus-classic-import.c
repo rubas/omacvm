@@ -4,12 +4,20 @@
  * sizes: vrend_blitter_unstride must write exactly the picture's bytes (the padding of a
  * row and what follows the picture stay) whatever state the guest left on its texture,
  * and vrend_blitter_restride must bring them back. vrend_blitter.c is compiled into this
- * test for its static functions. On the Mac's OpenGL (the GPU: Apple's software renderer
- * cannot sample an IOSurface RECTANGLE texture), no window, no Venus. */
+ * test for its static functions. Then the whole path of a transfer outside a submit, through
+ * the renderer's API: an upload is in the IOSurface when it returns, and a readback or a
+ * partial upload takes what Venus drew just before. On the Mac's OpenGL (the GPU: Apple's
+ * software renderer cannot sample an IOSurface RECTANGLE texture), no window, no Venus. */
 #include "vrend/vrend_blitter.c"
+#include "virglrenderer.h"
+#include "virgl_hw.h"
+#include "virgl_resource.h"
+#define CGL_CONTEXT_RENDERER_CALLBACKS
 #include "cgl-context.h"
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include "vrend/vrend_metal.h"
 
@@ -83,7 +91,8 @@ static void round_trip(void *guest, const struct kind *k, unsigned w, unsigned h
    /* as a guest's view leaves it, with the mipmap filter a new texture has */
    static const GLint swizzle[] = { GL_ZERO, GL_ONE, GL_ALPHA, GL_RED };
    glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
-   ok = ok && vrend_blitter_unstride(guest, src, w, h, rect, ROW, stride, k->mode, true);
+   ok = ok && vrend_blitter_unstride(src, w, h, rect, ROW, stride, k->mode);
+   vrend_blitter_unstride_finish(guest);
    GLint after[4];
    glBindTexture(GL_TEXTURE_2D, src);
    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, after);
@@ -119,8 +128,99 @@ static void round_trip(void *guest, const struct kind *k, unsigned w, unsigned h
    free(back);
 }
 
-int main(void)
+/* the picture in the IOSurface against want, but for the box at 10,20 of 30x40 pixels, which
+ * has the bytes of inside */
+static void compare(const char *what, const uint8_t *base, uint32_t stride, const uint8_t *want,
+                    const uint8_t *inside, unsigned w, unsigned h)
 {
+   size_t wrong = 0;
+   for (unsigned y = 0; y < h; y++)
+      for (unsigned x = 0; x < w; x++) {
+         const bool box = inside && x >= 10 && x < 40 && y >= 20 && y < 60;
+         wrong += memcmp(base + (size_t)y * stride + x * 4, (box ? inside : want) + ((size_t)y * w + x) * 4,
+                         4) != 0;
+      }
+   if (wrong) {
+      printf("FAIL: %s: %zu pixels wrong\n", what, wrong);
+      failures++;
+   }
+}
+
+/* as QEMU's: every context shares, the renderer's own one too */
+static virgl_renderer_gl_context shared_context(void *cookie, int scanout,
+                                                struct virgl_renderer_gl_ctx_param *param)
+{
+   (void)cookie, (void)scanout, (void)param;
+   return cgl_core_context(cgl_main_ctx);
+}
+
+static int transfers(void)
+{
+   enum { W = 300, H = 200, SIZE = W * H * 4 };
+   static int cookie;
+   static uint8_t pictures[3][SIZE], back[SIZE];
+   if (!cgl_init_renderer_main()) {
+      printf("SKIP: no CGL core profile context\n");
+      return 0;
+   }
+   struct virgl_renderer_resource_create_args args = {
+      .handle = 1, .target = PIPE_TEXTURE_2D, .format = VIRGL_FORMAT_B8G8R8A8_UNORM,
+      .bind = VIRGL_BIND_SAMPLER_VIEW | VIRGL_BIND_RENDER_TARGET, .width = W, .height = H,
+      .depth = 1, .array_size = 1,
+   };
+   struct virgl_resource_share share;
+   cgl_renderer_callbacks.create_gl_context = shared_context;
+   if (virgl_renderer_init(&cookie, 0, &cgl_renderer_callbacks) ||
+       virgl_renderer_context_create(1, 4, "test") || virgl_renderer_resource_create(&args, NULL, 0)) {
+      printf("FAIL: no renderer\n");
+      return 1;
+   }
+   virgl_renderer_ctx_attach_resource(1, 1);
+   uint64_t memory;
+   uint8_t *base = virgl_resource_share(virgl_resource_lookup(1), &share)
+                      ? virgl_metal_iosurface_memory(share.iosurface, &memory) : NULL;
+   if (!base) {
+      printf("FAIL: the texture is not shared\n");
+      return 1;
+   }
+   for (unsigned p = 0; p < 3; p++)
+      for (size_t i = 0; i < SIZE; i++)
+         pictures[p][i] = (uint8_t)(i * (31 + p * 6) + i / 1200 * 7 + p);
+
+   struct virgl_box all = { 0, 0, 0, W, H, 1 }, box = { 10, 20, 0, 30, 40, 1 };
+   struct iovec to = { back, SIZE };
+   /* by vrend's own context and by a guest's, often enough to catch a copy nobody waits for */
+   for (unsigned n = 0; n < 100 && !failures; n++) {
+      const uint32_t ctx = n & 1;
+      struct iovec from = { pictures[0], SIZE };
+      virgl_renderer_transfer_write_iov(1, ctx, 0, W * 4, 0, &all, 0, &from, 1);
+      compare(ctx ? "an upload of a context" : "an upload", base, share.stride, pictures[0], NULL, W, H);
+      /* Venus draws twice, each picture read at once */
+      for (unsigned p = 1; p < 3; p++) {
+         for (unsigned y = 0; y < H; y++)
+            memcpy(base + (size_t)y * share.stride, pictures[p] + y * W * 4, W * 4);
+         virgl_renderer_transfer_read_iov(1, ctx, 0, W * 4, 0, &all, 0, &to, 1);
+         compare(ctx ? "a readback of a context" : "a readback", back, W * 4, pictures[p], NULL, W, H);
+      }
+      /* and again before an upload of a part */
+      for (unsigned y = 0; y < H; y++)
+         memcpy(base + (size_t)y * share.stride, pictures[1] + y * W * 4, W * 4);
+      virgl_renderer_transfer_write_iov(1, ctx, 0, W * 4, 0, &box, (20 * W + 10) * 4, &from, 1);
+      compare(ctx ? "a part uploaded by a context" : "a part uploaded", base, share.stride, pictures[1],
+              pictures[0], W, H);
+   }
+   virgl_resource_share_release(&share);
+   virgl_renderer_cleanup(&cookie);
+   if (!failures)
+      printf("PASS: transfers outside a submit see and leave Venus's picture\n");
+   return failures != 0;
+}
+
+int main(int argc, char **argv)
+{
+   if (argc > 1)
+      return transfers();
+
    void *main_ctx = cgl_core_context(NULL);
    void *guest = main_ctx ? cgl_core_context(main_ctx) : NULL;
    void *blitter = main_ctx ? cgl_core_context(main_ctx) : NULL;
@@ -144,5 +244,14 @@ int main(void)
    if (!failures)
       printf("PASS: GL textures and the memory Venus imports hold the same bytes (%zu cases)\n",
              ARRAY_SIZE(kinds) * ARRAY_SIZE(sizes));
-   return failures != 0;
+   /* the renderer in a process of its own: this one has the blitter's state above */
+   fflush(stdout);
+   const pid_t pid = fork();
+   if (!pid) {
+      execl(argv[0], argv[0], "transfers", (char *)NULL);
+      _exit(127);
+   }
+   int status = 1;
+   waitpid(pid, &status, 0);
+   return failures != 0 || status != 0;
 }

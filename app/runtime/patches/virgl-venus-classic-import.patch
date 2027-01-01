@@ -9,17 +9,22 @@ imports the IOSurface's pages as the image's memory
 IOSurface at the end of a submit or upload that wrote the texture, before the
 guest's fence, and into the texture before vrend reads it (ADR 0047's
 re-stride). No copy on the CPU, and none for a texture no Venus context has.
-8-bit BGRA, RGBA, R and RG and 16-bit R and RG.
+8-bit BGRA, RGBA, R and RG and 16-bit R and RG. A transfer outside a submit
+counts as a submit of its own.
 vkr takes such memory only for a 2D linear image with one level, layer and
 sample that it is dedicated to, whose texels, size and row pitch fit the
 texture's. The image's planes may come one by one (NV12 and P010 pictures): ANGLE
 binds them as MEMORY_PLANE_n without VK_IMAGE_CREATE_DISJOINT_BIT, so vkr makes
 such an image DISJOINT and answers for all planes together when asked. The
 IOSurface counts against the guest's GPU memory budget once, and lives until the
-texture, the resource and the memory are gone.
-Two answers change for the guest. A format's LINEAR modifier has one plane for
-each of the format's, and a dma-buf of such an image is importable (the driver
-was asked about a Metal texture and said no). VK_KHR_incremental_present, which
+texture, the resource, the memory and the images bound to it are gone: a guest may
+free the memory first, and a host image copy reads the pages on the CPU. It goes to
+the Venus context's worker by a number, so none is lost when the worker ends before
+it reads the message.
+Three answers change for the guest. A format's LINEAR modifier has one plane for
+each of the format's, a dma-buf of such an image is importable (the driver was asked
+about a Metal texture and said no), and the image asks for dedicated memory (Zink
+looks there). VK_KHR_incremental_present, which
 the guest's Mesa passes on when an app enables it without a swapchain, does not
 go to the driver.
 Also: vkGetImageMemoryRequirements of an image whose planes are bound one by one
@@ -29,45 +34,47 @@ the buffers it shows and the video frames it samples are the guest's GL buffers,
 which Vulkan could not import, so Chrome started without the GPU.
 Upstream: not sent. virglrenderer !1750 (open) emulates external memory between
 Venus contexts, not with vrend.
-Tests: test-venus-classic-import.c (both copies, every byte),
+Tests: test-venus-classic-import.c (both copies, every byte, and transfers),
 test-venus-robust.c (s- and p- cases: sizes, formats, pitches, planes that do
-not fit). VM: ADR 0084.
+not fit, memory freed before its image). VM: ADR 0084.
 
 diff --git a/server/render_context.c b/server/render_context.c
-index fa5c1fb..f5d095b 100644
+index fa5c1fb..6684d23 100644
 --- a/server/render_context.c
 +++ b/server/render_context.c
-@@ -86,6 +86,13 @@ render_context_dispatch_import_resource(struct render_context *ctx,
+@@ -86,6 +86,14 @@ render_context_dispatch_import_resource(struct render_context *ctx,
                                          const int *fds,
                                          int fd_count)
  {
-+   /* OmacVM (virgl-venus-classic-import.patch): pointers of this process */
++   /* OmacVM (virgl-venus-classic-import.patch) */
 +   if (request->import_resource.fd_type == VIRGL_RESOURCE_IOSURFACE) {
++      struct virgl_resource_share share;
 +      return ctx->in_process && !fd_count &&
-+             render_state_import_share(ctx->ctx_id, request->import_resource.res_id,
-+                                       &request->import_resource.share);
++             virgl_resource_share_take(request->import_resource.share, &share) &&
++             render_state_import_share(ctx->ctx_id, request->import_resource.res_id, &share);
 +   }
 +
     if (fd_count != 1) {
        render_log("failed to attach resource with fd_count %d", fd_count);
        return false;
 diff --git a/server/render_protocol.h b/server/render_protocol.h
-index 6c6aef6..7fb9f82 100644
+index 6c6aef6..84539ff 100644
 --- a/server/render_protocol.h
 +++ b/server/render_protocol.h
-@@ -169,7 +169,9 @@ struct render_context_op_import_resource_request {
+@@ -169,7 +169,10 @@ struct render_context_op_import_resource_request {
     uint32_t res_id;
     enum virgl_resource_fd_type fd_type;
     uint64_t size;
 -   /* followed by 1 fd */
-+   /* OmacVM: in-process server only: for VIRGL_RESOURCE_IOSURFACE, with its references */
-+   struct virgl_resource_share share;
++   /* OmacVM: in-process server only: for VIRGL_RESOURCE_IOSURFACE, the number of the share
++    * (virgl_resource_share_take) */
++   uint64_t share;
 +   /* followed by 1 fd, for VIRGL_RESOURCE_IOSURFACE none */
  };
  
  /* Free a blob resource from the context
 diff --git a/server/render_state.c b/server/render_state.c
-index 359e437..5897636 100644
+index 359e437..8b5986a 100644
 --- a/server/render_state.c
 +++ b/server/render_state.c
 @@ -247,6 +247,15 @@ render_state_import_resource(uint32_t ctx_id,
@@ -77,7 +84,7 @@ index 359e437..5897636 100644
 +bool
 +render_state_import_share(uint32_t ctx_id,
 +                          uint32_t res_id,
-+                          const struct virgl_resource_share *share)
++                          struct virgl_resource_share *share)
 +{
 +   SCOPE_LOCK_RENDERER();
 +   return vkr_renderer_import_share(ctx_id, res_id, share);
@@ -87,7 +94,7 @@ index 359e437..5897636 100644
  render_state_destroy_resource(uint32_t ctx_id, uint32_t res_id)
  {
 diff --git a/server/render_state.h b/server/render_state.h
-index daf48db..c127357 100644
+index daf48db..441c8dd 100644
 --- a/server/render_state.h
 +++ b/server/render_state.h
 @@ -52,6 +52,12 @@ render_state_import_resource(uint32_t ctx_id,
@@ -98,50 +105,48 @@ index daf48db..c127357 100644
 +bool
 +render_state_import_share(uint32_t ctx_id,
 +                          uint32_t res_id,
-+                          const struct virgl_resource_share *share);
++                          struct virgl_resource_share *share);
 +
  void
  render_state_destroy_resource(uint32_t ctx_id, uint32_t res_id);
  
 diff --git a/src/proxy/proxy_context.c b/src/proxy/proxy_context.c
-index 7c7d805..d3b50ad 100644
+index 7c7d805..45f7511 100644
 --- a/src/proxy/proxy_context.c
 +++ b/src/proxy/proxy_context.c
-@@ -9,6 +9,9 @@
- #include <poll.h>
- #include <sys/mman.h>
- #include <unistd.h>
-+#ifdef __APPLE__
-+#include <CoreFoundation/CoreFoundation.h>
-+#endif
- 
- #include "server/render_protocol.h"
- #include "util/anon_file.h"
-@@ -511,6 +514,24 @@ proxy_context_attach_resource(struct virgl_context *base, struct virgl_resource
+@@ -511,6 +511,23 @@ proxy_context_attach_resource(struct virgl_context *base, struct virgl_resource
     uint64_t res_size = res->map_size;
     bool close_res_fd = false;
     if (res_fd_type == VIRGL_RESOURCE_FD_INVALID) {
 +      /* OmacVM (virgl-venus-classic-import.patch): a GL texture, as an IOSurface */
-+      struct render_context_op_import_resource_request shared = {
-+         .header.op = RENDER_CONTEXT_OP_IMPORT_RESOURCE,
-+         .res_id = res_id,
-+         .fd_type = VIRGL_RESOURCE_IOSURFACE,
-+      };
-+      if (virgl_resource_share(res, &shared.share)) {
-+         shared.size = shared.share.size;
-+         if (proxy_socket_send_request(&ctx->socket, &shared, sizeof(shared))) {
++      struct virgl_resource_share share;
++      if (virgl_resource_share(res, &share)) {
++         const struct render_context_op_import_resource_request shared = {
++            .header.op = RENDER_CONTEXT_OP_IMPORT_RESOURCE,
++            .res_id = res_id,
++            .fd_type = VIRGL_RESOURCE_IOSURFACE,
++            .size = share.size,
++            .share = virgl_resource_share_park(ctx, &share),
++         };
++         if (shared.share && proxy_socket_send_request(&ctx->socket, &shared, sizeof(shared)))
 +            proxy_context_resource_add(ctx, res_id);
-+         } else {
++         else
 +            proxy_log("failed to attach res %d", res_id);
-+            CFRelease(shared.share.iosurface);
-+            virgl_gpu_charge_unref(shared.share.charge);
-+         }
 +         return;
 +      }
 +
        /* importable pipe resouce can only export as dma-buf */
        res_fd_type = virgl_resource_export_fd(res, &res_fd);
        if (res_fd_type != VIRGL_RESOURCE_FD_DMABUF) {
+@@ -557,6 +574,8 @@ proxy_context_destroy(struct virgl_context *base)
+    /* ask the server process to terminate the context process */
+    if (!proxy_client_destroy_context(ctx->client, ctx->base.ctx_id))
+       proxy_log("failed to destroy ctx %d", ctx->base.ctx_id);
++   /* OmacVM (virgl-venus-classic-import.patch): what its worker did not take */
++   virgl_resource_share_drop(ctx);
+ 
+    if (ctx->sync_thread.fence_eventfd >= 0) {
+       if (ctx->sync_thread.created) {
 diff --git a/src/venus/vkr_context.c b/src/venus/vkr_context.c
 index 1c7f689..e56472b 100644
 --- a/src/venus/vkr_context.c
@@ -249,8 +254,30 @@ index 43f9bd3..52e5ec4 100644
        /* OmacVM (virgl-venus-command-limits.patch): hidden from the guest */
        if (!strcmp(args->pCreateInfo->ppEnabledExtensionNames[i],
                    VK_EXT_NESTED_COMMAND_BUFFER_EXTENSION_NAME))
+diff --git a/src/venus/vkr_device.h b/src/venus/vkr_device.h
+index 3edbf96..edbabd6 100644
+--- a/src/venus/vkr_device.h
++++ b/src/venus/vkr_device.h
+@@ -76,10 +76,14 @@ bool
+ vkr_iosurface_windows_wanted(void);
+ 
+ /* OmacVM (ADR 0047): takes over one reference on a CoreFoundation object (an IOSurface
+- * whose pages were Vulkan memory) and drops it once every queue of dev has finished the
+- * work submitted before this call, so the GPU never touches freed pages. */
++ * whose pages were Vulkan memory) and on its charge and drops them once every queue of dev
++ * has finished the work submitted before this call, so the GPU never touches freed pages and
++ * the budget counts them that long (a queue can wait for a semaphore for ever). At once in
++ * the device's teardown, which waited for the queues. */
+ void
+-vkr_device_release_after_queues(struct vkr_device *dev, void *cf_object);
++vkr_device_release_after_queues(struct vkr_device *dev,
++                                void *cf_object,
++                                struct virgl_gpu_charge *charge);
+ 
+ static inline bool
+ vkr_device_should_track_object(const struct vkr_object *obj)
 diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
-index ac6a956..b6ebda8 100644
+index ac6a956..fc6c73b 100644
 --- a/src/venus/vkr_device_memory.c
 +++ b/src/venus/vkr_device_memory.c
 @@ -10,6 +10,8 @@
@@ -464,7 +491,30 @@ index ac6a956..b6ebda8 100644
     if (!atomic_exchange(&told_yes, true))
        vkr_log("Vulkan window buffers are IOSurfaces (first: %" PRIu64 " KB)", size >> 10);
     return true;
-@@ -632,6 +747,15 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+@@ -526,17 +641,18 @@ vkr_device_memory_free(struct vkr_device *dev, struct vkr_device_memory *mem, bo
+    /* the IOSurface's pages outlive the Vulkan memory made of them until the GPU is done
+     * with what the guest submitted before this */
+    void *iosurface = mem->iosurface;
++   struct virgl_gpu_charge *charge = mem->charge;
+    mem->iosurface = NULL;
++   if (iosurface)
++      mem->charge = NULL;
+ #endif
+    vkr_device_memory_release(mem);
+    if (destroy_vk)
+       dev->proc_table.FreeMemory(dev->base.handle.device, mem->base.handle.device_memory, NULL);
+    vkr_dedicated_memory_freed(dev, d, destroy_vk);
+ #ifdef __APPLE__
+-   if (iosurface && destroy_vk && !dev->teardown)
+-      vkr_device_release_after_queues(dev, iosurface);
+-   else if (iosurface)
+-      CFRelease(iosurface);
++   if (iosurface)
++      vkr_device_release_after_queues(dev, iosurface, charge);
+ #endif
+ }
+ 
+@@ -632,6 +748,15 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
        alloc_info, VK_STRUCTURE_TYPE_IMPORT_MEMORY_RESOURCE_INFO_MESA);
     if (prev_of_res_info) {
        res_info = (VkImportMemoryResourceInfoMESA *)prev_of_res_info->pNext;
@@ -480,7 +530,7 @@ index ac6a956..b6ebda8 100644
        if (!vkr_get_fd_info_from_resource_info(ctx, res_info, &local_import_info)) {
           if (!vkr_get_metal_info_from_resource_info(ctx, res_info, &local_metal_import_info)) {
              args->ret = VK_ERROR_INVALID_EXTERNAL_HANDLE;
-@@ -955,6 +1079,12 @@ vkr_dispatch_vkGetMemoryResourcePropertiesMESA(
+@@ -955,6 +1080,12 @@ vkr_dispatch_vkGetMemoryResourcePropertiesMESA(
        if (args->ret != VK_SUCCESS)
           return;
        memoryTypeBits = mem_metal_props.memoryTypeBits;
@@ -494,10 +544,21 @@ index ac6a956..b6ebda8 100644
        args->ret = VK_ERROR_INVALID_EXTERNAL_HANDLE;
        return;
 diff --git a/src/venus/vkr_image.c b/src/venus/vkr_image.c
-index 5dc9309..3a34b14 100644
+index 5dc9309..f43190a 100644
 --- a/src/venus/vkr_image.c
 +++ b/src/venus/vkr_image.c
-@@ -30,7 +30,10 @@ vkr_image_fix_create_info(struct vkr_device *dev,
+@@ -12,6 +12,10 @@
+ #include "vkr_image_gen.h"
+ #include "vkr_physical_device.h"
+ 
++#ifdef __APPLE__
++#include <CoreFoundation/CoreFoundation.h>
++#endif
++
+ /* OmacVM (virgl-venus-image-limits.patch): every VkImageCreateFlagBits and
+  * VkImageUsageFlagBits bit venus-protocol/vulkan_core.h names (header 334) */
+ #define VKR_IMAGE_CREATE_FLAGS_KNOWN 0x0017ffffu
+@@ -30,7 +34,10 @@ vkr_image_fix_create_info(struct vkr_device *dev,
        if ((ext_create_info->handleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) != 0) {
           ext_create_info->handleTypes &= ~VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
           /* add in supported handles */
@@ -509,7 +570,7 @@ index 5dc9309..3a34b14 100644
              ext_create_info->handleTypes |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLTEXTURE_BIT_EXT;
           }
        }
-@@ -253,6 +256,51 @@ vkr_image_subresource_ok(VkFormat format,
+@@ -253,6 +260,70 @@ vkr_image_subresource_ok(VkFormat format,
     return true;
  }
  
@@ -542,26 +603,80 @@ index 5dc9309..3a34b14 100644
 +   }
 +}
 +
-+/* OmacVM (virgl-venus-classic-import.patch): MEMORY_PLANE_n in a bind as PLANE_n */
++/* OmacVM (virgl-venus-classic-import.patch): what the host calls an aspect of the image:
++ * PLANE_n for MEMORY_PLANE_n of one whose planes the guest imports one by one */
++static VkImageAspectFlags
++vkr_image_host_aspect(const struct vkr_image *image, VkImageAspectFlags aspect)
++{
++   for (uint32_t i = 0; image && image->drm_planes && i < image->plane_count; i++) {
++      if (aspect == VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT << i)
++         return VK_IMAGE_ASPECT_PLANE_0_BIT << i;
++   }
++   return aspect;
++}
++
 +static void
 +vkr_image_bind_name_plane(const struct vkr_image *image, const VkBindImageMemoryInfo *bind)
 +{
 +   VkBindImagePlaneMemoryInfo *plane =
 +      vkr_find_struct(bind->pNext, VK_STRUCTURE_TYPE_BIND_IMAGE_PLANE_MEMORY_INFO);
-+   if (!image || !image->drm_planes || !plane)
-+      return;
-+   if (plane->planeAspect == VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT)
-+      plane->planeAspect = VK_IMAGE_ASPECT_PLANE_0_BIT;
-+   else if (plane->planeAspect == VK_IMAGE_ASPECT_MEMORY_PLANE_1_BIT_EXT)
-+      plane->planeAspect = VK_IMAGE_ASPECT_PLANE_1_BIT;
-+   else if (plane->planeAspect == VK_IMAGE_ASPECT_MEMORY_PLANE_2_BIT_EXT)
-+      plane->planeAspect = VK_IMAGE_ASPECT_PLANE_2_BIT;
++   if (plane)
++      plane->planeAspect = vkr_image_host_aspect(image, plane->planeAspect);
++}
++
++/* OmacVM (virgl-venus-classic-import.patch): what the format query says of such an image's
++ * dma-buf (DEDICATED_ONLY), for a guest that asks here (Zink) */
++static void
++vkr_image_dedicated_requirements(const struct vkr_image *image, VkMemoryRequirements2 *req)
++{
++   VkMemoryDedicatedRequirements *dedicated =
++      vkr_find_struct(req->pNext, VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS);
++   if (dedicated && image->drm_linear &&
++       vkr_physical_device_dma_buf_is_host(image->device->physical_device)) {
++      dedicated->prefersDedicatedAllocation = VK_TRUE;
++      dedicated->requiresDedicatedAllocation = VK_TRUE;
++   }
 +}
 +
  /* OmacVM (virgl-venus-image-limits.patch): what the host image was made with, and the
   * host's memory requirements of each plane bound on its own (one query each) */
  static void
-@@ -397,12 +445,15 @@ vkr_dispatch_vkCreateImage(struct vn_dispatch_context *dispatch,
+@@ -326,6 +397,10 @@ vkr_image_bind_ok(const struct vkr_image *image,
+       return false;
+    }
+    const uint32_t plane = plane_info ? vkr_image_plane_index(plane_info->planeAspect) : 0;
++   if (plane < ARRAY_SIZE(image->iosurfaces) && image->iosurfaces[plane]) {
++      snprintf(why, why_size, "a plane bound already (VUID-VkBindImageMemoryInfo-image-07460)");
++      return false;
++   }
+    /* plane info only for a DISJOINT image, needed with 2+ memory planes; a one-plane
+     * DISJOINT|ALIAS image (VUID 01577) binds with PLANE_0 or without. memory[] is per plane. */
+    const bool disjoint = image->flags & VK_IMAGE_CREATE_DISJOINT_BIT;
+@@ -354,6 +429,23 @@ vkr_image_hold_alias_memory(struct vkr_image *image, struct vkr_device_memory *m
+    image->alias_memory = mem;
+ }
+ 
++/* OmacVM (virgl-venus-classic-import.patch): after vkr_image_bind_ok */
++static void
++vkr_image_keep_iosurface(struct vkr_image *image,
++                         const struct vkr_device_memory *mem,
++                         const void *next)
++{
++#ifdef __APPLE__
++   if (!mem->iosurface)
++      return;
++   const VkBindImagePlaneMemoryInfo *plane_info =
++      vkr_find_struct(next, VK_STRUCTURE_TYPE_BIND_IMAGE_PLANE_MEMORY_INFO);
++   const uint32_t plane = plane_info ? vkr_image_plane_index(plane_info->planeAspect) : 0;
++   image->iosurfaces[plane] = (void *)CFRetain(mem->iosurface);
++   image->charges[plane] = virgl_gpu_charge_ref(mem->charge);
++#endif
++}
++
+ /* OmacVM (virgl-venus-image-limits.patch): a create info a vkGetDeviceImage* query
+  * takes, changed as vkCreateImage changes it (the same order: dma-buf handles, then the
+  * emulated LINEAR modifier, then the check), so the driver judges what it would make */
+@@ -397,12 +489,15 @@ vkr_dispatch_vkCreateImage(struct vn_dispatch_context *dispatch,
        vkr_image_fix_create_info(dev, (VkImageCreateInfo *)args->pCreateInfo);
     }
  
@@ -577,7 +692,7 @@ index 5dc9309..3a34b14 100644
  
     /* OmacVM: a description the driver would end QEMU on is not made. The error is the
      * one the format query gives for it (not in vkCreateImage's list in the spec, but
-@@ -437,8 +488,10 @@ vkr_dispatch_vkCreateImage(struct vn_dispatch_context *dispatch,
+@@ -437,8 +532,10 @@ vkr_dispatch_vkCreateImage(struct vn_dispatch_context *dispatch,
  
     const VkImageCreateInfo info = *args->pCreateInfo;
     struct vkr_image *image = vkr_image_create_and_add(dispatch->data, args);
@@ -589,7 +704,7 @@ index 5dc9309..3a34b14 100644
  }
  
  static void
-@@ -469,12 +522,26 @@ vkr_dispatch_vkDestroyImage(struct vn_dispatch_context *dispatch,
+@@ -469,12 +566,26 @@ vkr_dispatch_vkDestroyImage(struct vn_dispatch_context *dispatch,
  
  static void
  vkr_dispatch_vkGetImageMemoryRequirements(
@@ -617,7 +732,7 @@ index 5dc9309..3a34b14 100644
     vn_replace_vkGetImageMemoryRequirements_args_handle(args);
     vk->GetImageMemoryRequirements(args->device, args->image, args->pMemoryRequirements);
  }
-@@ -499,8 +566,9 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
+@@ -499,8 +610,9 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
               sizeof(args->pMemoryRequirements->memoryRequirements));
        return;
     }
@@ -628,10 +743,11 @@ index 5dc9309..3a34b14 100644
        vkr_context_refuse(dispatch->data, false, "vkGetImageMemoryRequirements2",
                           "plane aspect 0x%x for an image of %u memory planes",
                           plane ? plane->planeAspect : 0, image ? image->plane_count : 0);
-@@ -510,6 +578,21 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
+@@ -510,7 +622,23 @@ vkr_dispatch_vkGetImageMemoryRequirements2(
     }
  
     vn_replace_vkGetImageMemoryRequirements2_args_handle(args);
+-   vk->GetImageMemoryRequirements2(args->device, args->pInfo, args->pMemoryRequirements);
 +   if (all) {
 +      /* the driver fills the chain for its first plane */
 +      const VkImagePlaneMemoryRequirementsInfo first = {
@@ -645,12 +761,22 @@ index 5dc9309..3a34b14 100644
 +      };
 +      vk->GetImageMemoryRequirements2(args->device, &info, args->pMemoryRequirements);
 +      vkr_image_all_planes_requirements(image, &args->pMemoryRequirements->memoryRequirements);
-+      return;
++   } else {
++      vk->GetImageMemoryRequirements2(args->device, args->pInfo, args->pMemoryRequirements);
 +   }
-    vk->GetImageMemoryRequirements2(args->device, args->pInfo, args->pMemoryRequirements);
++   vkr_image_dedicated_requirements(image, args->pMemoryRequirements);
  }
  
-@@ -580,6 +663,7 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
+ static void
+@@ -561,6 +689,7 @@ vkr_dispatch_vkBindImageMemory(struct vn_dispatch_context *dispatch,
+    }
+    if (alias)
+       vkr_image_hold_alias_memory(image, mem);
++   vkr_image_keep_iosurface(image, mem, NULL);
+ 
+    vn_replace_vkBindImageMemory_args_handle(args);
+    args->ret =
+@@ -580,6 +709,7 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
        const VkBindImageMemoryInfo *bind = &args->pBindInfos[i];
        char why[192];
        bool alias = false;
@@ -658,8 +784,54 @@ index 5dc9309..3a34b14 100644
        if (!vkr_image_bind_ok(vkr_image_from_handle(bind->image),
                               vkr_device_memory_from_handle(bind->memory), bind->memoryOffset,
                               bind->pNext, &alias, why, sizeof(why))) {
+@@ -598,6 +728,9 @@ vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
+          }
+       }
+       aliases += alias;
++      /* before the next bind is judged: it may name the same plane */
++      vkr_image_keep_iosurface(vkr_image_from_handle(bind->image),
++                               vkr_device_memory_from_handle(bind->memory), bind->pNext);
+    }
+    for (uint32_t i = 0; aliases && i < args->bindInfoCount; i++) {
+       struct vkr_image *image = vkr_image_from_handle(args->pBindInfos[i].image);
+@@ -621,6 +754,8 @@ vkr_dispatch_vkGetImageSubresourceLayout(
+ 
+    /* OmacVM: only a subresource of the image */
+    const struct vkr_image *image = vkr_image_from_handle(args->image);
++   VkImageSubresource *sub = (VkImageSubresource *)args->pSubresource;
++   sub->aspectMask = vkr_image_host_aspect(image, sub->aspectMask);
+    char why[192] = "no image";
+    if (!image || !vkr_image_subresource_ok(image->format, image->drm_linear, image->mip_levels,
+                                            image->array_layers, args->pSubresource, why,
+@@ -647,6 +782,8 @@ vkr_dispatch_vkGetImageSubresourceLayout2(
+     * guest can send any command: an entry point of an API version or extension the device
+     * does not have is a stub here, vkr_missing_entries.h) */
+    const struct vkr_image *image = vkr_image_from_handle(args->image);
++   VkImageSubresource *sub = (VkImageSubresource *)&args->pSubresource->imageSubresource;
++   sub->aspectMask = vkr_image_host_aspect(image, sub->aspectMask);
+    char why[192] = "no image";
+    if (VKR_MISSING(vk, GetImageSubresourceLayout2))
+       snprintf(why, sizeof(why), "the device has no vkGetImageSubresourceLayout2");
+@@ -824,6 +961,17 @@ vkr_dispatch_vkCreateImageView(struct vn_dispatch_context *dispatch,
+ void
+ vkr_image_object_release(struct vkr_object *obj)
+ {
++#ifdef __APPLE__
++   if (obj->type == VK_OBJECT_TYPE_IMAGE) {
++      struct vkr_image *image = (struct vkr_image *)obj;
++      for (uint32_t i = 0; i < ARRAY_SIZE(image->iosurfaces); i++) {
++         if (image->iosurfaces[i])
++            vkr_device_release_after_queues(image->device, image->iosurfaces[i],
++                                            image->charges[i]);
++      }
++      return;
++   }
++#endif
+    struct vkr_image_view *view = (struct vkr_image_view *)obj;
+    if (obj->type == VK_OBJECT_TYPE_IMAGE_VIEW && view->image) {
+       struct vkr_image *image = view->image;
 diff --git a/src/venus/vkr_image.h b/src/venus/vkr_image.h
-index 2c172d8..db1c7f1 100644
+index 2c172d8..a54031f 100644
 --- a/src/venus/vkr_image.h
 +++ b/src/venus/vkr_image.h
 @@ -25,6 +25,9 @@ struct vkr_image {
@@ -672,8 +844,31 @@ index 2c172d8..db1c7f1 100644
     /* memory planes bound one by one (DISJOINT), else 1 */
     uint32_t plane_count;
     struct vkr_memory_requirements memory[3];
+@@ -37,6 +40,12 @@ struct vkr_image {
+    VkImageUsageFlags usage;
+    VkSampleCountFlagBits samples;
+    struct vkr_device_memory *alias_memory;
++   /* OmacVM (virgl-venus-classic-import.patch): the IOSurfaces (retained) whose pages each
++    * plane is bound to and their charges. The guest may free the memory first, and a host
++    * image copy then still reads the pages. Not a hold on the memory: the destroy of an
++    * image waits for the memory dedicated to it. */
++   void *iosurfaces[3];
++   struct virgl_gpu_charge *charges[3];
+ };
+ VKR_DEFINE_OBJECT_CAST(image, VK_OBJECT_TYPE_IMAGE, VkImage)
+ 
+@@ -82,7 +91,8 @@ struct vkr_image_view {
+ VKR_DEFINE_OBJECT_CAST(image_view, VK_OBJECT_TYPE_IMAGE_VIEW, VkImageView)
+ 
+ /* OmacVM (virgl-venus-command-holds.patch): what vkr keeps with an image view, freed with
+- * it (vkr_object_free): its hold on its image */
++ * it (vkr_object_free): its hold on its image; with an image, its IOSurfaces
++ * (virgl-venus-classic-import.patch) */
+ void
+ vkr_image_object_release(struct vkr_object *obj);
+ 
 diff --git a/src/venus/vkr_physical_device.c b/src/venus/vkr_physical_device.c
-index 04848a4..d9514d7 100644
+index 51ccc11..e553bbc 100644
 --- a/src/venus/vkr_physical_device.c
 +++ b/src/venus/vkr_physical_device.c
 @@ -1298,6 +1298,13 @@ vkr_dispatch_vkGetPhysicalDeviceMemoryProperties2(
@@ -764,37 +959,89 @@ index 910c0e5..a4b00fc 100644
  /* OmacVM: an image type and tiling the host driver can be asked about */
  bool
  vkr_physical_device_image_kind_ok(const struct vkr_physical_device *physical_dev,
+diff --git a/src/venus/vkr_queue.c b/src/venus/vkr_queue.c
+index e9ec388..ec10682 100644
+--- a/src/venus/vkr_queue.c
++++ b/src/venus/vkr_queue.c
+@@ -82,6 +82,7 @@ vkr_queue_sync_retire(struct vkr_queue *queue, struct vkr_queue_sync *sync)
+    if (sync->release) {
+       CFRelease(sync->release);
+       sync->release = NULL;
++      virgl_gpu_charge_unref(sync->release_charge);
+       vkr_device_free_queue_sync(queue->device, sync);
+       return;
+    }
+@@ -130,11 +131,19 @@ vkr_queue_sync_submit(struct vkr_queue *queue,
+ 
+ #ifdef __APPLE__
+ void
+-vkr_device_release_after_queues(struct vkr_device *dev, void *cf_object)
++vkr_device_release_after_queues(struct vkr_device *dev,
++                                void *cf_object,
++                                struct virgl_gpu_charge *charge)
+ {
+    struct vn_device_proc_table *vk = &dev->proc_table;
+    static atomic_bool told;
+ 
++   if (dev->teardown) {
++      CFRelease(cf_object);
++      virgl_gpu_charge_unref(charge);
++      return;
++   }
++
+    /* one empty submission per queue: its fence signals after everything submitted
+     * to that queue before it; each holds a reference until then */
+    list_for_each_entry (struct vkr_queue, queue, &dev->queues, base.track_head) {
+@@ -146,6 +155,7 @@ vkr_device_release_after_queues(struct vkr_device *dev, void *cf_object)
+          return;
+       }
+       sync->release = (void *)CFRetain(cf_object);
++      sync->release_charge = virgl_gpu_charge_ref(charge);
+ 
+       mtx_lock(&queue->vk_mutex);
+       VkResult result = vk->QueueSubmit(queue->base.handle.queue, 0, NULL, sync->fence);
+@@ -167,6 +177,7 @@ vkr_device_release_after_queues(struct vkr_device *dev, void *cf_object)
+       mtx_unlock(&queue->sync_thread.mutex);
+    }
+    CFRelease(cf_object);
++   virgl_gpu_charge_unref(charge);
+ }
+ #endif
+ 
+diff --git a/src/venus/vkr_queue.h b/src/venus/vkr_queue.h
+index ad4ade3..2616e12 100644
+--- a/src/venus/vkr_queue.h
++++ b/src/venus/vkr_queue.h
+@@ -12,8 +12,9 @@ struct vkr_queue_sync {
+    VkFence fence;
+    bool device_lost;
+    /* OmacVM (ADR 0047): not a guest fence; drops this CoreFoundation reference
+-    * when retired (vkr_device_release_after_queues) */
++    * when retired (vkr_device_release_after_queues), and its charge */
+    void *release;
++   struct virgl_gpu_charge *release_charge;
+ 
+    uint32_t flags;
+    uint32_t ring_idx;
 diff --git a/src/venus/vkr_renderer.c b/src/venus/vkr_renderer.c
-index 0c1b604..db633a3 100644
+index 0c1b604..a0b74f0 100644
 --- a/src/venus/vkr_renderer.c
 +++ b/src/venus/vkr_renderer.c
-@@ -5,6 +5,10 @@
- 
- #include "vkr_common.h"
- 
-+#ifdef __APPLE__
-+#include <CoreFoundation/CoreFoundation.h>
-+#endif
-+
- #include "venus-protocol/vn_protocol_renderer_info.h"
- #include "virtgpu_drm.h"
- #include "venus_hw.h"
-@@ -244,6 +248,21 @@ vkr_renderer_import_resource(uint32_t ctx_id,
+@@ -244,6 +244,20 @@ vkr_renderer_import_resource(uint32_t ctx_id,
     return vkr_context_import_resource(ctx, res_id, fd_type, fd, size);
  }
  
 +bool
 +vkr_renderer_import_share(uint32_t ctx_id,
 +                          uint32_t res_id,
-+                          const struct virgl_resource_share *share)
++                          struct virgl_resource_share *share)
 +{
 +   TRACE_FUNC();
 +
 +   struct vkr_context *ctx = vkr_renderer_lookup_context(ctx_id);
 +   if (ctx && vkr_context_import_share(ctx, res_id, share))
 +      return true;
-+   CFRelease(share->iosurface);
-+   virgl_gpu_charge_unref(share->charge);
++   virgl_resource_share_release(share);
 +   return false;
 +}
 +
@@ -802,7 +1049,7 @@ index 0c1b604..db633a3 100644
  vkr_renderer_destroy_resource(uint32_t ctx_id, uint32_t res_id)
  {
 diff --git a/src/venus/vkr_renderer.h b/src/venus/vkr_renderer.h
-index 15560bf..bfb8dba 100644
+index 15560bf..644c7a3 100644
 --- a/src/venus/vkr_renderer.h
 +++ b/src/venus/vkr_renderer.h
 @@ -73,6 +73,13 @@ vkr_renderer_import_resource(uint32_t ctx_id,
@@ -814,19 +1061,52 @@ index 15560bf..bfb8dba 100644
 +bool
 +vkr_renderer_import_share(uint32_t ctx_id,
 +                          uint32_t res_id,
-+                          const struct virgl_resource_share *share);
++                          struct virgl_resource_share *share);
 +
  void
  vkr_renderer_destroy_resource(uint32_t ctx_id, uint32_t res_id);
  
 diff --git a/src/virgl_resource.c b/src/virgl_resource.c
-index 8d7556e..c7bdacd 100644
+index 8d7556e..3e1dfa2 100644
 --- a/src/virgl_resource.c
 +++ b/src/virgl_resource.c
-@@ -317,6 +317,14 @@ virgl_resource_detach_iov(struct virgl_resource *res)
+@@ -30,6 +30,8 @@
+ #include <string.h>
+ #include <unistd.h>
+ 
++#include "c11/threads.h"
++#include "util/list.h"
+ #include "util/os_file.h"
+ #include "util/u_hash_table.h"
+ #include "util/u_pointer.h"
+@@ -47,6 +49,17 @@
+ static struct util_hash_table *virgl_resource_table;
+ static struct virgl_resource_pipe_callbacks pipe_callbacks;
+ 
++/* OmacVM: virgl_resource_share_park */
++struct parked_share {
++   struct list_head head;
++   const void *owner;
++   uint64_t number;
++   struct virgl_resource_share share;
++};
++static struct list_head parked_shares = { &parked_shares, &parked_shares };
++static mtx_t parked_mutex;
++static once_flag parked_once = ONCE_FLAG_INIT;
++
+ static void
+ virgl_resource_destroy_func(void *val)
+ {
+@@ -317,6 +330,85 @@ virgl_resource_detach_iov(struct virgl_resource *res)
     res->iov_count = 0;
  }
  
++static void
++parked_init(void)
++{
++   mtx_init(&parked_mutex, mtx_plain);
++}
++
 +bool
 +virgl_resource_share(struct virgl_resource *res, struct virgl_resource_share *out)
 +{
@@ -835,11 +1115,76 @@ index 8d7556e..c7bdacd 100644
 +          pipe_callbacks.share(res->pipe_resource, out, pipe_callbacks.data);
 +}
 +
++void
++virgl_resource_share_release(struct virgl_resource_share *share)
++{
++   CFRelease(share->iosurface);
++   virgl_gpu_charge_unref(share->charge);
++}
++
++static void
++parked_lock(void)
++{
++   call_once(&parked_once, parked_init);
++   mtx_lock(&parked_mutex);
++}
++
++uint64_t
++virgl_resource_share_park(const void *owner, struct virgl_resource_share *share)
++{
++   static uint64_t last;
++   struct parked_share *parked = malloc(sizeof(*parked));
++   if (!parked) {
++      virgl_resource_share_release(share);
++      return 0;
++   }
++
++   parked_lock();
++   const uint64_t number = ++last;
++   *parked = (struct parked_share){ .owner = owner, .number = number, .share = *share };
++   list_addtail(&parked->head, &parked_shares);
++   mtx_unlock(&parked_mutex);
++   return number;
++}
++
++bool
++virgl_resource_share_take(uint64_t number, struct virgl_resource_share *out)
++{
++   bool found = false;
++
++   parked_lock();
++   list_for_each_entry_safe (struct parked_share, parked, &parked_shares, head) {
++      if (parked->number == number) {
++         *out = parked->share;
++         list_del(&parked->head);
++         free(parked);
++         found = true;
++         break;
++      }
++   }
++   mtx_unlock(&parked_mutex);
++   return found;
++}
++
++void
++virgl_resource_share_drop(const void *owner)
++{
++   parked_lock();
++   list_for_each_entry_safe (struct parked_share, parked, &parked_shares, head) {
++      if (parked->owner == owner) {
++         virgl_resource_share_release(&parked->share);
++         list_del(&parked->head);
++         free(parked);
++      }
++   }
++   mtx_unlock(&parked_mutex);
++}
++
  enum virgl_resource_fd_type
  virgl_resource_export_fd(struct virgl_resource *res, int *fd)
  {
 diff --git a/src/virgl_resource.h b/src/virgl_resource.h
-index 9a3ac43..576baa8 100644
+index 9a3ac43..615f76b 100644
 --- a/src/virgl_resource.h
 +++ b/src/virgl_resource.h
 @@ -132,6 +132,19 @@ struct virgl_resource {
@@ -847,8 +1192,8 @@ index 9a3ac43..576baa8 100644
  };
  
 +/* OmacVM (virgl-venus-classic-import.patch): a GL texture's storage for a Venus context. The
-+ * picture lies in the IOSurface's memory from its first byte, stride bytes a row. The caller
-+ * gets a reference on the IOSurface and on the budget's charge. */
++ * picture lies in the IOSurface's memory from its first byte, stride bytes a row. Who has the
++ * struct has a reference on the IOSurface and on the budget's charge. */
 +struct virgl_resource_share {
 +   void *iosurface;
 +   struct virgl_gpu_charge *charge;
@@ -871,7 +1216,7 @@ index 9a3ac43..576baa8 100644
  };
  
  int
-@@ -216,4 +231,8 @@ virgl_resource_drop_pipe(struct virgl_resource *res, struct pipe_resource *stand
+@@ -216,4 +231,23 @@ virgl_resource_drop_pipe(struct virgl_resource *res, struct pipe_resource *stand
  enum virgl_resource_fd_type
  virgl_resource_export_fd(struct virgl_resource *res, int *fd);
  
@@ -879,9 +1224,54 @@ index 9a3ac43..576baa8 100644
 +bool
 +virgl_resource_share(struct virgl_resource *res, struct virgl_resource_share *out);
 +
++void
++virgl_resource_share_release(struct virgl_resource_share *share);
++
++/* A share on its way from the GL thread to the worker of a Venus context: the message names
++ * it by the number park returns (0: out of memory, the share is released). A worker may end
++ * before it reads the message: what it did not take goes with its owner (the context). */
++uint64_t
++virgl_resource_share_park(const void *owner, struct virgl_resource_share *share);
++
++bool
++virgl_resource_share_take(uint64_t number, struct virgl_resource_share *out);
++
++void
++virgl_resource_share_drop(const void *owner);
++
  #endif /* VIRGL_RESOURCE_H */
+diff --git a/src/virglrenderer.c b/src/virglrenderer.c
+index cf28b95..8d40123 100644
+--- a/src/virglrenderer.c
++++ b/src/virglrenderer.c
+@@ -441,6 +441,7 @@ int virgl_renderer_transfer_write_iov(uint32_t handle,
+    transfer_info.synchronized = false;
+ 
+    int ret;
++   vrend_renderer_transfer_begin();
+    if (ctx_id) {
+       struct virgl_context *ctx = virgl_context_lookup(ctx_id);
+       if (!ctx)
+@@ -455,8 +456,7 @@ int virgl_renderer_transfer_write_iov(uint32_t handle,
+       ret = vrend_renderer_transfer_pipe(res->pipe_resource, &transfer_info,
+                                          VIRGL_TRANSFER_TO_HOST);
+    }
+-   /* outside a guest submit: a scanout IOSurface written here gets its fence now */
+-   vrend_renderer_scanout_fences_make();
++   vrend_renderer_transfer_end();
+    /* only vrend's own context: a guest context's uploads are flushed by its fences */
+    if (!ctx_id && state.vrend_initialized)
+       vrend_renderer_flush_current();
+@@ -486,6 +486,7 @@ int virgl_renderer_transfer_read_iov(uint32_t handle, uint32_t ctx_id,
+    transfer_info.iovec_cnt = iovec_cnt;
+    transfer_info.synchronized = false;
+ 
++   vrend_renderer_transfer_begin();
+    if (ctx_id) {
+       struct virgl_context *ctx = virgl_context_lookup(ctx_id);
+       if (!ctx)
 diff --git a/src/vrend/vrend_blitter.c b/src/vrend/vrend_blitter.c
-index 94ab95f..376bd22 100644
+index 94ab95f..cb4ebc8 100644
 --- a/src/vrend/vrend_blitter.c
 +++ b/src/vrend/vrend_blitter.c
 @@ -83,6 +83,11 @@ struct vrend_blitter_ctx {
@@ -1103,9 +1493,8 @@ index 94ab95f..376bd22 100644
 +   return ok;
 +}
 +
-+bool vrend_blitter_unstride(virgl_gl_context back, GLuint src_tex, unsigned width,
-+                            unsigned height, GLuint rect_tex, unsigned row, uint32_t stride,
-+                            int mode, bool finish)
++bool vrend_blitter_unstride(GLuint src_tex, unsigned width, unsigned height, GLuint rect_tex,
++                            unsigned row, uint32_t stride, int mode)
 +{
 +   struct vrend_blitter_ctx *blit_ctx = &vrend_blit_ctx;
 +
@@ -1113,20 +1502,21 @@ index 94ab95f..376bd22 100644
 +      return false;
 +
 +   vrend_renderer_init_blit_ctx(blit_ctx);
-+   bool ok = false;
 +   if (!unstride_init(blit_ctx)) {
 +      blit_ctx->unstride_failed = true;
 +      virgl_error("virglrenderer: the shader that shares a GL texture with Venus cannot be built\n");
-+   } else {
-+      ok = unstride_draw(blit_ctx, src_tex, width, height, rect_tex, row, stride, mode);
-+      if (finish)
-+         glFinish(); /* in BACK it would not wait for this context's work */
++      return false;
 +   }
++   return unstride_draw(blit_ctx, src_tex, width, height, rect_tex, row, stride, mode);
++}
++
++void vrend_blitter_unstride_finish(virgl_gl_context back)
++{
++   glFinish();
 +   vrend_sync_make_current(back);
-+   return ok;
 +}
 diff --git a/src/vrend/vrend_blitter.h b/src/vrend/vrend_blitter.h
-index 8c41b23..8843e94 100644
+index 8c41b23..9f526bd 100644
 --- a/src/vrend/vrend_blitter.h
 +++ b/src/vrend/vrend_blitter.h
 @@ -214,7 +214,7 @@ vrend_iosurface_layout_ok(uint64_t offset, uint64_t stride, uint32_t width, uint
@@ -1138,15 +1528,18 @@ index 8c41b23..8843e94 100644
         offset % 4 || stride % 4 || stride < row || offset > limit || row > limit - offset)
        return false;
     /* the rows after the first, without overflowing */
-@@ -225,4 +225,10 @@ bool vrend_blitter_restride(virgl_gl_context back, GLuint dst_tex, unsigned widt
+@@ -225,4 +225,13 @@ bool vrend_blitter_restride(virgl_gl_context back, GLuint dst_tex, unsigned widt
                              unsigned height, GLuint rect_tex, unsigned row, uint32_t first,
                              uint32_t stride, int mode);
  
 +/* OmacVM (virgl-venus-classic-import.patch): the other way: the 2D texture into the
-+ * IOSurface, where its first row starts the memory. FINISH waits until the GPU is done. */
-+bool vrend_blitter_unstride(virgl_gl_context back, GLuint src_tex, unsigned width,
-+                            unsigned height, GLuint rect_tex, unsigned row, uint32_t stride,
-+                            int mode, bool finish);
++ * IOSurface, where its first row starts the memory. Stays in the blitter's context. */
++bool vrend_blitter_unstride(GLuint src_tex, unsigned width, unsigned height, GLuint rect_tex,
++                            unsigned row, uint32_t stride, int mode);
++
++/* Waits for these copies and goes back to BACK. A fence made there doesn't cover them: on
++ * Apple's GL it signals before the work its context waits for with glWaitSync. */
++void vrend_blitter_unstride_finish(virgl_gl_context back);
 +
  #endif
 diff --git a/src/vrend/vrend_metal.h b/src/vrend/vrend_metal.h
@@ -1222,7 +1615,7 @@ index 5670491..b57703a 100644
  {
     const int32_t values[4] = { (int32_t)width, (int32_t)height, 4, (int32_t)fourcc };
 diff --git a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
-index 51626dc..93eb708 100644
+index 51626dc..ee99861 100644
 --- a/src/vrend/vrend_renderer.c
 +++ b/src/vrend/vrend_renderer.c
 @@ -204,6 +204,9 @@ static void vrend_scanout_write_fb(struct vrend_context *ctx, struct vrend_sub_c
@@ -1245,7 +1638,30 @@ index 51626dc..93eb708 100644
     /* the submit's context is still current: fences after its scanout writes */
     vrend_renderer_scanout_fences_make();
  #ifdef __APPLE__
-@@ -6908,7 +6914,8 @@ static void vrend_draw_bind_vertex_binding(struct vrend_context *ctx,
+@@ -238,6 +244,22 @@ void vrend_renderer_submit_end(void)
+ #endif
+ }
+ 
++/* OmacVM (virgl-venus-classic-import.patch): called around a transfer outside a submit
++ * (virgl_renderer_transfer_write_iov, _read_iov): to a shared texture a submit of its own. */
++void vrend_renderer_transfer_begin(void)
++{
++   vrend_submit_serial++;
++}
++
++void vrend_renderer_transfer_end(void)
++{
++#ifdef ENABLE_METAL
++   vrend_share_push();
++#endif
++   /* a scanout IOSurface written here gets its fence now */
++   vrend_renderer_scanout_fences_make();
++}
++
+ struct vrend_fence {
+    /* When the sync thread is waiting on the fence and the main thread
+     * destroys the context, ctx is set to NULL.  Otherwise, ctx is always
+@@ -6908,7 +6930,8 @@ static void vrend_draw_bind_vertex_binding(struct vrend_context *ctx,
  static void vrend_resource_heap_refresh(struct vrend_sub_context *sub_ctx,
                                          struct vrend_resource *res)
  {
@@ -1255,7 +1671,7 @@ index 51626dc..93eb708 100644
        return;
     res->heap_serial = vrend_submit_serial;
  
-@@ -6967,6 +6974,80 @@ static void vrend_resource_heap_refresh(struct vrend_sub_context *sub_ctx,
+@@ -6967,6 +6990,82 @@ static void vrend_resource_heap_refresh(struct vrend_sub_context *sub_ctx,
        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack_buffer);
  }
  
@@ -1266,16 +1682,17 @@ index 51626dc..93eb708 100644
 + * it is and the picture lives twice: here, and in an IOSurface whose pages the Vulkan driver
 + * imports, laid out as it lays out a linear image. The GPU copies it over: before vrend reads
 + * the texture (as a Vulkan window's), and after a submit or upload wrote it. The guest orders
-+ * the two sides with fences: vrend's fence comes after the copy.
++ * the two sides with fences: vrend makes its own after the copy is done.
 + */
 +static struct vrend_resource **vrend_share_due_list;   /* written, not copied yet (referenced) */
 +static unsigned vrend_share_ndue, vrend_share_due_cap;
 +
-+static bool vrend_share_copy_out(struct vrend_resource *res, virgl_gl_context back, bool finish)
++static bool vrend_share_copy_out(struct vrend_resource *res)
 +{
-+   return vrend_blitter_unstride(back, res->gl_id, res->base.width0, res->base.height0,
++   res->share_due = false;
++   return vrend_blitter_unstride(res->gl_id, res->base.width0, res->base.height0,
 +                                 res->iosurface_rect, res->iosurface_row, res->heap_stride,
-+                                 res->iosurface_mode, finish);
++                                 res->iosurface_mode);
 +}
 +
 +/* Before vrend reads the texture other than through a sampler. */
@@ -1307,14 +1724,15 @@ index 51626dc..93eb708 100644
 +/* A decoded picture is in the textures, written in the current context (vrend_video.c). */
 +void vrend_renderer_share_video(struct vrend_resource *const *planes, unsigned count)
 +{
++   bool copied = false;
 +   for (unsigned i = 0; i < count; i++) {
 +      if (!planes[i] || !planes[i]->share_charge)
 +         continue;
-+      /* the guest's fence for this picture was made before it arrived: nothing else waits
-+       * for the copy */
-+      vrend_share_copy_out(planes[i], vrend_state.current_hw_ctx->sub->gl_context, true);
-+      planes[i]->share_due = false;
++      vrend_share_copy_out(planes[i]);
++      copied = true;
 +   }
++   if (copied)
++      vrend_blitter_unstride_finish(vrend_state.current_hw_ctx->sub->gl_context);
 +}
 +
 +/* After a submit or an upload, in its context. */
@@ -1327,16 +1745,16 @@ index 51626dc..93eb708 100644
 +   virgl_gl_context back = vrend_state.current_hw_ctx->sub->gl_context;
 +   for (unsigned i = 0; i < vrend_share_ndue; i++) {
 +      if (vrend_share_due_list[i]->share_due)
-+         vrend_share_copy_out(vrend_share_due_list[i], back, false);
-+      vrend_share_due_list[i]->share_due = false;
++         vrend_share_copy_out(vrend_share_due_list[i]);
 +      vrend_resource_reference(&vrend_share_due_list[i], NULL);
 +   }
 +   vrend_share_ndue = 0;
++   vrend_blitter_unstride_finish(back);
 +}
  #endif
  
  /* OmacVM (virgl-resource-logical-size.patch): a sampler the shader reads at its view's logical
-@@ -10245,6 +10326,12 @@ bool vrend_check_no_error_contained(struct vrend_context *ctx, const char *what)
+@@ -10245,6 +10344,12 @@ bool vrend_check_no_error_contained(struct vrend_context *ctx, const char *what)
     return true;
  }
  
@@ -1349,7 +1767,7 @@ index 51626dc..93eb708 100644
  const struct virgl_resource_pipe_callbacks *
  vrend_renderer_get_pipe_callbacks(void)
  {
-@@ -10253,6 +10340,9 @@ vrend_renderer_get_pipe_callbacks(void)
+@@ -10253,6 +10358,9 @@ vrend_renderer_get_pipe_callbacks(void)
        .attach_iov = vrend_pipe_resource_attach_iov,
        .detach_iov = vrend_pipe_resource_detach_iov,
        .export_fd = vrend_pipe_resource_export_fd,
@@ -1359,7 +1777,7 @@ index 51626dc..93eb708 100644
     };
  
     return &callbacks;
-@@ -11925,6 +12015,7 @@ static bool vrend_scanout_write(struct vrend_context *ctx, struct vrend_resource
+@@ -11925,6 +12033,7 @@ static bool vrend_scanout_write(struct vrend_context *ctx, struct vrend_resource
     struct vrend_scanout *s = res->scanout;
     bool moved = false;
  
@@ -1367,7 +1785,7 @@ index 51626dc..93eb708 100644
     if (!s)
        return false;
     s->gen++;
-@@ -11966,10 +12057,12 @@ static bool vrend_scanout_write(struct vrend_context *ctx, struct vrend_resource
+@@ -11966,10 +12075,12 @@ static bool vrend_scanout_write(struct vrend_context *ctx, struct vrend_resource
  /* Before a draw or clear into the bound framebuffer: its colour buffers are written. */
  static void vrend_scanout_write_fb(struct vrend_context *ctx, struct vrend_sub_context *sub_ctx)
  {
@@ -1381,7 +1799,7 @@ index 51626dc..93eb708 100644
        if (!surf || !surf->texture->scanout)
           continue;
        vrend_scanout_write(ctx, surf->texture);
-@@ -13367,6 +13460,9 @@ void vrend_renderer_resource_destroy(struct vrend_resource *res)
+@@ -13367,6 +13478,9 @@ void vrend_renderer_resource_destroy(struct vrend_resource *res)
     if (res->iosurface_rect)
        glDeleteTextures(1, &res->iosurface_rect);
     virgl_metal_iosurface_release(res->iosurface);
@@ -1391,7 +1809,7 @@ index 51626dc..93eb708 100644
     vrend_scanout_free(res);
  #endif
     free(res);
-@@ -14477,6 +14573,9 @@ static int vrend_renderer_transfer_send_iov(struct vrend_context *ctx,
+@@ -14477,6 +14591,9 @@ static int vrend_renderer_transfer_send_iov(struct vrend_context *ctx,
                                              const struct iovec *iov, int num_iovs,
                                              const struct vrend_transfer_info *info)
  {
@@ -1401,21 +1819,7 @@ index 51626dc..93eb708 100644
     if ((is_only_bit(res->storage_bits, VREND_STORAGE_GUEST_MEMORY) ||
         has_bit(res->storage_bits, VREND_STORAGE_HOST_SYSTEM_MEMORY)) && res->iov) {
        return vrend_copy_iovec(res->iov, res->num_iovs, info->box->x,
-@@ -14625,8 +14724,11 @@ int vrend_renderer_transfer_pipe(struct pipe_resource *pres,
-    if (!check_transfer_iovec(res, info))
-       return EINVAL;
- 
--   return vrend_renderer_transfer_internal(vrend_state.ctx0, res, info,
--                                           transfer_mode);
-+   const int ret = vrend_renderer_transfer_internal(vrend_state.ctx0, res, info, transfer_mode);
-+#ifdef ENABLE_METAL
-+   vrend_share_push();
-+#endif
-+   return ret;
- }
- 
- int vrend_transfer_inline_write(struct vrend_context *ctx,
-@@ -15383,6 +15485,7 @@ void vrend_renderer_resource_copy_region(struct vrend_context *ctx,
+@@ -15383,6 +15500,7 @@ void vrend_renderer_resource_copy_region(struct vrend_context *ctx,
     vrend_video_ready(src_res);
     vrend_video_ready(dst_res);
  #ifdef ENABLE_METAL
@@ -1423,7 +1827,7 @@ index 51626dc..93eb708 100644
     vrend_scanout_write(ctx, dst_res);
  #endif
  
-@@ -15969,6 +16072,7 @@ void vrend_renderer_blit(struct vrend_context *ctx,
+@@ -15969,6 +16087,7 @@ void vrend_renderer_blit(struct vrend_context *ctx,
     vrend_video_ready(src_res);
     vrend_video_ready(dst_res);
  #ifdef ENABLE_METAL
@@ -1431,7 +1835,7 @@ index 51626dc..93eb708 100644
     vrend_scanout_write(ctx, dst_res);
  #endif
  
-@@ -18523,6 +18627,14 @@ void vrend_renderer_borrow_texture_for_scanout(struct pipe_resource *pres)
+@@ -18523,6 +18642,14 @@ void vrend_renderer_borrow_texture_for_scanout(struct pipe_resource *pres)
  #endif
     assert(tex->base.target == GL_TEXTURE_2D);
     assert(!util_format_is_depth_or_stencil(tex->base.base.format));
@@ -1446,7 +1850,7 @@ index 51626dc..93eb708 100644
  
     glBindTexture(GL_TEXTURE_2D, tex->base.gl_id);
  
-@@ -18568,6 +18680,14 @@ vrend_resource_iosurface_bind(struct vrend_resource *gr, enum virgl_formats form
+@@ -18568,6 +18695,14 @@ vrend_resource_iosurface_bind(struct vrend_resource *gr, enum virgl_formats form
     if (util_format_get_blocksize(format) == 4 && (glformat == GL_BGRA || glformat == GL_RGBA) &&
         (gltype == GL_UNSIGNED_BYTE || gltype == GL_UNSIGNED_INT_8_8_8_8_REV))
        mode = glformat == GL_RGBA ? 1 : 0;
@@ -1461,7 +1865,7 @@ index 51626dc..93eb708 100644
     else if (util_format_get_blocksize(format) == 8 && glformat == GL_RGBA && gltype == GL_HALF_FLOAT)
        mode = 2;
     else
-@@ -18592,6 +18712,104 @@ vrend_resource_iosurface_bind(struct vrend_resource *gr, enum virgl_formats form
+@@ -18592,6 +18727,104 @@ vrend_resource_iosurface_bind(struct vrend_resource *gr, enum virgl_formats form
     gr->iosurface_mode = mode;
  }
  
@@ -1512,9 +1916,9 @@ index 51626dc..93eb708 100644
 +      res->heap_stride = stride;
 +      res->share_size = size;
 +      vrend_resource_iosurface_bind(res, pr->format, 0, stride);
-+      if (res->iosurface_rect &&
-+          /* no fence of the guest's covers this copy */
-+          vrend_share_copy_out(res, vrend_state.current_hw_ctx->sub->gl_context, true)) {
++      const bool copied = res->iosurface_rect && vrend_share_copy_out(res);
++      vrend_blitter_unstride_finish(vrend_state.current_hw_ctx->sub->gl_context);
++      if (copied) {
 +         vrend_share_count++;
 +         static bool told;
 +         if (!told) {
@@ -1567,7 +1971,7 @@ index 51626dc..93eb708 100644
  vrend_pipe_resource_set_type_by_copy(struct vrend_context *ctx,
                                       struct virgl_resource *res,
 diff --git a/src/vrend/vrend_renderer.h b/src/vrend/vrend_renderer.h
-index d611e12..560f11d 100644
+index d611e12..6813f69 100644
 --- a/src/vrend/vrend_renderer.h
 +++ b/src/vrend/vrend_renderer.h
 @@ -142,6 +142,12 @@ struct vrend_resource {
@@ -1583,7 +1987,7 @@ index d611e12..560f11d 100644
     /* OmacVM: a scanout buffer made of an IOSurface (gl_id is its RECTANGLE texture), shown
      * by QEMU without a copy (vrend_scanout_*); NULL for every other resource */
     struct vrend_scanout *scanout;
-@@ -539,6 +545,12 @@ int vrend_renderer_create_fence(struct vrend_context *ctx,
+@@ -539,8 +545,16 @@ int vrend_renderer_create_fence(struct vrend_context *ctx,
  
  void vrend_renderer_check_fences(void);
  void vrend_renderer_video_wake(void);
@@ -1595,7 +1999,11 @@ index d611e12..560f11d 100644
 +#endif
  void vrend_renderer_submit_begin(void);
  void vrend_renderer_submit_end(void);
++void vrend_renderer_transfer_begin(void);
++void vrend_renderer_transfer_end(void);
  
+ int vrend_renderer_create_ctx0_fence(uint32_t fence_id);
+ int vrend_renderer_export_ctx0_fence(uint32_t fence_id, int* out_fd);
 diff --git a/src/vrend/vrend_video.c b/src/vrend/vrend_video.c
 index 0b7b432..91ab9a8 100644
 --- a/src/vrend/vrend_video.c

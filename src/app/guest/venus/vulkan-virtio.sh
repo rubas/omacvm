@@ -18,7 +18,7 @@
 #   vulkan-virtio.sh --want     install it also before the VM has Vulkan (omacvm apply,
 #                               when the VM's Graphics setting gives it Vulkan here)
 #   vulkan-virtio.sh --ready    exit 0 if the VM has a Venus driver for 16 KiB pages
-#                               (this package from 26.2.4 on, or OmacVM's Mesa)
+#                               that loads (this package from 26.2.4 on, or OmacVM's Mesa)
 #   vulkan-virtio.sh --status   one line: STATE DETAIL, STATE one of
 #                               ok | needed (no Vulkan without the build) |
 #                               update (Vulkan works; the build adds WebGPU in Chrome) |
@@ -52,7 +52,7 @@ installed() {
 # OmacVM's build under the distro's name (3.3 and older): an update replaces it.
 old_name() { [[ -z $(pacman -Q "$PKG" 2>/dev/null) && $(pacman -Q vulkan-virtio 2>/dev/null) == *omacvm* ]]; }
 
-ldd_missing() { [[ -e $LIB ]] && command -v ldd >/dev/null && ldd "$LIB" 2>/dev/null | grep -q 'not found'; }
+ldd_missing() { [[ -e $LIB ]] && command -v ldd >/dev/null && grep -q 'not found' <<<"$(ldd "$LIB" 2>/dev/null)"; }
 # The installed driver is ours or newer. A distro update can leave ours
 # without a library it links (a new soname): then it counts as missing.
 current() {   # VERSION
@@ -98,12 +98,13 @@ status() {
 }
 
 # The VM's Venus driver sizes GPU memory to 16 KiB pages (with or without the
-# Venus device now): the Mac's Automatic Graphics waits for this.
+# Venus device now) and finds its libraries: the Mac's Automatic Graphics and the
+# browsers' switches (browser.sh) wait for this.
 ready() {
   local have
   [[ -f ${OMACVM_MESA_ICD:-/etc/vulkan/icd.d/omacvm_venus_icd.json} ]] && return 0
   have=$(installed)
-  [[ -n $have ]] && (( $(vercmp "$have" "$FIXED") >= 0 ))
+  [[ -n $have ]] && (( $(vercmp "$have" "$FIXED") >= 0 )) && ! ldd_missing
 }
 
 case ${1:-} in

@@ -90,10 +90,20 @@ index f91bfa8f6cc..1131f0b546c 100644
                               : MTL_TEXTURE_TYPE_2D_ARRAY;
        return samples > 1u ? MTL_TEXTURE_TYPE_2D_MULTISAMPLE
 diff --git a/src/kosmickrisp/vulkan/kk_image_view.c b/src/kosmickrisp/vulkan/kk_image_view.c
-index 90eb6f6304c..fd792702e59 100644
+index 90eb6f6304c..e120e57a0e0 100644
 --- a/src/kosmickrisp/vulkan/kk_image_view.c
 +++ b/src/kosmickrisp/vulkan/kk_image_view.c
-@@ -212,22 +212,46 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+@@ -201,7 +201,8 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+       }
+ 
+       if (view->vk.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+-                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
++                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
++                            VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)) {
+          bool requires_type_change =
+             view_layout.view_type != VK_IMAGE_VIEW_TYPE_3D &&
+             view_layout.view_type != VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+@@ -212,22 +213,46 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
            * 0, 1) for d/s attachments and render targets cannot have swizzle
            * according to Metal...
            */
@@ -151,7 +161,7 @@ index 90eb6f6304c..fd792702e59 100644
              view->planes[view_plane].mtl_handle_render =
                 mtl_new_texture_view_with_no_swizzle(mtl_handle, &view_layout);
           } else /* Subresource indices will be set in attachment descriptor */
-@@ -251,6 +275,9 @@ kk_image_view_finish(struct kk_device *dev, struct kk_image_view *view)
+@@ -251,6 +276,9 @@ kk_image_view_finish(struct kk_device *dev, struct kk_image_view *view)
        if (view->planes[plane].mtl_handle_input)
           mtl_release(view->planes[plane].mtl_handle_input);
  
@@ -161,7 +171,7 @@ index 90eb6f6304c..fd792702e59 100644
        if (view->planes[plane].mtl_handle_render)
           mtl_release(view->planes[plane].mtl_handle_render);
  
-@@ -309,6 +336,8 @@ kk_image_view_set_label(struct kk_image_view *iview, const char *label)
+@@ -309,6 +337,8 @@ kk_image_view_set_label(struct kk_image_view *iview, const char *label)
           mtl_resource_set_label(iview->planes[i].mtl_handle_storage, label);
        if (iview->planes[i].mtl_handle_subres)
           mtl_resource_set_label(iview->planes[i].mtl_handle_subres, label);

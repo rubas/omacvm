@@ -5,6 +5,11 @@ in more words.
 
 ## Unreleased
 
+- **Google Chrome, Chromium and Brave draw with Vulkan** on macOS 26 and newer. NUMBERSCHANGE
+  Nothing to set: after Update VM and the VM's next start the browsers use it from their own next
+  start. Video still decodes in hardware. They stay on OpenGL with HDR or **Show frames directly** on,
+  and `omacvm disable browser-vulkan` puts them back. A flags file with an `--use-angle` of your own
+  stays as it is.
 - **iPhone simulators as windows in Omarchy** (experimental, off by default). Open the iPhone, iPad
   and Apple Watch simulators of this Mac or another Mac with Xcode as regular windows in Omarchy.
   They show at full sharpness without opening an app on the Mac. The window floats in the shape of

@@ -19,7 +19,7 @@ env_file() { printf 'OMACVM_VM_TYPE=app\nOMACVM_USER=alice\nOMACVM_GRAPHICS=vulk
 host() { if [[ $1 == yes ]]; then echo OMACVM_VKBROWSER=1; else echo OMACVM_VKWINDOWS=1; fi > "$T/host.env"; }
 # The Venus driver is there when OmacVM's Mesa ICD is (vulkan-virtio.sh --ready).
 venus() { if [[ $1 == yes ]]; then touch "$T/icd"; else rm -f "$T/icd"; fi; }
-run() { PATH="$T/bin:/usr/bin:/bin" OMACVM_ENV=$T/env OMACVM_HOST_ENV=$T/host.env OMACVM_UNITS=$T/units OMACVM_HOME=$T/home OMACVM_MESA_ICD=$T/icd bash "$B" "$@"; }
+run() { PATH="$T/bin:/usr/bin:/bin" OMACVM_ENV=$T/env OMACVM_HOST_ENV=$T/host.env OMACVM_UNITS=$T/units OMACVM_HOME=$T/home OMACVM_MESA_ICD=$T/icd OMACVM_ETC=$T/etc bash "$B" "$@"; }
 flags() { paste -sd'|' "$T/home/.config/$1-flags.conf" 2>/dev/null || echo none; }
 
 env_file on; host yes; venus yes
@@ -50,8 +50,13 @@ expect "a commented switch is none" "# --use-angle=gl|$L" "$(flags chrome)"
 printf '%s\n' "$L" "--foo --use-angle=gl" > "$T/dotfile"; run
 expect "the user's own --use-angle: left to the user" "--foo --use-angle=gl" "$(flags chrome)"
 expect "... what check says" "ok chromium" "$(run --status)"
+printf '%s\n' "$L" "--disable-angle-features=x" > "$T/dotfile"; run
+expect "... and ANGLE features of the user's" "--disable-angle-features=x" "$(flags chrome)"
 printf '%s' "--foo" > "$T/dotfile"; run
 expect "a last line without its newline" "--foo|$L" "$(flags chrome)"
+mkdir "$T/etc"; echo "--use-angle=gl" > "$T/etc/chrome-flags.conf"; run
+expect "a switch in /etc counts too" "--foo" "$(flags chrome)"
+rm "$T/etc/chrome-flags.conf"; run
 
 env_file off; : > "$T/calls"; run off
 expect "off: the switches go" "--foo" "$(flags chrome)"

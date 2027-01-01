@@ -6,7 +6,7 @@
 #   browser.sh            at each start, before the desktop (omacvm-browser-vulkan.service)
 #   browser.sh --status   one line: STATE DETAIL, STATE one of ok | off | needed
 # It is one line in each browser's own flags file, always the same, so it can be found
-# and removed again. A browser with an --use-angle of the user's stays as it is. The line
+# and removed again. A browser with ANGLE switches of the user's stays as it is. The line
 # is there only when the Mac's app shares OpenGL pictures with Vulkan at this start
 # (OMACVM_VKBROWSER=1 in host.env) and the VM has a Venus driver: without them the
 # browsers would draw on the CPU.
@@ -17,6 +17,7 @@ ENV=${OMACVM_ENV:-/etc/omacvm/env}
 HOST=${OMACVM_HOST_ENV:-/run/omacvm/host.env}
 UNIT=omacvm-browser-vulkan.service
 UNITS=${OMACVM_UNITS:-/etc/systemd/system}
+ETC=${OMACVM_ETC:-/etc}
 # Without the second switch ANGLE turns primitive restart on for every indexed draw.
 # Metal has it for strips only, so KosmicKrisp rewrites each draw's indices in a compute
 # pass: WebGL Aquarium at 2 fps until the browser's GPU process ends.
@@ -34,7 +35,9 @@ installed() {   # BROWSER
   [[ $1 != chrome ]] || set -- google-chrome-stable
   command -v "$1" >/dev/null
 }
-own_angle() { grep -q '^[^#]*--use-angle=' <<<"$1"; }
+own_angle() {   # BROWSER FLAGS: switches of the user's, there or in /etc (browsers read both)
+  grep -qE '^[^#]*--(use-angle|disable-angle-features)=' <<<"$2"$'\n'"$(cat "$ETC/$1-flags.conf" 2>/dev/null || true)"
+}
 why_not() {   # why the browsers stay on OpenGL at this start; nothing: Vulkan
   if ! grep -qx 'OMACVM_VKBROWSER=1' "$HOST" 2>/dev/null; then echo "the app shares no pictures with Vulkan at this start"
   elif ! ./vulkan-virtio.sh --ready; then echo "no Venus driver in the VM yet"; fi
@@ -46,7 +49,7 @@ set_lines() {   # on|off: our line in each browser's flags file, or not
     f=$H/.config/$b-flags.conf
     have=$(home_cat "$f" || true)
     new=$(grep -vxF -- "$LINE" <<<"$have" || true)
-    if [[ $1 == on ]] && installed "$b" && ! own_angle "$new"; then new+=${new:+$'\n'}$LINE; fi
+    if [[ $1 == on ]] && installed "$b" && ! own_angle "$b" "$new"; then new+=${new:+$'\n'}$LINE; fi
     [[ $new != "$have" ]] || continue
     home_mkdir "$H/.config"
     printf '%s\n' "$new" | home_write "$f"
@@ -62,7 +65,7 @@ status() {
     installed "$b" || continue
     have=$(home_cat "$H/.config/$b-flags.conf" || true)
     if grep -qxF -- "$LINE" <<<"$have"; then with+="${with:+, }$b"
-    elif ! own_angle "$have"; then echo "needed $b lacks its switches"; return; fi
+    elif ! own_angle "$b" "$have"; then echo "needed $b lacks its switches"; return; fi
   done
   echo "ok $with"
 }
