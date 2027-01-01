@@ -67,6 +67,26 @@ Option 2.
 
 ## Consequences
 
+Main with Chrome 159 on OpenGL against this change with Chrome on Vulkan, in turns with a
+new VM start each time, three rounds on 2027-01-02 at a load of 2 to 16. The VM had Linux
+7.4, Mesa 26.3.1 and a hidden window of 2560x1440 at 60 Hz. Video counts the first 10
+seconds, with the start of the page in them.
+
+| Test | OpenGL | Vulkan |
+| --- | ---: | ---: |
+| WebGL Aquarium, 30,000 fish, no frame limit | 55 to 59 fps | 140 to 154 fps |
+| The same at the display's 60 Hz | 44 to 45 fps | 60 fps |
+| Page with 150 shaders, first visit | 5.1 to 5.4 s | 4.2 to 4.9 s |
+| The same page again | 5.1 to 5.5 s | 0.4 s |
+| Scrolling a long page, slowest 1 % of frames | 16.8 ms | 16.8 ms |
+| Video, H.264 1080p60 | 47 fps | 47 to 57 fps |
+| Video, HEVC 2160p60 | 46 to 47 fps | 49 to 58 fps |
+| HEVC 2160p60, dropped of about 600 frames | 3 to 9 | 10 to 18 |
+| 20 tabs, time to switch, median | 33 to 34 ms | 33 to 34 ms |
+| Chrome's start | 4.1 s | 4.1 s |
+| QEMU's memory with 20 tabs | 5.8 to 5.9 GB | 6.1 to 6.2 GB |
+| QEMU's memory with the Aquarium | 7.0 to 7.4 GB | 7.4 to 7.5 GB |
+
 - A page whose shader never ends costs Chrome its GPU process, and WebGL works again in
   the next page. On OpenGL the Mac's GPU hung again every 10 seconds while the page was
   open.
