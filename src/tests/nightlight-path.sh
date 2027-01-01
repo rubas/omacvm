@@ -48,6 +48,7 @@ cat > "$T/path.lua" <<'EOF'
 local env = { PATH = arg[2] }
 os.getenv = function(k) return env[k] end
 hl = setmetatable({ env = function(k, v) env[k] = v end }, { __index = function() return function() end end })
+o = { window = function() end }
 local function omarchy_envs()
   local bin_dir = "/usr/share/omarchy/bin"
   local kept = {}

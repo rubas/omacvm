@@ -89,7 +89,6 @@ show_json() {   # CHANGED
     printf '%s"%s": {"cpus": %s, "memory_gb": %s}' "$( ((t)) && echo ', ')" "$(tr '[:upper:]' '[:lower:]' <<<"${TIERS[$t]}")" "$T_CPUS" "$T_MEM"
   done
   printf '}'
-  [[ -n ${RES_NOTE:-} ]] && printf ',\n  "note": %s' "$(json_str "$RES_NOTE")"
   t=$(warning); [[ -z $t ]] || printf ',\n  "warning": %s' "$(json_str "$t")"
   printf '}\n'
 }

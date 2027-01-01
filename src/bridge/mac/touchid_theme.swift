@@ -108,13 +108,13 @@ func parseTouchIDTheme(_ body: Data) -> Result<OmarchyTheme, PolicyError> {
     return .failure(PolicyError(413, "too-large", "body over \(touchIDThemeBodyMax) bytes"))
   }
   let o: [String: Any]
-  do throws(PolicyError) {
+  do {
     guard let obj = try strictObject(body, allowed: ["background", "foreground", "accent", "error", "success", "muted",
                                                      "border", "border_angle", "radius"]) else {
       return .failure(PolicyError(400, "bad-json", "body must be a JSON object"))
     }
     o = obj
-  } catch { return .failure(error) }
+  } catch let e as PolicyError { return .failure(e) } catch { return .failure(PolicyError(400, "bad-json", "body must be a JSON object")) }
   func colour(_ k: String, required: Bool) -> Result<ThemeRGB?, PolicyError> {
     guard let v = o[k] else {
       return required ? .failure(PolicyError(400, k, "\(k): a #rrggbb colour")) : .success(nil)

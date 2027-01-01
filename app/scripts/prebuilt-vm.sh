@@ -48,6 +48,8 @@ fi
 
 VM_DIR=${1:?usage: prebuilt-vm.sh VM_DIR | --lookup}
 vm_load "$VM_DIR"
+# The image's first boot makes the home on its system disk (docs/adr/0077).
+[[ -z $HOME_GB ]] || die "a ready made VM has no home disk (HOME_GB in vm.env): build it here, or without one"
 cache_ready || die "could not make $CACHE"
 IFS= read -r PASSWORD || true
 [[ -n $PASSWORD ]] || die "no password on stdin"
@@ -163,6 +165,7 @@ step 5 "Updating the VM's system, adding OmacVM"
 OMA_PIN_RESET=1 run_logged "$LOG/omacvm-install.log" "$HERE/apply-vm.sh" "$VM_DIR" --no-mac ||
   die "OmacVM did not install (log: $LOG/omacvm-install.log)"
 touch "$VM_DIR/ready"
+driver_warning
 
 # ---------- 6. OmacVM on the Mac ----------
 step 6 "Adding OmacVM's helpers on the Mac"

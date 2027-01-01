@@ -20,7 +20,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 covered="
 bridge:off.sh bridge_off; no Bridge port from OmacVM.app, and the app answers /omacvm/app/sound as one without it (404)
 wallpaper:off.sh wallpaper_off (its watcher talks to the Bridge)
-gestures:off.sh gestures_off; apply skips Gestures; no Gestures port from OmacVM.app
+gestures:off.sh gestures_off: the daemon, and omacvm_gestures.lua with its line in hyprland.lua (Omarchy 4.6's own swipes all come back); apply skips Gestures; no Gestures port from OmacVM.app
 scroll-momentum:inside the gestures daemon; needs gestures (features_fix)
 omanotch:off.sh omanotch_off, also an install queued for the next login; no Omanotch port from OmacVM.app
 mac-clock:the Mac's format is read only when on (apply); clock.sh off, also a queued clock
@@ -94,6 +94,15 @@ for s in enabled active; do
 done
 reset_root; run_off gestures_off 0 none
 expect "gestures off, no daemon: nothing" "" "$(cat "$OUT" "$CALLS")"
+# ... and Omarchy 4.6's own swipes all come back, also when the daemon was off before.
+reset_root; h=$ROOT$H/.config/hypr
+file "$H/.config/hypr/omacvm_gestures.lua"
+eval "$(grep '^LOADS=' "$R/src/gestures/guest/install.sh")"
+mkdir -p "$h"; printf '%s\n' 'require("default.hypr.omarchy")' 'require("hypr.omacvm_vm")' > "$h/before"
+{ echo "$LOADS"; cat "$h/before"; } > "$h/hyprland.lua"
+run_off gestures_off 0 none
+expect "gestures off: install.sh's line and omacvm_gestures.lua gone, the rest as it was, one reload" "no yes yes yes" \
+  "$(has "$H/.config/hypr/omacvm_gestures.lua") $(cmp -s "$h/hyprland.lua" "$h/before" && echo yes || echo no) $([[ -n $LOADS ]] && echo yes || echo no) $(called "in_session timeout 10 hyprctl reload")"
 
 # Omanotch queued for the next login, not built yet (the RC3 bug: it built
 # itself at the next login although off).
@@ -163,7 +172,7 @@ expect "omanotch off, the next apply unlocked: the uninstall in the session, the
 # The Bridge, nobody logged in: services, client, queued widgets; the widgets
 # in the bar are disabled at the next login.
 reset_root
-for b in omacvm-bridge omacvm-bridge-osd omacvm-bridge-events omarchy-toggle-nightlight; do file "/usr/local/bin/$b"; done
+for b in omacvm-bridge omacvm-bridge-http omacvm-bridge-osd omacvm-bridge-events omarchy-toggle-nightlight; do file "/usr/local/bin/$b"; done
 NLO=/usr/local/lib/omacvm/omarchy-overrides   # omacvm_vm.lua puts it first on the session's PATH (#748)
 link "$NLO/omarchy-toggle-nightlight" /usr/local/bin/omarchy-toggle-nightlight
 for u in omacvm-bridge-osd.service omacvm-bridge-events.socket omacvm-bridge-events.service omacvm-plugins.service; do file "/etc/systemd/user/$u"; done
@@ -173,7 +182,7 @@ file "$H/.local/state/omacvm/pending-plugins" "$(printf '%s\n' omacvm.workspaces
 file "$H/.config/omarchy/shell.json" '{"bar": {"layout": {"right": [{"id": "omacvm.wifi"}, {"id": "omarchy.clock"}]}}}'
 run_off bridge_off 0
 expect "bridge off: says so" "bridge: off" "$(cat "$OUT")"
-for p in /usr/local/bin/omacvm-bridge /usr/local/bin/omacvm-bridge-osd /usr/local/bin/omacvm-bridge-events \
+for p in /usr/local/bin/omacvm-bridge /usr/local/bin/omacvm-bridge-http /usr/local/bin/omacvm-bridge-osd /usr/local/bin/omacvm-bridge-events \
          /etc/systemd/user/omacvm-bridge-osd.service /etc/systemd/user/omacvm-bridge-events.socket \
          "$H/.config/systemd/user/graphical-session.target.wants/omacvm-bridge-osd.service" \
          "$H/.config/systemd/user/sockets.target.wants/omacvm-bridge-events.socket" \

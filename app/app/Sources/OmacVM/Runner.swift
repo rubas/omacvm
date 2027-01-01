@@ -246,6 +246,10 @@ final class Runner {
         let share = MacFolder.plan(c)
         macFolder = share.record
         a += share.arguments
+        // The home disk (HOME_GB in vm.env only; docs/adr/0077): after the
+        // devices above, so a VM that gets one later keeps them where they
+        // were (the VM finds its home by the file system's label).
+        a += HomeDisk.arguments(path: c.homeDisk.map { q($0.path) })
         // Drag and drop (drag-drop on only; docs/drag-and-drop.md): its port
         // and the read-only drop share after everything, the Mac folder too,
         // so turning it on or off moves no other device (DropPlan.finish).
@@ -742,6 +746,7 @@ final class Runner {
             log.write(Data("OmacVM: no microphone permission yet: the VM records nothing until its next start\n".utf8))
         }
         log.write(Data("OmacVM: \(KeyAccess.record)\n".utf8))
+        KeyAccess.askAtStart(allowed: KeyAccess.allowed, ask: KeyAccess.ask)
         log.write(Data("OmacVM: \(DockIdentity.record(launch: launch, qemu: Paths.qemu.path))\n".utf8))
         // HDR for omacvm check: on, or why not while the switch is on.
         if hdr.on || Settings.hdr {
@@ -967,11 +972,8 @@ final class Runner {
                 let on = S.read(folder: folder)
                 guard live.due(on, at: Date()), running() else { continue }
                 let cmd = S.guestCommand(on)
-                switch GuestAgent.start(socketPath: agentPath, cmd.path, cmd.args) {
-                case .noAnswer: live.noAnswer()
-                case .refused: break
-                case .started:
-                    if on != live.told { log("OmacVM: \(name): \(on ? "on" : "off") (switched while the VM runs)") }
+                if GuestAgent.start(socketPath: agentPath, cmd.path, cmd.args) == .started {
+                    if on != live.told ?? atStart { log("OmacVM: \(name): \(on ? "on" : "off") (switched while the VM runs)") }
                     live.sent(on, at: Date())
                 }
             }

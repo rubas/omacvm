@@ -71,7 +71,7 @@ expect "check.yml has an app job" 1 "$(v has_app)"
 expect "the app job runs where the macOS check runs (same runs-on)" 1 "$(v runs_on_same)"
 expect "... which is the mini for own-repo runs" 1 "$(v runs_on_mini)"
 expect "the app job skips forks, manual runs, and this fork (no Mac mini, #26)" \
-  "github.repository != 'rubas/omacvm' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)" "$(v if)"
+  "github.repository != 'rubas/OmacVM' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)" "$(v if)"
 t=$(v timeout)
 if [[ $t =~ ^[0-9]+$ ]] && (( t >= 10 && t <= 60 )); then ok "the app job has a time limit ($t min)"; else bad "the app job's timeout-minutes: '$t'"; fi
 expect "the app job's steps run bash with pipefail (build-app.sh | tee)" 1 "$(v shell_bash)"
@@ -116,6 +116,16 @@ fake() {   # DIR KEY: a runtime build-app.sh would take
   echo big > "$1/edk2/Build/obj"
   echo "$2" > "$1/inputs.sha256"
 }
+# A rebuild that stops in its last tests has put its runtime in place already:
+# the hash of the one before must not stay beside it.
+git -C "$T/r" init -q; git -C "$T/r" add src
+git -C "$T/r" -c user.name=test -c user.email=test@example.invalid commit -qm test
+printf '#!/bin/sh\necho rebuild; exit 1\n' > "$T/r/app/runtime/build-qemu-gpu-runtime.sh"
+fake "$T/r/app/runtime/.build" "$k1"
+out=$("$B" 2>&1); expect "a failed runtime build stops the app build" "1 rebuild" "$? $(tail -1 <<<"$out")"
+[[ ! -e $T/r/app/runtime/.build/inputs.sha256 ]] &&
+  ok "... and leaves no hash that vouches for its files" || bad "the old runtime's hash stayed"
+
 K1=$(printf '1%.0s' {1..64}); K2=$(printf '2%.0s' {1..64}); K3=$(printf '3%.0s' {1..64}); K4=$(printf '4%.0s' {1..64})
 expect "restore with an empty cache is a miss" miss "$(cache restore "$T/b0" "$K1")"
 [[ ! -e $T/b0 ]] && ok "a miss leaves the build folder alone" || bad "a miss made $T/b0"

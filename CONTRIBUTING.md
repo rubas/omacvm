@@ -56,7 +56,7 @@ git ls-files -z '*.py' | xargs -0 python3 -m py_compile
 (cd app/app && swift build)
 src/gestures/mac/build.sh && src/bridge/mac/build.sh
 src/omanotch/mac/test.sh
-src/bridge/mac/test.sh && src/tests/external-brightness.sh
+src/bridge/mac/test.sh && src/tests/external-brightness.sh && src/tests/bridge-client.sh
 src/tests/install-defaults.sh
 src/tests/mac-tools.sh
 src/tests/no-clt.sh
@@ -91,6 +91,7 @@ src/tests/app-battery.sh
 python3 src/app/guest/tests/test_omacvm_displays.py
 python3 src/app/guest/tests/test_idle_waits.py
 python3 src/camera/guest/tests/test_frames.py
+python3 src/gestures/guest/test-glide-lift.py
 src/tests/audio-timing.sh
 src/tests/app-nap.sh
 ```
@@ -123,6 +124,21 @@ OmacVM is OmacVM.app only. Parallels, UTM and VMware Fusion were retired in
 3.4.0 and are not added back without the owner's explicit consent
 (`src/tests/no-retired-routes.sh` checks it).
 Delete test VMs when you're done.
+
+### Clone a test VM
+
+Need more than one test VM? Build one, shut it down and clone it. A clone takes
+seconds and only the disk space it changes. A second build takes about 12 GB
+more. In the VMs folder (`~/OmacVM` unless set in the app):
+
+```bash
+from="OmacVM Test-base" to="OmacVM Test-<topic>" port=52391   # a free port
+mkdir "$to" && cp -c "$from"/{disk.img,efi-vars.fd,ssh-key,ssh-key.pub,features,ready} "$to"/
+sed -e "s/^NAME=.*/NAME='$to'/" -e "s/^SSH_PORT=.*/SSH_PORT='$port'/" "$from/vm.env" > "$to/vm.env"
+```
+
+A VM with a home disk also needs its `data.img`. Leave out `fast-network`, as
+it holds the VM's network address.
 
 ## Pull requests
 

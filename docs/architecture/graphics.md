@@ -197,7 +197,8 @@ Rules:
   (IOSurface path). The CAOpenGLLayer fallback does: the main thread draws
   inside `drawInCGLContext` holding the BQL.
 - Venus threads do not take the BQL; they talk to the main loop only
-  through the proxy's fence fd and resource callbacks.
+  through the proxy's fence fd and resource callbacks. They run at
+  user-initiated QoS, above the vCPUs and never above the main loop.
 - Only the vCPU threads ever join the VM CPU clock saver's work interval
   (ADR 0073, experimental): macOS then sets their clock by their own load.
   The main loop, vrend-sync, the present queue, the display link and the
@@ -693,6 +694,10 @@ Patches (all in `app/runtime/patches`, one per concern):
   a time (`vkr_set_walk_*`, tested against a model by
   `Tests/virgl/test-venus-descriptor-walk.c`); `Tests/virgl/test-venus-threads.c`
   drives every thread site to its refusal.
+- `virgl-venus-thread-qos.patch`: every Venus thread runs at user-initiated. A
+  ring that comes with a positive nice value stays at the default class, and
+  nothing calls `setpriority`, which on macOS slowed all of QEMU.
+  `Tests/virgl/test-venus-threads.c` (`contexts`, `priorities`).
 - `virgl-venus-test-pause.patch`, `virgl-venus-ring-lock.patch`,
   `virgl-venus-command-holds.patch` (3.2.19, ADR 0065's fourth amendment): one
   dispatch lock per Venus context (a ring per batch, the context's stream per
@@ -707,6 +712,11 @@ Patches (all in `app/runtime/patches`, one per concern):
   a primary holds the secondaries it executed in the same way (MoltenVK reads them
   when it encodes the primary at the submit); a freed held secondary stays in the
   driver as a zombie holding its pool, and a destroyed pool with one waits for it.
+- `virgl-venus-object-cache.patch` (ADR 0079): a context finds the objects it
+  named last in a table of 1024 slots instead of the hash table behind a mutex.
+  Only a thread that holds the dispatch lock uses the slots, and ids leave both
+  tables in one function (`vkr_context_drop_id_locked`). The `t-object-cache-`
+  cases of `Tests/virgl/test-venus-commands.c`.
 - `virgl-set-type-without-egl.patch`: Vulkan windows. Hyprland imports a
   Venus image (a Metal heap) as a dma-buf (`PIPE_RESOURCE_SET_TYPE` in its
   virgl context). macOS OpenGL cannot import it, and the old EINVAL ended

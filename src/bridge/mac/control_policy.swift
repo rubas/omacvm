@@ -54,7 +54,7 @@ func validJobID(_ s: String) -> Bool {
 }
 
 /// A JSON object with only `allowed` keys, or nil for no body.
-func strictObject(_ body: Data, allowed: Set<String>) throws(PolicyError) -> [String: Any]? {
+func strictObject(_ body: Data, allowed: Set<String>) throws -> [String: Any]? {
   if body.isEmpty { return nil }
   guard body.count <= controlBodyMax else { throw PolicyError(413, "too-large", "body over \(controlBodyMax) bytes") }
   guard let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
@@ -81,7 +81,7 @@ func strictInt(_ v: Any?, in range: ClosedRange<Int>) -> Int? {
 
 /// Method + path + body -> one of the allowed requests, or why not.
 func controlRoute(method: String, path: String, body: Data, known: Set<String>) -> Result<ControlRoute, PolicyError> {
-  do throws(PolicyError) {
+  do {
     guard path.hasPrefix("/omacvm/") else { throw PolicyError(404, "not-found", "not found") }
     let sub = String(path.dropFirst("/omacvm/".count))
     switch (method, sub) {
@@ -172,8 +172,10 @@ func controlRoute(method: String, path: String, body: Data, known: Set<String>) 
     default:
       throw PolicyError(404, "not-found", "not found")
     }
+  } catch let e as PolicyError {
+    return .failure(e)
   } catch {
-    return .failure(error)
+    return .failure(PolicyError(400, "bad-request", "bad request"))
   }
 }
 
@@ -623,24 +625,24 @@ func logSafe(_ s: String) -> String {
 /// The exact command for a job: a fixed argv, no shell. `commit` only for
 /// update, from the manifest the Mac verified itself. reinstall repairs the
 /// named features only. The VM by name and app (a name may be in two apps).
-func jobArgv(cli: String, _ r: JobRequest, vm: String, type: String, commit: () -> Result<String, PolicyError>) -> Result<[String], PolicyError> {
+func jobArgv(cli: String, _ r: JobRequest, vm: String, type: String, commit: String?) -> [String] {
   let which = ["--vm", vm, "--vm-type", type]
   switch r.action {
   case .enable, .disable:
-    return .success([cli, r.action.rawValue] + r.features + which + ["--yes", "--transaction"])
+    return [cli, r.action.rawValue] + r.features + which + ["--yes", "--transaction"]
   case .reinstall:
-    return .success([cli, "apply"] + which + ["--transaction", "--yes"] + r.features.flatMap { ["--reinstall", $0] })
+    return [cli, "apply"] + which + ["--transaction", "--yes"] + r.features.flatMap { ["--reinstall", $0] }
   case .update:
-    return commit().map { [cli, "update"] + which + ["--transaction", "--yes", "--commit", $0] }
+    return [cli, "update"] + which + ["--transaction", "--yes"] + (commit.map { ["--commit", $0] } ?? [])
   case .graphics:
     // The value is one of graphicsChoices (controlRoute); OmacVM.app VMs only.
-    return .success([cli, "graphics"] + r.features + which + ["--yes"])
+    return [cli, "graphics", r.features.first ?? "auto"] + which + ["--yes"]
   case .notch:
     // The value is one of notchChoices (controlRoute); OmacVM.app VMs only.
     switch r.features.first {
-    case "skip-on": return .success([cli, "notch", "--skip", "on"] + which + ["--yes"])
-    case "skip-off": return .success([cli, "notch", "--skip", "off"] + which + ["--yes"])
-    default: return .success([cli, "notch"] + r.features + which + ["--yes"])
+    case "skip-on": return [cli, "notch", "--skip", "on"] + which + ["--yes"]
+    case "skip-off": return [cli, "notch", "--skip", "off"] + which + ["--yes"]
+    default: return [cli, "notch", r.features.first ?? "native"] + which + ["--yes"]
     }
   }
 }
@@ -768,20 +770,20 @@ func cliIsAppCopy(_ cli: String, hasGit: Bool) -> Bool {
 /// POST /omacvm/app-update: the Bridge only says yes; OmacVM.app (which relays
 /// the request) checks its own signed feed and updates itself. Only for the
 /// app's own VMs, only when the Mac's omacvm is the app's copy, only forward.
-func appUpdateGate(viaApp: Bool, vmType: String, macAppCopy: Bool, release: String?, mac: String) -> Result<String, PolicyError> {
+func appUpdateGate(viaApp: Bool, vmType: String, macAppCopy: Bool, release: String?, mac: String) -> PolicyError? {
   guard viaApp, vmType == "app" else {
-    return .failure(PolicyError(409, "not-app", "the Mac updates OmacVM.app only for its own VMs: update it on the Mac"))
+    return PolicyError(409, "not-app", "the Mac updates OmacVM.app only for its own VMs: update it on the Mac")
   }
   guard macAppCopy else {
-    return .failure(PolicyError(409, "not-app-copy", "this Mac has an OmacVM checkout: u updates the Mac and this VM as usual"))
+    return PolicyError(409, "not-app-copy", "this Mac has an OmacVM checkout: u updates the Mac and this VM as usual")
   }
   guard let release else {
-    return .failure(PolicyError(409, "no-update", "no verified update on the Mac: check for updates first"))
+    return PolicyError(409, "no-update", "no verified update on the Mac: check for updates first")
   }
   guard versionLess(mac, release) == true else {
-    return .failure(PolicyError(409, "not-newer", "OmacVM.app has \(mac), the release \(release): nothing newer"))
+    return PolicyError(409, "not-newer", "OmacVM.app has \(mac), the release \(release): nothing newer")
   }
-  return .success(release)
+  return nil
 }
 
 /// The manifest's fields that are used, checked after its signature.
@@ -1335,8 +1337,7 @@ struct ConnectionGate {
 
 /// How a manifest fetch ended. The manifest came but its .sig is missing on
 /// the server (404/403/410): an unsigned release, refused, not "offline".
-enum FeedFetch: Equatable { case got(Data, Data), offline(String), unsigned(String) }
-enum FeedDownload { case data(Data), failed(String) }
+enum FeedFetch: Equatable { case got, offline(String), unsigned }
 
 /// The manifest fetch's retries, as OmacVM.app's FetchRetry: GitHub's release
 /// downloads fail now and then for a moment (a 504 from latest/download). A
@@ -1399,14 +1400,9 @@ func feedProblem(status: Int?, what: String, url: URL) -> String? {
   return nil
 }
 
-func feedFetch(manifest: FeedDownload, sig: @autoclosure () -> FeedDownload) -> FeedFetch {
-  switch manifest {
-  case .failed(let e): return .offline(e)
-  case .data(let data):
-    switch sig() {
-    case .data(let signature): return .got(data, signature)
-    case .failed(let e):
-      return ["HTTP 404", "HTTP 403", "HTTP 410"].contains(e) ? .unsigned(e) : .offline(e)
-    }
-  }
+func feedFetch(manifest: Data?, manifestError: String?, sig: Data?, sigError: String?) -> FeedFetch {
+  guard manifest != nil else { return .offline(manifestError ?? "no answer") }
+  if sig != nil { return .got }
+  if let e = sigError, ["HTTP 404", "HTTP 403", "HTTP 410"].contains(e) { return .unsigned }
+  return .offline(sigError ?? "no answer")
 }

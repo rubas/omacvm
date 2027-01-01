@@ -7,7 +7,8 @@ in more words.
 
 - **iPhone simulators as windows in Omarchy** (experimental, off by default). Open the iPhone, iPad
   and Apple Watch simulators of this Mac or another Mac with Xcode as regular windows in Omarchy.
-  They show at full sharpness without opening an app on the Mac. Touch, scroll, keyboard, text
+  They show at full sharpness without opening an app on the Mac. The window floats in the shape of
+  the device and keeps it when you resize or turn it. Super+T tiles it. Touch, scroll, keyboard, text
   clipboard, screenshots and rotation work in the window. There is no sound yet. On the Mac, turn on
   Remote Login and run `omacvm enable mac-windows`. Then restart the VM once unless you use the fast
   network ([docs/mac-windows.md](docs/mac-windows.md)).
@@ -22,14 +23,92 @@ in more words.
   list applied to `10.0.2.2` and its IPv6 address. It now also applies when a program in the VM sends to
   an address that means the Mac itself there, such as `127.0.0.1`, `::1` or a link-local one
   ([docs/routes/app.md](docs/routes/app.md)).
-- **Keys show sooner in Chromium, Chrome and Brave while a page moves.** Chromium-based browsers in the
-  VM now keep one finished frame waiting instead of two, so on a page that animates a key reaches the
-  screen about 10 ms sooner at 120 Hz (46 ms instead of 56 to the frame in a test VM). OmacVM puts
-  `--double-buffer-compositing` into each browser's flags file in `~/.config`, and into
-  `electron-flags.conf` for Electron apps that read it. Typing on a still page or in a terminal stays as
-  it was. A page that keeps the GPU busy for the whole refresh draws a few frames a second fewer. It
-  needs Update VM and a restart of the browser. How the time splits:
-  [docs/experiments/key-latency.md](docs/experiments/key-latency.md).
+- **Keyboard access: OmacVM is in the list by itself.** Allow… asked macOS with a request that no
+  list of Privacy & Security shows (macOS 27.2: OmacVM was in no list, and had to be added with +).
+  OmacVM now asks with Accessibility's own request, so macOS lists OmacVM under Accessibility
+  ("Device Control and Data Access" on macOS 27.2), switched off, and you only turn it on. It asks at
+  each start of a VM too while macOS refuses the VM's key tap; the dialog holds no start. A grant
+  that works is kept as before, and a further click on Allow… changes nothing.
+- **Scrolling keeps its speed when you lift your fingers.** With macOS-native scroll momentum on, a
+  page slowed down for a moment after a flick before it glided on. It now picks up macOS's own speed
+  about 25 ms sooner, three frames at 120 Hz, and glides as far as before.
+- **The VM wakes the Mac less often.** After each bit of work, the VM's processors now go to sleep
+  sooner. macOS has to wake for the VM about a third less often, on an idle desktop and with a
+  spinner in a terminal or a moving picture. Update VM brings it.
+- **A home disk mounts without `discard`.** Programs that sync many small files, such as SQLite with a
+  rollback journal, take a third less time there. What you delete goes back to the Mac with Omarchy's
+  weekly trim.
+- **Ready for Omarchy after 4.6.** The bar and the wallpaper around the notch also fit the newer
+  shell on Omarchy's quattro branch, as of 30 December 2026.
+- **A build of your own stays yours.** An OmacVM.app that you built and signed with your own
+  certificate no longer puts the release over itself, with Check Now, `u` in the control centre or
+  `omacvm update`. Each of them says why. A copy under another name still updates.
+- **The VM keeps working while the Mac is busy, with the memory-optimized kernel**: when other
+  programs filled the Mac's cores, the VM could slow to a crawl, as Linux's locks made every CPU of the
+  VM wait for the one next in line, also while macOS was not running that one. The kernel now has the
+  fallback for VMs that Linux has on x86 (ADR 0081). With 18 vCPUs on an 18-core Mac and 8 busy threads
+  on it, a small kernel build in the VM takes 11 to 16 s instead of 22 s to more than 50 s, depending
+  on the VM's huge pages setting. It comes with the VM's next kernel build, and `omacvm check` shows
+  it as "VM spinlocks".
+- **Vulkan apps in the VM that draw a lot are up to twice as fast** on macOS 26 and newer: each draw
+  copies less on the Mac, and the Mac finds the app's objects faster. WebGL Aquarium with 30,000 fish
+  in Chromium on Vulkan goes from 47 to 102 fps on an M5 Max. Programs on OpenGL stay as they were.
+- **A busy Mac slows Vulkan apps in the VM less**: their threads on the Mac now go before most other work
+  there. With every core of an M5 Max busy, WebGL Aquarium in Chromium on Vulkan goes from 70 to 80 fps.
+- **A Vulkan app that prepares its shaders on a low-priority thread no longer slows the whole VM**: all
+  of QEMU got that priority and kept it until the VM's next start.
+
+## 3.9.0
+
+New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a
+firewall on the Mac, music that keeps playing when a recording starts, and trackpad fixes. Needs the
+app update; the guest parts come with Update VM.
+
+- **New VMs get everything again** (#910, #911 by @montj2): since Omarchy published its own build of
+  glibc on 29 December 2026, a new VM built on the Mac stopped at the trackpad gestures, a downloaded
+  one came up without its Vulkan driver (OpenGL only), and Update VM refused packages because of an
+  older copy in a second repository. Update VM repairs a downloaded VM. The messages now name what to
+  do on the Mac, and a package you hold back in the VM's pacman.conf when that is the cause.
+- **No more one-second freezes with a firewall on the Mac** (#912, #913 by @mlamoure): with an app
+  like Little Snitch, the whole VM could stand still for about a second when one of its programs
+  closed a network connection, several times a minute. It now runs on. A VM that opens connections by
+  the hundred also no longer uses up the file descriptors the app itself needs.
+- **Music keeps playing when a recording starts** (#908 by @rubas): when a program in the VM records,
+  sound no longer stops while the Mac's microphone starts up, about half a second with a USB
+  display's microphone. A microphone that drops out during a recording is picked up again, and
+  `omacvm check` names the error when one does not start.
+- **Quick two-finger flicks scroll the right way** (#901, #903 by @rubas): a fast flick that macOS
+  also took for a pinch scrolled backwards or much too far. It now stays a scroll. Zooming with small
+  pinches still works, and now also with one finger resting while the other moves.
+- **Scrolling stays right next to dictation and hotkey apps** (#902, #904 by @rubas): some of them
+  pass your input on through a copy of the trackpad, which scrolled the wrong way and at the wrong
+  speed and clicked on a light tap. The copies now get the trackpad's settings.
+- **Natural scrolling switched on the Mac reaches a running VM** (#905 by @rubas) within a couple of
+  seconds. Before, slow scrolling kept the old direction until the VM connected again.
+- **3 and 4 fingers switch workspaces on new VMs with Omarchy 4.6** and follow your fingers, as on
+  every other VM. Omarchy 4.6 brings trackpad gestures of its own, and on a new VM they took over:
+  3 fingers switched only once lifted and the other way round, 4 fingers and a Magic Mouse's swipe moved
+  the window along, and 4 fingers down made it full screen instead of closing Mission Control. Omarchy's
+  swipes up and down stay, a gesture line of your own in `~/.config/hypr` wins over Omarchy's, and
+  `omacvm check` says which fingers switch workspaces. VMs updated from Omarchy 4.5 had kept theirs;
+  docs/features.md says how to switch Omarchy's new up and down on there.
+- **Trackpad settings count right after Update VM**: some could stay without effect until the next login.
+- **`omacvm check` sees short freezes** (#829, #912): freezes of the VM between 0.3 and 2 seconds were
+  not counted, so it said "no stall seen". It now warns when there were 6 or more in ten minutes, and
+  names what held the VM.
+- **A disk of its own for your home folder** (experimental, off by default; #805 by @rubas): **Home
+  disk** in the app's setup, or `omacvm build --home-gb N`, builds a VM whose `/home` is a second disk
+  on xfs. The system stays on btrfs with its update snapshots. Work that changes files in place is
+  faster there: 1.1 to 1.7 times the synced 4 KiB writes a second and 1.4 to 1.8 times the transactions
+  of a PostgreSQL benchmark on a Mac mini M4. git clone and compiles take the same. The home disk only
+  takes what it holds, gives back what you delete, and can grow in the VM window (Home disk › Change…),
+  not shrink. Only for new VMs built on this Mac; nothing changes for your other VMs.
+- **`omacvm check` asks the Bridge whether it finds the VM** (#884, reported by @gabriel-wilkes): a new
+  line, "Bridge finds this VM", gives the Bridge's reason when it does not. Before, everything was ok
+  while Graphics, Touch ID and the control centre in the VM said "needs the Mac".
+- For developers: the runtime build takes virglrenderer's source from Buildroot's mirror, else from
+  GitLab, and the pinned checksum decides (#907 by @rubas); CI refreshes its package lists before the
+  guest tests (#906 by @rubas); a build test no longer fails now and then (#909 by @rubas).
 
 ## 3.8.1
 
