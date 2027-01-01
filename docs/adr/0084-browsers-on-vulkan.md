@@ -67,5 +67,14 @@ Option 2.
 
 ## Consequences
 
-NUMBERS
+- A page whose shader never ends costs Chrome its GPU process, and WebGL works again in
+  the next page. On OpenGL the Mac's GPU hung again every 10 seconds while the page was
+  open.
+- Each picture a browser shares takes its size once more on the Mac, 15 MB for one of
+  2560x1440.
+- Decoded pictures are 1088 rows high for 1080 rows of video. On OpenGL Chrome squeezes
+  them into 1080 rows. On Vulkan it cuts the last 8 off, which is right.
+- HDR and Show frames directly keep the browsers on OpenGL until their buffers are shared
+  too.
+- It works with the Venus drivers of Mesa 26.2.4 and 26.3.1 in the VM.
 

@@ -5,7 +5,7 @@ in more words.
 
 ## Unreleased
 
-- **Google Chrome, Chromium and Brave draw with Vulkan** on macOS 26 and newer. NUMBERSCHANGE
+- **Google Chrome, Chromium and Brave draw with Vulkan** on macOS 26 and newer.
   Nothing to set: after Update VM and the VM's next start the browsers use it from their own next
   start. Video still decodes in hardware. They stay on OpenGL with HDR or **Show frames directly** on,
   and `omacvm disable browser-vulkan` puts them back. A flags file with an `--use-angle` of your own
