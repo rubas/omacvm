@@ -587,6 +587,22 @@ static bool disjoint_parent(struct disjoint_parent *p, VkBindImageMemoryInfo bin
    return true;
 }
 
+/* vkGetImageMemoryRequirements of a DISJOINT image: it has no plane info to give (KosmicKrisp
+ * reads one and ends the process) */
+static int disjoint_reqs_v1_case(void)
+{
+   struct disjoint_parent p;
+   VkBindImageMemoryInfo binds[2];
+   if (!disjoint_parent(&p, binds))
+      return SKIP;
+   VkMemoryRequirements out = { 0 };
+   struct vn_command_vkGetImageMemoryRequirements a = {
+      .device = (VkDevice)dev, .image = (VkImage)p.image, .pMemoryRequirements = &out };
+   D->dispatch_vkGetImageMemoryRequirements(D, &a);
+   printf("size %" PRIu64 "\n", out.size);
+   return vkr_context_get_fatal(ctx) ? FATAL : out.size ? WORKS : REFUSED;
+}
+
 static int disjoint_planes_case(void)
 {
    struct disjoint_parent p;
@@ -882,14 +898,14 @@ struct test_case {
 };
 
 static const struct test_case cases[] = {
-   /* the bug and the root cause (#598): Zink's linear render target */
-   { "zink-linear", E_REFUSED_KK },
-   { "zink-query", E_REFUSED_KK },
-   /* the same with EXTENDED_USAGE (Mesa 26.3's Zink, X11 windows): KosmicKrisp's own query
-    * skips its usage checks and says yes (virgl-venus-linear-input-attachment.patch) */
-   { "zink-extended", E_REFUSED_KK },
-   { "zink-extended-modifier", E_REFUSED_KK },
-   { "zink-extended-query", E_REFUSED_KK },
+   /* Zink's linear render target ended QEMU (#598): KosmicKrisp makes it since
+    * mesa-kosmickrisp-linear-attachments.patch, and its views (view-linear below) */
+   { "zink-linear", E_WORKS },
+   { "zink-query", E_WORKS },
+   /* the same with EXTENDED_USAGE (Mesa 26.3's Zink, X11 windows) */
+   { "zink-extended", E_WORKS },
+   { "zink-extended-modifier", E_WORKS },
+   { "zink-extended-query", E_WORKS },
    { "linear-extended", E_WORKS },
    /* must keep working: window buffers, plain linear colour images */
    { "wsi-linear", E_WORKS },
@@ -934,7 +950,7 @@ static const struct test_case cases[] = {
    /* queries that take an image description */
    { "devreq-mip-too-many", E_REFUSED },
    { "devreq-linear-d32", E_REFUSED },
-   { "devreq-zink", E_REFUSED_KK },
+   { "devreq-zink", E_WORKS },
    { "devreq-wsi", E_WORKS },
    { "devreq-ok", E_WORKS },
    { "devlayout-level", E_REFUSED },
@@ -981,6 +997,7 @@ static const struct test_case cases[] = {
    { "layout-ok", E_WORKS },
    { "layout-memory-plane0", E_WORKS },
    { "reqs-plane1", E_REFUSED },
+   { "reqs-v1-disjoint", E_REFUSED_OR_SKIP },
    /* image views */
    { "view-levels", E_FATAL },
    { "view-layers", E_FATAL },
@@ -993,6 +1010,10 @@ static const struct test_case cases[] = {
    { "view-3d-levels", E_FATAL },
    { "view-2d-of-3d-slice9", E_FATAL },
    { "view-2d", E_WORKS },
+   { "view-linear", E_WORKS },
+   { "view-linear-array", E_WORKS },
+   { "view-linear-input", E_WORKS },
+   { "view-linear-input-array", E_WORKS },
    { "view-remaining", E_WORKS },
    { "view-cube", E_WORKS },
    { "view-cubearray12", E_WORKS },
@@ -1296,6 +1317,8 @@ static int run_case(const char *name)
       return layout_case(VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 0);
    if (IS("layout-memory-plane0"))
       return layout_case(VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, 0, 0, 1);
+   if (IS("reqs-v1-disjoint"))
+      return disjoint_reqs_v1_case();
    if (IS("reqs-plane1"))
       return reqs_plane_case();
    if (IS("view-levels"))
@@ -1323,6 +1346,12 @@ static int run_case(const char *name)
    if (IS("view-2d-of-3d-slice9"))
       return view_case(with(info, VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT, 1, 4),
                        VK_IMAGE_VIEW_TYPE_2D, BGRA, COLOR(0, 1, 9, 1));
+   if (!strncmp(name, "view-linear", 11)) {
+      const VkImageUsageFlags input = strstr(name, "input") ? CA | IA : 0;
+      info = image_info(BGRA, LIN, S | TS | TD | input);
+      return view_case(info, strstr(name, "array") ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D,
+                       BGRA, COLOR(0, 1, 0, 1));
+   }
    if (IS("view-2d"))
       return view_case(info, VK_IMAGE_VIEW_TYPE_2D, BGRA, COLOR(0, 1, 0, 1));
    if (IS("view-remaining")) {

@@ -1,0 +1,64 @@
+# 0084: The VM's browsers on Vulkan, without X11 and without a copy
+
+Status: accepted, built (`browser-vulkan`). Builds on
+[0035](0035-graphics-setting.md), [0047](0047-vulkan-windows-without-a-copy.md) and
+[0079](0079-what-a-vulkan-draw-costs-on-the-mac.md).
+
+## Context
+
+Chrome in the VM draws pages and WebGL with OpenGL. Each call goes through virgl to
+Apple's OpenGL. Chrome can also draw with Vulkan, through ANGLE, Venus and
+KosmicKrisp on Metal, which is much faster with many draws. Up to now that needed
+X11, flags and a copy of each frame through shared memory.
+
+Chrome doesn't composite with Vulkan on Wayland, but it takes ANGLE on Vulkan as
+its OpenGL there. It then makes its window buffers with the guest's GBM and
+imports them into Vulkan, and it does the same with each picture of a decoded
+video. On the Mac these buffers are OpenGL textures of vrend. Venus couldn't
+import them, so Chrome's GPU process ended and Chrome drew on the CPU.
+
+Apple's OpenGL can't draw into memory that Vulkan uses, except into an IOSurface
+bound as a `GL_TEXTURE_RECTANGLE`. KosmicKrisp can import the pages of an
+IOSurface as host memory, but it had no linear images to draw into.
+
+## Options
+
+1. Keep the pictures in one place, an IOSurface, with vrend on a RECTANGLE
+   texture. Hyprland's shaders sample 2D textures, so vrend would need a 2D copy
+   for each of them anyway.
+2. Keep the texture as it is and give it an IOSurface beside it. The GPU copies
+   the picture from one to the other when the other side needs it.
+3. virglrenderer !1750 emulates shared memory between Venus contexts. vrend
+   isn't part of it, and vrend's buffers are the ones Chrome needs.
+4. Move the whole desktop to Vulkan (Zink in the guest). Zink on KosmicKrisp has
+   OpenGL 2.1 only ([0064](0064-ghostty-on-the-cpu.md)'s amendment has the one
+   app that gets more).
+
+## Decision
+
+Option 2.
+
+- `virgl-venus-classic-import.patch`: a 2D texture that a Venus context attaches
+  gets an IOSurface, laid out as KosmicKrisp lays out a linear image. vkr imports
+  its pages for the one image the memory is dedicated to, after it checked the
+  format, the size and the row pitch. Only textures a Venus context attaches pay
+  for it.
+- vrend copies the texture into the IOSurface at the end of a submit or an upload
+  that wrote it, before the guest's fence. It copies the other way before it
+  reads the texture. Both copies run on the GPU and keep every byte.
+- `mesa-kosmickrisp-linear-attachments.patch`: KosmicKrisp draws into linear
+  images (Mesa !44990, still in review).
+- A decoded picture is one image with two planes in two buffers. ANGLE binds them
+  one by one, and vkr makes the image `DISJOINT` for that.
+- The feature `browser-vulkan` puts two switches into the flags files of Chrome,
+  Chromium and Brave. A unit checks before each desktop start that the app shares
+  pictures (`omacvm.vkbrowser=1`) and that the VM has a Venus driver, and takes
+  the switches out if not. The app leaves the marker out with OpenGL graphics,
+  MoltenVK, GPU safe mode, HDR and Show frames directly.
+- The second switch turns off primitive restart for lists. Metal has it for strips
+  only, so KosmicKrisp would rewrite the indices of each draw in a compute pass.
+
+## Consequences
+
+NUMBERS
+

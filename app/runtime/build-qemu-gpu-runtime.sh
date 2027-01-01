@@ -2088,6 +2088,14 @@ fi
 # OmacVM: 8-bit and 10-bit scanout buffers as IOSurfaces, for QEMU's direct present
 # (omacvm-cocoa-present-direct.patch).
 patch -d "$virgl_source" -p1 -f -i "$native_dir/patches/virgl-scanout-iosurface.patch"
+# A GL texture that the guest imports into Vulkan: an IOSurface beside it that KosmicKrisp
+# imports, so Chrome draws its windows and video with ANGLE on Vulkan (ADR 0084). Last: it is
+# made against the tree with all the patches above.
+patch -d "$virgl_source" -p1 -f -i "$native_dir/patches/virgl-venus-classic-import.patch"
+[[ $(grep -c 'vrend_share_write(ctx, ' "$virgl_source/src/vrend/vrend_renderer.c") == 2 ]] && \
+  grep -q '^   vrend_share_push();' "$virgl_source/src/vrend/vrend_renderer.c" && \
+  grep -q 'vkr_device_memory_import_share(' "$virgl_source/src/venus/vkr_device_memory.c" || \
+  die "vrend_renderer.c, vkr_device_memory.c: a GL texture is not shared with Venus (classic-import patch)"
 # SPIRV-Tools' validator for Venus (virgl-venus-spirv-validate.patch): a static library with
 # hidden symbols, so libvirglrenderer exports none of them (MoltenVK carries a private copy of
 # its own), spirv-tools-*.patch applied; once more with AddressSanitizer for the CPU test.
