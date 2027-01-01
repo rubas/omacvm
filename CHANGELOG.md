@@ -59,6 +59,9 @@ in more words.
   there. With every core of an M5 Max busy, WebGL Aquarium in Chromium on Vulkan goes from 70 to 80 fps.
 - **A Vulkan app that prepares its shaders on a low-priority thread no longer slows the whole VM**: all
   of QEMU got that priority and kept it until the VM's next start.
+- **Light animations in the VM are a little more even.** macOS ran the VM's timers up to 5 ms late, and
+  the desktop in the VM draws on one of them. Now it is about 1 ms, and at 120 Hz fewer frames show
+  twice. Needs the app update.
 
 ## 3.9.0
 
