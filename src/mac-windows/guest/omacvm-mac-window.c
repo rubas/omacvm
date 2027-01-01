@@ -923,8 +923,8 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     if (repeats) stop_repeat(); // of the key before
     if (phase != LIVE) { if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) try_again(); return; }
     bool command = mods & (MOD_CTRL | MOD_CMD);
-    if (!command && compose) {
-        xkb_compose_state_feed(compose, sym);
+    // Shift and other modifiers are no part of it, and would repeat what came last.
+    if (!command && compose && xkb_compose_state_feed(compose, sym) == XKB_COMPOSE_FEED_ACCEPTED) {
         switch (xkb_compose_state_get_status(compose)) {
         case XKB_COMPOSE_COMPOSING: case XKB_COMPOSE_CANCELLED: return;
         case XKB_COMPOSE_COMPOSED: sym = xkb_compose_state_get_one_sym(compose); break;
