@@ -32,6 +32,8 @@ in more words.
 - **Scrolling keeps its speed when you lift your fingers.** With macOS-native scroll momentum on, a
   page slowed down for a moment after a flick before it glided on. It now picks up macOS's own speed
   about 25 ms sooner, three frames at 120 Hz, and glides as far as before.
+- **Trackpad gestures work as soon as the Mac wakes.** After the Mac slept, swipes and scroll momentum
+  came back to the VM about 2 seconds after the wake. They now come back at once. Update VM brings it.
 - **The VM wakes the Mac less often.** After each bit of work, the VM's processors now go to sleep
   sooner. macOS has to wake for the VM about a third less often, on an idle desktop and with a
   spinner in a terminal or a moving picture. Update VM brings it.
