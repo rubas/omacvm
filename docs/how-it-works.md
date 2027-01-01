@@ -82,8 +82,10 @@ Gestures, `notchcast` in the VM.
   size, refresh rate and place in your macOS arrangement
   ([every Mac display](routes/app.md#every-mac-display)).
 - **The memory-optimized kernel** (`src/kernel/`, opt-in) is Arch Linux ARM's
-  own `linux-aarch64`, rebuilt with transparent huge pages always on and
-  MGLRU; the stock kernel stays in GRUB as a fallback.
+  own `linux-aarch64`, rebuilt with transparent huge pages always on, MGLRU
+  and spinlocks for a VM, which keep the VM working while other work fills the
+  Mac's cores ([ADR 0081](adr/0081-spinlocks-for-a-vm.md)); the stock kernel
+  stays in GRUB as a fallback.
 - **Memory** (`src/memory/`): the guest keeps a small zram (a quarter of its
   memory, at most 8 GiB; Omarchy 4.5's own default is all of it) and reclaims
   smoothly instead of hoarding. What the VM frees leaves QEMU's
@@ -91,7 +93,9 @@ Gestures, `notchcast` in the VM.
   (`page_reporting_order` 6; the kernel's default is 2 MiB blocks, which
   leaves most of a freed page cache in it). From 3.2.12 it also goes back to
   the Mac: QEMU tells macOS it may take those pages (ADR 0062). 3.2.11's QEMU
-  kept holding them until the VM stopped (ADR 0059).
+  kept holding them until the VM stopped (ADR 0059). With the
+  memory-optimized kernel the VM joins smaller free blocks every 5 minutes so
+  that they go back too, also while you work (ADR 0080).
 
 ## The wallpaper
 

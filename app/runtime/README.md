@@ -355,6 +355,11 @@ commit 82927e9. Changes here:
   The charge goes with the storage: it lasts until the last holder is gone
   (the memory, memory imported from it, the guest's blob), so a kept dma-buf
   fd or mapping still counts. Checked by `Tests/virgl/test-venus-budget-storage.c`
+- `patches/virgl-venus-thread-qos.patch`: the Venus threads run at
+  user-initiated, so a busy Mac holds a VM app's Vulkan back less (WebGL
+  Aquarium on Vulkan, M5 Max with a busy loop per core: 70 -> 80 fps). vkr no
+  longer calls `setpriority`, which on macOS gave all of QEMU the nice value of
+  an app's pipeline thread. Checked by `Tests/virgl/test-venus-threads.c`
 - `patches/virgl-venus-lost-context-count.patch`: a Venus context vkr's ring
   thread ends counts in the status file (`OMACVM_GPU_MEMORY_STATUS`) like a GL
   one: lost, the app's name, why `venus` (or `guard` after a budget refusal of
@@ -363,6 +368,12 @@ commit 82927e9. Changes here:
   counted ("ended while the guest closed it"). Checked by
   `Tests/virgl/test-venus-lost-count.c` and `test-venus-robust.c` (l-lost,
   l-teardown)
+- `patches/virgl-venus-object-cache.patch`: a Venus context keeps the objects
+  its commands named last in a small table, so most lookups need no mutex and no
+  hash search (WebGL Aquarium on Vulkan, M5 Max: 87 -> 102 fps). Only a thread
+  that holds the context's dispatch lock uses it, and an id that leaves the
+  object table leaves it too. Checked by `Tests/virgl/test-venus-commands.c`
+  (t-object-cache-), ADR 0079
 - `patches/qemu-cocoa-idle-refresh.patch`: QEMU's refresh tick (every 8 ms on
   a 120 Hz display, for every output) slows to 500 ms after a second without
   work for it (2D updates, new scanouts, the extra outputs' windows) and comes
@@ -460,7 +471,10 @@ commit 82927e9. Changes here:
   `build-kosmickrisp.sh` in name order (their hash is in its stamp).
   `mesa-kosmickrisp-shared-align.patch` declares a compute shader's shared
   memory 16-byte aligned; as a plain char array the MSL compiler made every
-  access to it slow (WebGPU matmul in a VM on an M2: ~256 -> ~757 GFLOPS, MoltenVK ~895)
+  access to it slow (WebGPU matmul in a VM on an M2: ~256 -> ~757 GFLOPS, MoltenVK ~895).
+  `mesa-kosmickrisp-draw-upload.patch` copies about half as much per draw and
+  keeps the memory it records into from one frame to the next (recording a
+  draw on an M5 Max: 0.43 -> 0.14 us), ADR 0079
 - `patches/virgl-test-shader-fault.patch`: test runtimes only
   (`OMACVM_RUNTIME_TEST_HOOKS=1 ./build-qemu-gpu-runtime.sh`): refuse shaders
   whose GLSL contains `OMACVM_VIRGL_TEST_FAIL_GLSL`. Such a runtime is marked
@@ -496,7 +510,10 @@ state and aborts on one that leaves a buffer.
 
 Build: `./build-qemu-gpu-runtime.sh` (about 70 seconds, needs only the Command
 Line Tools; the firmware about 2 minutes more the first time, then kept in
-`.build/edk2`). Output: `.build/qemu-gpu-runtime` and `.build/firmware`.
+`.build/edk2`). The downloaded sources stay in `.build/archives`, so a rebuild
+after a changed patch gets them there. Only KosmicKrisp's Python tools come from
+PyPI again, with a pinned hash. Output: `.build/qemu-gpu-runtime` and
+`.build/firmware`.
 
 QEMU is GPL-2.0. Anyone who gets a built app must also be able to get this
 source and the patches.

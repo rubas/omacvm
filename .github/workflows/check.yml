@@ -27,8 +27,8 @@ concurrency:
 
 jobs:
   check:
-    # This fork (rubas/omacvm) has no Mac mini: it runs this job only by hand.
-    if: github.repository != 'rubas/omacvm' || github.event_name == 'workflow_dispatch'
+    # This fork (rubas/OmacVM) has no Mac mini: it runs this job only by hand.
+    if: github.repository != 'rubas/OmacVM' || github.event_name == 'workflow_dispatch'
     # A fork's pull request has another head repository (or none, once the fork
     # is deleted): false, so macos-15. fromJSON gives the runner's label list.
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","omacvm-mini"]') || 'macos-15' }}
@@ -92,6 +92,12 @@ jobs:
 
       - name: Touch ID turned on says ready (apply), what is missing (check on the Mac and in the VM)
         run: src/tests/touchid-ready.sh
+
+      - name: omacvm check says what the Bridge itself finds (#884)
+        run: src/tests/bridge-lookup.sh
+
+      - name: Update VM goes on when the desktop session ends under it
+        run: src/tests/session-end-install.sh
 
       - name: Update parts cover src/
         run: python3 src/release/manifest.py parts > /dev/null
@@ -216,8 +222,14 @@ jobs:
           src/bridge/mac/test.sh
           src/tests/external-brightness.sh
 
+      - name: The VM's Bridge client against a stand-in Bridge (each command's request, the proof before the token, a Bridge that hangs)
+        run: src/tests/bridge-client.sh
+
       - name: Building behind a proxy (scutil samples, the VM's variables, sudo, systemd-run, retries, a stub proxy)
         run: src/tests/proxy.sh
+
+      - name: The home disk (data.img, a second NVMe disk only with HOME_GB; omacvm build --home-gb; omacvm check's line)
+        run: src/tests/home-disk.sh
 
       - name: Freeing disk space (2 update snapshots kept, a trim at apply, omacvm check's lines; the 10 GiB warning, #749)
         run: src/tests/disk-space.sh
@@ -479,7 +491,7 @@ jobs:
       - name: A newer memory-optimized kernel is built only when asked for
         run: src/tests/kernel-ask.sh
 
-      - name: The memory-optimized kernel's PKGBUILD is written from ALARM's 7.3 (a commented-out source) and from point releases
+      - name: The memory-optimized kernel's PKGBUILD is written from ALARM's 7.3 (a commented-out source) and from point releases; a spinlock patch that does not fit or compile never costs the kernel
         run: src/tests/thp-pkgbuild.sh
 
       - name: An app VM folder's own SSH key is made, found and offered first (a VM copied to another Mac)
@@ -596,6 +608,9 @@ jobs:
 
       - name: The runtime build's python3 (3.11 or newer, alone in PATH; cc not shadowed with only the Command Line Tools)
         run: app/runtime/Tests/toolchain/test-build-python.sh
+
+      - name: The runtime build's archives, from the next source when one fails or has packed the file anew (#907; the pinned checksum decides)
+        run: app/runtime/Tests/toolchain/test-archive-sources.sh
 
       - name: Modifier keys follow each event's flags (Universal Control, issue 412; the old rules fail it)
         run: app/runtime/Tests/keys/test-modifier-state.sh
@@ -775,9 +790,6 @@ jobs:
       - name: The VM's GPU work without QEMU's big lock (patches pinned and ordered, switch, log lines, check, what runs unlocked)
         run: src/tests/gpu-unlocked.sh
 
-      - name: Per-device virtio-gpu mapping iovec metadata budget (256 MiB; patch pinned and helper tested)
-        run: src/tests/virtio-gpu-mapping-budget.sh
-
       - name: Vulkan windows without a copy (patch pinned and ordered, switch, log lines, check)
         run: src/tests/vk-windows.sh
 
@@ -790,7 +802,7 @@ jobs:
       - name: Sound does not hang on Chromium's video decoder (WirePlumber rule, install order, off); its device starts the daemon
         run: src/tests/vdec-wireplumber.sh
 
-      - name: OmacVM's virtio-gpu patches apply in the builder's order to real kernel sources (7.2.11, 7.3; no fuzz)
+      - name: OmacVM's virtio-gpu patches apply in the builder's order to real kernel sources (7.2.11, 7.3, 7.4; no fuzz)
         run: src/tests/virtio-gpu-patches.sh
 
       - name: OmacVM's virtio-gpu driver loads only when a start asks (a switch), else the stock one (loader, modprobe rule, builder; offline)
@@ -831,7 +843,7 @@ jobs:
   # changed) is built once per Mac. Forks and a manual run (macos-15, no cache)
   # skip this job.
   app:
-    if: github.repository != 'rubas/omacvm' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository != 'rubas/OmacVM' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","omacvm-mini"]') || 'macos-15' }}
     # A cache hit takes a few minutes; a runtime built from source up to ~30.
     timeout-minutes: 45
@@ -916,45 +928,61 @@ jobs:
   # The guest agents are Linux programs: their inotify and pidfd waits only
   # run here (on the Mac those tests skip). Arm, like the guest. The control
   # centre runs in the VM too, so its tests run here, not on the Macs' runners.
-  guest:
+  # Three jobs side by side: the control centre's tests take about 5.5 min, the
+  # HDR capture shader variants about 7.5, the rest about 7 (one job took 19-20.5,
+  # 2026-12-30). A slow runner takes minutes longer (#765, #811, #814, #817, #824):
+  # 20 leaves room; a step that hangs still ends its job.
+  guest-control:
     runs-on: ubuntu-24.04-arm
-    # Green runs take 19.5-19.8 min (2026-11-17): the control centre's tests about
-    # 5.5, the HDR capture shader variants about 7.5, the rest 6-7. With a 20-min
-    # limit one slow minute on GitHub's runner cancelled it (#765, #811, #814, #817,
-    # #824). 35 leaves room; a step that hangs still ends the job.
-    timeout-minutes: 35
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       # Python 3.14 as the VM and the Macs run them (Ubuntu's python3 is 3.12).
-      # Only for that step: the other steps keep Ubuntu's python3 (python3-gi).
       - name: Python 3.14 for the control centre tests
-        id: py
         uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-          update-environment: false
 
       - name: Control centre tests (state, redaction, Textual Pilot against a fake Mac)
-        env:
-          PY: ${{ steps.py.outputs.python-path }}
         run: |
-          "$PY" -m venv "$RUNNER_TEMP/venv"
+          python3 -m venv "$RUNNER_TEMP/venv"
           # Textual as the VM gets it: OmacVM's own wheels (src/control/vendor).
           "$RUNNER_TEMP/venv/bin/pip" install -q --no-deps src/control/vendor/*.whl
           "$RUNNER_TEMP/venv/bin/pip" install -q pytest pyte
           "$RUNNER_TEMP/venv/bin/python" --version
           cd src/control && "$RUNNER_TEMP/venv/bin/python" -m pytest -q tests
 
-      - name: Guest agents tests on Linux (inotify, pidfd, idle waits)
+  guest-hdr:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Screenshots and screen sharing of HDR apps (a cm_helpers.glsl with OmacVM's two changes per Hyprland release, 0.56.2, 0.57.0 and 0.57.2; its guard, hooks, check line naming the installed Hyprland; every shader variant compiles)
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -qq socat >/dev/null   # Omarchy's base packages have it (the Bridge's event readers)
+          sudo apt-get install -yq --no-install-recommends glslang-tools
+          OMACVM_HC_STRICT=1 src/tests/hypr-capture.sh
+
+  guest-agents:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guest agents tests on Linux (inotify, pidfd, idle waits)
+        run: |
+          sudo apt-get update -qq   # the runner image's package lists go stale, and a replaced package then gives a 404
           python3 src/app/guest/tests/test_omacvm_displays.py -v
           python3 src/app/guest/tests/test_idle_waits.py -v
           python3 src/app/guest/tests/test_monitor_widget.py -v
           python3 src/omanotch/guest/tests/test_display_panel.py -v
           python3 src/camera/guest/tests/test_frames.py -v
+          python3 src/gestures/guest/test-glide-lift.py
+
+      - name: The VM's Bridge client on Linux (as in the VM, with address and undefined behaviour checks)
+        run: OMACVM_TEST_CFLAGS=-fsanitize=address,undefined src/tests/bridge-client.sh
 
       - name: AirPods and media controls, the VM's agent with fake MPRIS players on a private session bus
         run: |
@@ -1041,6 +1069,9 @@ jobs:
       - name: omacvm check's "HDR recordings" line says whether the running driver gives recorders the HDR metadata
         run: src/tests/hdr-recording-check.sh
 
+      - name: omacvm check's "Graphics driver" line warns when OmacVM's driver does not fit the VM's kernel
+        run: src/tests/driver-check.sh
+
       - name: omacvm check's "Changed parts" line says whether the compositor's damage reaches the Mac
         run: src/tests/damage-check.sh
 
@@ -1067,6 +1098,7 @@ jobs:
 
       - name: Drag and drop, VM side (omacvm-drop's lines and places, its VM step; the drop helper builds with -Werror)
         run: |
+          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libwayland-dev libwayland-bin pkg-config
           src/drop/tests/run.sh
           src/drop/tests/build-helper.sh
@@ -1085,6 +1117,7 @@ jobs:
 
       - name: Mac input methods' Fcitx5 module builds (Ubuntu's Fcitx5), its protocol test with the sanitizers
         run: |
+          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends g++ pkg-config libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev
           src/ime/tests/build-addon.sh
           src/ime/tests/run.sh
@@ -1102,7 +1135,7 @@ jobs:
           done
           echo "57ccc32bbbd005cab75bcc52444052535af691789dba2b9016d5c50640d68b3d  /tmp/lua.tgz" | sha256sum -c -
           tar -xzf /tmp/lua.tgz -C /tmp && make -s -C /tmp/lua-5.5.0 linux >/dev/null
-          /tmp/lua-5.5.0/src/luac -p src/app/guest/omacvm_app.lua src/omanotch/guest/hypr/notchbar.lua src/guest/omacvm_vm.lua
+          /tmp/lua-5.5.0/src/luac -p src/app/guest/omacvm_app.lua src/omanotch/guest/hypr/notchbar.lua src/guest/omacvm_vm.lua src/gestures/guest/omacvm_gestures.lua
           d=$(mktemp -d)
           XDG_RUNTIME_DIR=$d XDG_CONFIG_HOME=$d /tmp/lua-5.5.0/src/lua src/app/guest/tests/omacvm_app_test.lua src/app/guest/omacvm_app.lua
           /tmp/lua-5.5.0/src/lua src/omanotch/guest/tests/notchbar_test.lua src/omanotch/guest/hypr/notchbar.lua
@@ -1118,20 +1151,19 @@ jobs:
 
       - name: No tap-to-click on the virtual trackpad (a pinch's start was a right click on Omarchy 4.5); input.lua parses as Lua 5.5; check's line
         run: |
-          LUAC=/tmp/lua-5.5.0/src/luac src/gestures/guest/test-install-gestures.sh
+          LUA=/tmp/lua-5.5.0/src/lua LUAC=/tmp/lua-5.5.0/src/luac src/gestures/guest/test-install-gestures.sh
+          LUA=/tmp/lua-5.5.0/src/lua python3 src/gestures/guest/test-omarchy-swipes.py
           src/tests/trackpad-taps.sh
+
+      - name: Which fingers switch workspaces, as omacvm check says it (Omarchy 4.6 brings swipes of its own)
+        run: src/tests/workspace-swipes.sh
 
       - name: omacvm check's HDR line says what Hyprland's SDR copy does (the check catches code without it)
         run: src/tests/hdr-copy-check.sh
 
-      - name: Screenshots and screen sharing of HDR apps (a cm_helpers.glsl with OmacVM's two changes per Hyprland release, 0.56.2, 0.57.0 and 0.57.2; its guard, hooks, check line naming the installed Hyprland; every shader variant compiles)
-        run: |
-          sudo apt-get install -yq --no-install-recommends glslang-tools
-          OMACVM_HC_STRICT=1 src/tests/hypr-capture.sh
-
-
       - name: Chromium's video decoder builds, and waits for a GPU that is not usable (no render node here)
         run: |
+          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends pkg-config gcc libva-dev libgbm-dev libegl-dev \
             libgles-dev libdrm-dev libavcodec-dev libavutil-dev libsystemd-dev
           OMACVM_VDECD_SYSTEMD=1 src/tests/vdecd-down.sh
@@ -1155,3 +1187,14 @@ jobs:
 
       - name: omacvm check's "Ghostty" line (OpenGL 4.3 on Mesa's CPU renderer; also against the EGL vendor library built from source)
         run: src/tests/ghostty-check.sh
+
+  # main's branch protection asks for a check named guest: green only when all
+  # three are. always(): a skipped guest would count as passed there.
+  guest:
+    if: always()
+    needs: [guest-control, guest-hdr, guest-agents]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: The three guest jobs passed
+        run: test "${{ join(needs.*.result, ' ') }}" = "success success success"

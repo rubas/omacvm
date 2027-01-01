@@ -4,7 +4,9 @@
 
 Open the iPhone, iPad and Apple Watch simulators of a Mac, or the apps of
 another Mac such as Safari or TextEdit, as regular windows in Omarchy. They
-tile, move between workspaces and go full screen like any other window.
+move between workspaces and go full screen like any other window. An app tiles.
+A simulator floats in the shape of its device, turns with it and keeps that
+shape when you resize it. Super+T tiles it.
 Simulators come from the Mac that runs the VM or another Mac with Xcode over
 `ssh`, at full sharpness with no app open on the Mac. Mac apps come from
 another Mac only. The apps of the VM's Mac stay there. Swipe over to them.

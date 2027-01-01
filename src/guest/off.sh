@@ -68,8 +68,16 @@ plugins_off_at_login() {
 }
 
 # Gestures: the daemon (a system service); it also typed Cmd as Super, which
-# goes with it.
+# goes with it. Omarchy 4.6's own swipes come back: the line that loads
+# omacvm_gestures.lua first, then the file, then one reload (gestures/guest/
+# install.sh). OmacVM's lines in input.lua stay, without effect there.
 gestures_off() {
+  off_lines "$H/.config/hypr/hyprland.lua" \
+    "pcall(function() require(\"hypr.omacvm_gestures\") end)  -- OmacVM: a later gesture line wins over Omarchy's own"
+  if off_any "$H/.config/hypr/omacvm_gestures.lua"; then
+    home_run rm -f -- "$ROOT$H/.config/hypr/omacvm_gestures.lua" < /dev/null
+    in_session timeout 10 hyprctl reload >/dev/null 2>&1 < /dev/null || true
+  fi
   systemctl is-enabled -q omacvm-gestures 2>/dev/null || systemctl is-active -q omacvm-gestures 2>/dev/null || return 0
   log "gestures: off"
   systemctl disable --now omacvm-gestures >/dev/null 2>&1 || true
@@ -127,7 +135,7 @@ OMARCHY_OVERRIDES=/usr/local/lib/omacvm/omarchy-overrides
 bridge_off() {
   local b=/usr/local/bin e=/etc/systemd/user p q=$H/.local/state/omacvm/pending-plugins o=$OMARCHY_OVERRIDES
   local nl=$ROOT$H/.local/state/omacvm/nightlight-indicator c=$ROOT$H/.config/omarchy/shell.json tmp
-  off_any $b/omacvm-bridge $b/omacvm-bridge-osd $b/omacvm-bridge-events $e/omacvm-bridge-osd.service \
+  off_any $b/omacvm-bridge $b/omacvm-bridge-http $b/omacvm-bridge-osd $b/omacvm-bridge-events $e/omacvm-bridge-osd.service \
     $e/omacvm-bridge-events.socket $e/omacvm-bridge-events.service $b/omarchy-toggle-nightlight \
     $o/omarchy-toggle-nightlight $b/omacvm-timezone /etc/systemd/system/omacvm-timezone.service ||
     bridge_widgets_in_bar || return 0
@@ -158,7 +166,7 @@ bridge_off() {
     rm -f "$tmp"
     home_run rm -f "$nl" "$nl.set"
   fi
-  for p in omarchy-toggle-nightlight omarchy-network-qr omarchy-network-password omacvm-bridge omacvm-bridge-osd omacvm-bridge-events; do
+  for p in omarchy-toggle-nightlight omarchy-network-qr omarchy-network-password omacvm-bridge omacvm-bridge-http omacvm-bridge-osd omacvm-bridge-events; do
     rm -f "$ROOT$b/$p"
   done
   # Omarchy's own toggle again for the menu and the keys, at once (no reload:

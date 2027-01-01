@@ -101,6 +101,9 @@ The app updates itself ([ADR 0033](../docs/adr/0033-app-self-update.md)):
   comes back by itself and that version is skipped. The previous version is
   kept for one step back: *OmacVM › Go Back to <version>…*.
 - A copy installed under its own name keeps it.
+- A build of your own, signed with a certificate that is not a Developer ID
+  (`OMACVM_SIGN_ID` with your Apple Development identity), stays: no weekly
+  check, and Check Now says why. `omacvm update` leaves it alone too.
 - *Check for updates once a week* in the window switches it off: no checks,
   no messages. It is the same switch as in OmacVM's control centre
   (`update_checks` in `~/Library/Application Support/omacvm/settings.json`).
@@ -143,7 +146,8 @@ Accessibility of its own.
 
 ## What the app does
 
-1. Asks for a VM name, your user and password, resources and where the disk goes.
+1. Asks for a VM name, your user and password, resources, the disk's size (and
+   a home disk of its own, experimental and off by default) and where the disk goes.
 2. Builds the VM (10-30 minutes): try-omarchy's release boots as a temporary
    live system, OmacVM's installers put Arch Linux ARM (btrfs, GRUB) and
    Omarchy (omarchy-mac) on the disk, then OmacVM's VM side.
