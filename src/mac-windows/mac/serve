@@ -35,6 +35,8 @@ esac
 digest=$(LC_ALL=C; cat "$here"/*.swift "$here"/*.h "$here/build.sh" "$here/Info.plist" | shasum -a 256 | cut -c1-16)
 mkdir -p ~/Library/Caches/org.omacvm.mac-windows
 cache=$(cd ~/Library/Caches/org.omacvm.mac-windows && pwd -P)
+# Before the clean-up below, as a folder that the VM copied here keeps its old date.
+case $here in "$cache"/*) touch "$here" ;; esac
 helper="$cache/$digest/OmacVM Mac Windows.app/Contents/MacOS/omacvm-mac-window"
 # xcode-select first, as xcrun without the Command Line Tools opens a dialog.
 if ! xcode-select -p >/dev/null 2>&1; then
@@ -70,5 +72,4 @@ if [[ $1 == app ]]; then
   fi
   helper="$app/Contents/MacOS/omacvm-mac-window"
 fi
-case $here in "$cache"/*) touch "$here" ;; esac
 exec "$helper" "$@"
